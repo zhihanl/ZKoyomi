@@ -2,13 +2,14 @@
 
 ## 1. Project setup
 
-- [ ] 1.1 Scaffold a SvelteKit TypeScript project with `adapter-node` at the repository root and verify `npm run dev` serves a page and `npm run build` succeeds
-- [ ] 1.2 Add Tailwind and define the flat design tokens (surfaces, hairline borders, accent, light and dark themes) as CSS custom properties (D10); verify a placeholder page switches theme with `prefers-color-scheme`
-- [ ] 1.3 Add dependencies `temporal-polyfill`, `ical.js`, `tsdav`, and `googleapis`, and verify `npm ci` and `npm run check` pass
-- [ ] 1.4 Set up Vitest (unit) and Playwright (browser) with one passing sample test each, and verify `npm test` and `npm run test:e2e` run them
-- [ ] 1.5 Add ESLint and Prettier with `npm run lint`, and verify it passes on the scaffold
-- [ ] 1.6 Add a multi-stage `Dockerfile` and a `compose.yaml` (port 3000, `./data:/app/data` volume), and verify `docker compose up -d --build` serves the app at http://localhost:3000
-- [ ] 1.7 Add a `compose.dev.yaml` that runs a Radicale CalDAV server with seed calendars (events and tasks) for development and tests, and verify it starts and answers a PROPFIND
+- [x] 1.1 Scaffold a SvelteKit TypeScript project with `adapter-node` at the repository root and verify `npm run dev` serves a page and `npm run build` succeeds
+- [x] 1.2 Add Tailwind and define the flat design tokens (surfaces, hairline borders, accent, light and dark themes) as CSS custom properties (D10); verify a placeholder page switches theme with `prefers-color-scheme`
+- [x] 1.3 Add dependencies `temporal-polyfill`, `ical.js`, `tsdav`, and `googleapis`, and verify `npm ci` and `npm run check` pass
+- [x] 1.4 Set up Vitest (unit) and Playwright (browser) with one passing sample test each, and verify `npm test` and `npm run test:e2e` run them
+- [x] 1.5 Add ESLint and Prettier with `npm run lint`, and verify it passes on the scaffold
+- [x] 1.6 Add a multi-stage `Dockerfile` and a `compose.yaml` (port 3000, `./data:/app/data` volume), and verify `docker compose up -d --build` serves the app at http://localhost:3000
+- [x] 1.7 Add a `compose.dev.yaml` that runs a Radicale CalDAV server with seed calendars (events and tasks) for development and tests, and verify it starts and answers a PROPFIND
+- [x] 1.8 Provide a one-command Docker development environment that installs project dependencies inside containers (no host Node.js/npm required), document it in `README.md`, and verify a clean startup serves the app and seeded CalDAV calendars
 
 ## 2. Item model and time utilities
 

@@ -1,0 +1,61 @@
+services:
+  app:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    command: ['sh', '-c', 'npm ci && npm run dev -- --host 0.0.0.0']
+    ports:
+      - '127.0.0.1:5173:5173'
+    volumes:
+      - .:/app
+      - node_modules:/app/node_modules
+    environment:
+      CALDAV_URL: http://radicale:5232/
+    depends_on:
+      radicale-seed:
+        condition: service_completed_successfully
+
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.65.2-noble
+    working_dir: /app
+    command: ['sh', '-c', 'npm ci && npm run test:e2e']
+    volumes:
+      - .:/app
+      - e2e-node-modules:/app/node_modules
+    environment:
+      CI: 'true'
+    profiles:
+      - test
+
+  radicale:
+    image: tomsquest/docker-radicale:3.8.0.0
+    ports:
+      - '127.0.0.1:5232:5232'
+    volumes:
+      - ./docker/radicale/config:/config:ro
+      - radicale-data:/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl --fail --silent -X PROPFIND -H ''Depth: 0'' -H ''Content-Type: application/xml'' -d ''<d:propfind xmlns:d="DAV:"><d:allprop/></d:propfind>'' http://localhost:5232/ >/dev/null'
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  radicale-seed:
+    image: node:22-bookworm-slim
+    command: ['node', '/seed/seed-caldav.mjs']
+    volumes:
+      - ./docker/radicale/seed-caldav.mjs:/seed/seed-caldav.mjs:ro
+    environment:
+      RADICALE_URL: http://radicale:5232
+    depends_on:
+      radicale:
+        condition: service_healthy
+
+volumes:
+  node_modules:
+  e2e-node-modules:
+  radicale-data:

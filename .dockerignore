@@ -1,0 +1,7 @@
+.git
+.svelte-kit
+build
+node_modules
+data
+playwright-report
+test-results

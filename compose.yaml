@@ -1,0 +1,10 @@
+name: zkoyomi-prod
+
+services:
+  app:
+    build: .
+    ports:
+      - '3000:3000'
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
