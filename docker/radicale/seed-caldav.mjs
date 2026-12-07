@@ -12,7 +12,7 @@ async function request(path, method, body, contentType) {
 	});
 }
 
-async function ensureCalendar(name, component) {
+async function ensureCalendar(name, components) {
 	const path = `/${name}/`;
 	const probe = await request(
 		path,
@@ -31,7 +31,7 @@ async function ensureCalendar(name, component) {
   <d:set>
     <d:prop>
       <d:displayname>${name}</d:displayname>
-      <c:supported-calendar-component-set><c:comp name="${component}"/></c:supported-calendar-component-set>
+      <c:supported-calendar-component-set>${components.map((component) => `<c:comp name="${component}"/>`).join('')}</c:supported-calendar-component-set>
     </d:prop>
   </d:set>
 </c:mkcalendar>`;
@@ -108,8 +108,7 @@ const at = (dayOffset, hour, minute = 0) => {
 	return date;
 };
 
-await ensureCalendar('events', 'VEVENT');
-await ensureCalendar('tasks', 'VTODO');
+await ensureCalendar('calendar', ['VEVENT', 'VTODO']);
 
 const events = [
 	event('overlap-a', 'Planning session', at(0, 9), at(0, 10)),
@@ -125,7 +124,7 @@ END:VEVENT`
 ];
 
 for (const [index, item] of events.entries()) {
-	await putCalendarObject('events', `event-${index + 1}.ics`, calendar(item));
+	await putCalendarObject('calendar', `event-${index + 1}.ics`, calendar(item));
 }
 
 const tasks = [
@@ -164,7 +163,7 @@ COMPLETED:${stamp(at(2, 10, 30))}
 ];
 
 for (const [index, item] of tasks.entries()) {
-	await putCalendarObject('tasks', `task-${index + 1}.ics`, calendar(item));
+	await putCalendarObject('calendar', `task-${index + 1}.ics`, calendar(item));
 }
 
 console.log(`Seeded Radicale calendars for the week of ${dateStamp(monday)}.`);

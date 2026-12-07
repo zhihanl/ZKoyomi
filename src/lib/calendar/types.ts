@@ -19,7 +19,45 @@ export interface Calendar {
 	color: string;
 	readOnly: boolean;
 	supports: { events: boolean; tasks: boolean };
+	capabilities?: CalendarCapabilities;
 	visible: boolean;
+}
+
+export type FieldCapability = 'read-write' | 'read-only' | 'unsupported';
+export type EventAvailability = 'busy' | 'free';
+export type EventVisibility = 'default' | 'public' | 'private' | 'confidential';
+export type RecurrenceFrequency =
+	'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface RecurrenceRule {
+	frequency: RecurrenceFrequency;
+	interval?: number;
+	custom?: string;
+}
+
+export interface Reminder {
+	method: 'popup' | 'email';
+	minutes: number;
+}
+
+export interface Participant {
+	email: string;
+	name?: string;
+	optional?: boolean;
+	responseStatus?: 'needsAction' | 'declined' | 'tentative' | 'accepted';
+}
+
+export interface CalendarCapabilities {
+	location: FieldCapability;
+	description: FieldCapability;
+	timeZone: FieldCapability;
+	recurrence: FieldCapability;
+	reminders: FieldCapability;
+	availability: FieldCapability;
+	visibility: FieldCapability;
+	participants: FieldCapability;
+	participantNotifications:
+		'controllable' | 'provider-controlled' | 'uncontrolled' | 'unsupported';
 }
 
 export interface CalendarItem {
@@ -34,6 +72,14 @@ export interface CalendarItem {
 	etag: string | null;
 	recurrence: RecurrenceInfo | null;
 	task: TaskInfo | null;
+	location?: string | null;
+	description?: string | null;
+	availability?: EventAvailability;
+	visibility?: EventVisibility;
+	timeZone?: string | null;
+	recurrenceRule?: RecurrenceRule | null;
+	reminders?: Reminder[];
+	participants?: Participant[];
 }
 
 export interface RecurrenceInfo {
@@ -57,4 +103,14 @@ export interface ItemPatch {
 	start?: string;
 	end?: string;
 	status?: TaskInfo['status'];
+	location?: string | null;
+	description?: string | null;
+	availability?: EventAvailability;
+	visibility?: EventVisibility;
+	timeZone?: string | null;
+	recurrence?: RecurrenceRule | null;
+	recurrenceRule?: RecurrenceRule | null;
+	reminders?: Reminder[] | null;
+	participants?: Participant[] | null;
+	notifyParticipants?: boolean;
 }

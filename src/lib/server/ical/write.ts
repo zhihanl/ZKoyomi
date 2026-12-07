@@ -55,6 +55,26 @@ function updateTimeProperty(
 	component.addProperty(new ICAL.Property(name)).setValue(propertyValue);
 }
 
+function updateTextProperty(
+	component: ICAL.Component,
+	name: string,
+	value: string | null
+): void {
+	if (value === null) {
+		component.removeAllProperties(name);
+		return;
+	}
+	component.updatePropertyWithValue(name, value);
+}
+
+function escapeText(value: string): string {
+	return value
+		.replaceAll('\\', '\\\\')
+		.replace(/\r\n|\r|\n/g, '\\n')
+		.replaceAll(',', '\\,')
+		.replaceAll(';', '\\;');
+}
+
 function shiftTime(
 	value: InstanceType<typeof ICAL.Time>,
 	deltaMs: number
@@ -167,6 +187,8 @@ export function patchCalendarObject(
 	locatorUid: string,
 	patch: {
 		title?: string;
+		location?: string | null;
+		description?: string | null;
 		start?: string;
 		end?: string;
 		status?: TaskInfo['status'];
@@ -210,6 +232,10 @@ export function patchCalendarObject(
 	const target = recurrenceComponent ?? master;
 	if (patch.title !== undefined)
 		target.updatePropertyWithValue('summary', patch.title);
+	if (patch.location !== undefined)
+		updateTextProperty(target, 'location', patch.location);
+	if (patch.description !== undefined)
+		updateTextProperty(target, 'description', patch.description);
 	if (patch.status !== undefined && isTask) {
 		target.updatePropertyWithValue('status', patch.status);
 		if (patch.status === 'COMPLETED') {
@@ -361,7 +387,13 @@ export function createCalendarObject(
 			.replace(/\.\d{3}/, '')}`,
 		`${startName}${dateParams}:${format(start)}`,
 		`${endName}${dateParams}:${format(serializedEnd)}`,
-		`SUMMARY:${draft.title.replace(/[\r\n]/g, ' ')}`,
+		`SUMMARY:${escapeText(draft.title)}`,
+		...(draft.location == null
+			? []
+			: [`LOCATION:${escapeText(draft.location)}`]),
+		...(draft.description == null
+			? []
+			: [`DESCRIPTION:${escapeText(draft.description)}`]),
 		...(draft.kind === 'task' ? ['STATUS:NEEDS-ACTION'] : []),
 		`END:${component}`,
 		'END:VCALENDAR',

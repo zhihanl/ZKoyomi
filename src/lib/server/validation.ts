@@ -18,6 +18,93 @@ const taskStatuses: TaskInfo['status'][] = [
 	'CANCELLED'
 ];
 
+function validateRecurrenceRule(
+	value: unknown
+): NonNullable<NonNullable<ServerItemPatch['recurrenceRule']>> | null {
+	if (value === null) return null;
+	if (!record(value))
+		throw new HttpError(400, 'Recurrence rule must be an object or null');
+	if (
+		!['none', 'daily', 'weekly', 'monthly', 'yearly'].includes(
+			String(value.frequency)
+		)
+	) {
+		throw new HttpError(400, 'Recurrence frequency is invalid');
+	}
+	if (
+		value.interval !== undefined &&
+		(typeof value.interval !== 'number' ||
+			!Number.isInteger(value.interval) ||
+			value.interval < 1)
+	) {
+		throw new HttpError(400, 'Recurrence interval must be a positive integer');
+	}
+	if (value.custom !== undefined && typeof value.custom !== 'string') {
+		throw new HttpError(400, 'Custom recurrence rule must be a string');
+	}
+	return {
+		frequency: value.frequency as
+			'none' | 'daily' | 'weekly' | 'monthly' | 'yearly',
+		...(typeof value.interval === 'number' ? { interval: value.interval } : {}),
+		...(typeof value.custom === 'string' ? { custom: value.custom } : {})
+	};
+}
+
+function validateReminders(value: unknown): CalendarItem['reminders'] | null {
+	if (value === null) return null;
+	if (!Array.isArray(value))
+		throw new HttpError(400, 'Reminders must be an array or null');
+	return value.map((reminder) => {
+		if (
+			!record(reminder) ||
+			(reminder.method !== 'popup' && reminder.method !== 'email') ||
+			typeof reminder.minutes !== 'number' ||
+			!Number.isInteger(reminder.minutes) ||
+			reminder.minutes < 0 ||
+			reminder.minutes > 10080
+		) {
+			throw new HttpError(
+				400,
+				'Reminder must contain a supported method and minutes'
+			);
+		}
+		return { method: reminder.method, minutes: reminder.minutes };
+	});
+}
+
+function validateParticipants(
+	value: unknown
+): CalendarItem['participants'] | null {
+	if (value === null) return null;
+	if (!Array.isArray(value))
+		throw new HttpError(400, 'Participants must be an array or null');
+	return value.map((participant) => {
+		if (
+			!record(participant) ||
+			typeof participant.email !== 'string' ||
+			!participant.email
+		) {
+			throw new HttpError(400, 'Participant must contain an email');
+		}
+		if (participant.name !== undefined && typeof participant.name !== 'string')
+			throw new HttpError(400, 'Participant name must be a string');
+		if (
+			participant.optional !== undefined &&
+			typeof participant.optional !== 'boolean'
+		)
+			throw new HttpError(400, 'Participant optional must be a boolean');
+		return {
+			email: participant.email,
+			...(typeof participant.name === 'string'
+				? { name: participant.name }
+				: {}),
+			...(typeof participant.optional === 'boolean'
+				? { optional: participant.optional }
+				: {})
+		};
+	});
+}
+
 export interface ServerItemPatch extends ItemPatch {
 	calendarId?: string;
 }
@@ -40,7 +127,17 @@ export function validatePatch(value: unknown): ServerItemPatch {
 		'start',
 		'end',
 		'status',
-		'calendarId'
+		'calendarId',
+		'location',
+		'description',
+		'availability',
+		'visibility',
+		'timeZone',
+		'recurrence',
+		'recurrenceRule',
+		'reminders',
+		'participants',
+		'notifyParticipants'
 	]);
 	if (Object.keys(value).some((key) => !allowed.has(key))) {
 		throw new HttpError(400, 'Patch contains an unsupported field');
@@ -135,6 +232,67 @@ export function validatePatch(value: unknown): ServerItemPatch {
 		}
 		patch.status = value.status as TaskInfo['status'];
 	}
+	for (const [key, maximumLength] of [
+		['location', 1000],
+		['description', 20000]
+	] as const) {
+		const candidate = value[key];
+		if (candidate !== undefined) {
+			if (
+				candidate !== null &&
+				(typeof candidate !== 'string' || candidate.length > maximumLength)
+			) {
+				throw new HttpError(
+					400,
+					`Patch ${key} must be a string up to ${maximumLength} characters or null`
+				);
+			}
+			patch[key] = candidate;
+		}
+	}
+	if (value.availability !== undefined) {
+		if (value.availability !== 'busy' && value.availability !== 'free') {
+			throw new HttpError(400, 'Patch availability must be "busy" or "free"');
+		}
+		patch.availability = value.availability;
+	}
+	if (value.visibility !== undefined) {
+		if (
+			value.visibility !== 'default' &&
+			value.visibility !== 'public' &&
+			value.visibility !== 'private' &&
+			value.visibility !== 'confidential'
+		) {
+			throw new HttpError(400, 'Patch visibility is invalid');
+		}
+		patch.visibility = value.visibility;
+	}
+	if (value.timeZone !== undefined) {
+		if (value.timeZone !== null && typeof value.timeZone !== 'string') {
+			throw new HttpError(400, 'Patch timeZone must be a string or null');
+		}
+		try {
+			if (value.timeZone !== null)
+				Temporal.Now.zonedDateTimeISO(value.timeZone as string);
+		} catch {
+			throw new HttpError(400, 'Patch timeZone must be a valid IANA time zone');
+		}
+		patch.timeZone = value.timeZone;
+	}
+	for (const key of ['recurrence', 'recurrenceRule'] as const) {
+		if (value[key] !== undefined)
+			patch[key] = validateRecurrenceRule(value[key]);
+	}
+	if (value.reminders !== undefined)
+		patch.reminders = validateReminders(value.reminders);
+	if (value.participants !== undefined)
+		patch.participants = validateParticipants(value.participants);
+	if (value.notifyParticipants !== undefined) {
+		if (typeof value.notifyParticipants !== 'boolean') {
+			throw new HttpError(400, 'notifyParticipants must be a boolean');
+		}
+		patch.notifyParticipants = value.notifyParticipants;
+	}
 	return patch;
 }
 
@@ -150,7 +308,17 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 		'kind',
 		'allDay',
 		'start',
-		'end'
+		'end',
+		'location',
+		'description',
+		'availability',
+		'visibility',
+		'timeZone',
+		'recurrence',
+		'recurrenceRule',
+		'reminders',
+		'participants',
+		'notifyParticipants'
 	]);
 	if (Object.keys(value).some((key) => !allowed.has(key))) {
 		throw new HttpError(400, 'Draft contains an unsupported field');
@@ -160,6 +328,15 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 	}
 	if (value.kind !== 'event' && value.kind !== 'task') {
 		throw new HttpError(400, 'Draft kind must be "event" or "task"');
+	}
+	if (
+		value.kind === 'task' &&
+		(value.availability !== undefined || value.visibility !== undefined)
+	) {
+		throw new HttpError(
+			400,
+			'Availability and visibility are only supported for events'
+		);
 	}
 	if (typeof value.title !== 'string' || value.title.length > 2000) {
 		throw new HttpError(
@@ -174,7 +351,27 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 		scope: 'series',
 		etag: null,
 		start: value.start,
-		end: value.end
+		end: value.end,
+		...(value.location !== undefined ? { location: value.location } : {}),
+		...(value.description !== undefined
+			? { description: value.description }
+			: {}),
+		...(value.availability !== undefined
+			? { availability: value.availability }
+			: {}),
+		...(value.visibility !== undefined ? { visibility: value.visibility } : {}),
+		...(value.timeZone !== undefined ? { timeZone: value.timeZone } : {}),
+		...(value.recurrence !== undefined ? { recurrence: value.recurrence } : {}),
+		...(value.recurrenceRule !== undefined
+			? { recurrenceRule: value.recurrenceRule }
+			: {}),
+		...(value.reminders !== undefined ? { reminders: value.reminders } : {}),
+		...(value.participants !== undefined
+			? { participants: value.participants }
+			: {}),
+		...(value.notifyParticipants !== undefined
+			? { notifyParticipants: value.notifyParticipants }
+			: {})
 	});
 	const start: CalendarDateTime = /^\d{4}-\d{2}-\d{2}$/.test(patch.start ?? '')
 		? Temporal.PlainDate.from(patch.start!)
@@ -198,6 +395,26 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 		kind: value.kind,
 		start,
 		end,
-		allDay: start instanceof Temporal.PlainDate
+		allDay: start instanceof Temporal.PlainDate,
+		...(patch.location !== undefined ? { location: patch.location } : {}),
+		...(patch.description !== undefined
+			? { description: patch.description }
+			: {}),
+		...(patch.availability !== undefined
+			? { availability: patch.availability }
+			: {}),
+		...(patch.visibility !== undefined ? { visibility: patch.visibility } : {}),
+		...(patch.timeZone !== undefined ? { timeZone: patch.timeZone } : {}),
+		...(patch.recurrence !== undefined
+			? { recurrenceRule: patch.recurrence }
+			: patch.recurrenceRule !== undefined
+				? { recurrenceRule: patch.recurrenceRule }
+				: {}),
+		...(patch.reminders !== undefined
+			? { reminders: patch.reminders ?? [] }
+			: {}),
+		...(patch.participants !== undefined
+			? { participants: patch.participants ?? [] }
+			: {})
 	};
 }

@@ -183,8 +183,11 @@ export async function loadSources(
 						username: 'dev',
 						password: 'dev',
 						calendars: [
-							{ name: 'Events', url: 'events/', components: ['VEVENT'] },
-							{ name: 'Tasks', url: 'tasks/', components: ['VTODO'] }
+							{
+								name: 'Calendar',
+								url: 'calendar/',
+								components: ['VEVENT', 'VTODO']
+							}
 						]
 					}
 				]);

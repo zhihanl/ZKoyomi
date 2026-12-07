@@ -107,6 +107,8 @@ describe('client item store helpers', () => {
 			allDay: false,
 			start: '2026-12-07T09:00:00Z[UTC]',
 			end: '2026-12-07T10:00:00Z[UTC]',
+			location: 'Boardroom',
+			description: 'Agenda',
 			kind: 'event' as const
 		};
 
@@ -184,6 +186,50 @@ describe('client item store helpers', () => {
 				scope: 'series',
 				etag: null,
 				title: 'Saved title'
+			})
+		});
+	});
+
+	it('preserves omitted details and applies explicit detail clears optimistically', async () => {
+		const original: CalendarItem = {
+			...item('one'),
+			location: 'Boardroom',
+			description: 'Agenda'
+		};
+		const saved: CalendarItem = {
+			...original,
+			description: null,
+			availability: 'free',
+			visibility: 'private'
+		};
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(new Response(JSON.stringify([original])))
+			.mockResolvedValueOnce(new Response(JSON.stringify(saved)));
+		const store = createItemStore(fetcher);
+		await store.load({ from: 'from', to: 'to' });
+
+		await store.update('one', {
+			scope: 'series',
+			etag: '"v1"',
+			description: null,
+			availability: 'free',
+			visibility: 'private'
+		});
+
+		expect(get(store.state).items[0]).toMatchObject({
+			location: 'Boardroom',
+			description: null,
+			availability: 'free',
+			visibility: 'private'
+		});
+		expect(fetcher.mock.calls[1][1]).toMatchObject({
+			body: JSON.stringify({
+				scope: 'series',
+				etag: null,
+				description: null,
+				availability: 'free',
+				visibility: 'private'
 			})
 		});
 	});

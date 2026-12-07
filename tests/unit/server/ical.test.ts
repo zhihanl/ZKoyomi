@@ -32,6 +32,46 @@ const source: ServerSource = {
 };
 
 describe('CalDAV iCalendar mapping', () => {
+	it('preserves DST and all-day date shapes through iCalendar parsing and writes', () => {
+		const dst = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:dst\r\nDTSTART;TZID=America/New_York:20260308T013000\r\nDTEND;TZID=America/New_York:20260308T033000\r\nSUMMARY:DST transition\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+		const [event] = parseCalendarObject(
+			dst,
+			calendar,
+			source,
+			'https://calendar.example.test/dst.ics',
+			'"dst-etag"',
+			'2026-03-08T00:00:00Z',
+			'2026-03-09T00:00:00Z'
+		);
+		expect(event.start).toBeInstanceOf(Temporal.ZonedDateTime);
+		expect(event.start.toString()).toContain('America/New_York');
+		expect(event.end.toString()).toContain('America/New_York');
+		expect(event.etag).toBe('"dst-etag"');
+		expect(event.reminders).toEqual([{ method: 'popup', minutes: 15 }]);
+
+		const allDay = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:date\r\nDTSTART;VALUE=DATE:20260308\r\nDTEND;VALUE=DATE:20260309\r\nSUMMARY:Date only\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+		const [date] = parseCalendarObject(
+			allDay,
+			calendar,
+			source,
+			'https://calendar.example.test/date.ics',
+			'"date-etag"',
+			'2026-03-07T00:00:00Z',
+			'2026-03-10T00:00:00Z'
+		);
+		expect(date.allDay).toBe(true);
+		expect(date.start.toString()).toBe('2026-03-08');
+		expect(date.end.toString()).toBe('2026-03-09');
+		const updated = patchCalendarObject(allDay, 'date', {
+			scope: 'series',
+			title: 'Date moved',
+			start: '2026-03-10',
+			end: '2026-03-11'
+		});
+		expect(updated).toContain('DTSTART;VALUE=DATE:20260310');
+		expect(updated).toContain('DTEND;VALUE=DATE:20260311');
+	});
+
 	it('expands recurrence with exception override and maps supported VTODO shapes', async () => {
 		const content = await readFile(fixture, 'utf8');
 		const items = parseCalendarObject(
@@ -75,6 +115,31 @@ describe('CalDAV iCalendar mapping', () => {
 		});
 		expect(updated).toContain('DESCRIPTION:Keep this on writes');
 		expect(updated).toContain('SUMMARY:Updated event');
+	});
+
+	it('maps and clears descriptive fields without disturbing alarms or attendees', async () => {
+		const content = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:details\r\nDTSTART:20261207T090000Z\r\nDTEND:20261207T100000Z\r\nSUMMARY:Details\r\nLOCATION:Old room\r\nDESCRIPTION:Old description\r\nATTENDEE;CN=Guest:mailto:guest@example.test\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+		const updated = patchCalendarObject(content, 'details', {
+			scope: 'series',
+			location: null,
+			description: 'Agenda\nDecisions'
+		});
+		expect(updated).not.toContain('LOCATION:Old room');
+		expect(updated).toContain('DESCRIPTION:Agenda\\nDecisions');
+		expect(updated).toContain('ATTENDEE;CN=Guest:mailto:guest@example.test');
+		expect(updated).toContain('TRIGGER:-PT15M');
+
+		const [item] = parseCalendarObject(
+			updated,
+			calendar,
+			source,
+			'https://calendar.example.test/details.ics',
+			null,
+			'2026-12-07T00:00:00Z',
+			'2026-12-08T00:00:00Z'
+		);
+		expect(item.location).toBeNull();
+		expect(item.description).toBe('Agenda\nDecisions');
 	});
 
 	it('creates a RECURRENCE-ID override when patching an unmodified occurrence', async () => {
@@ -203,5 +268,22 @@ describe('CalDAV iCalendar mapping', () => {
 		);
 		expect(created).toContain('DTSTART;VALUE=DATE:20261207');
 		expect(created).toContain('DUE;VALUE=DATE:20261208');
+	});
+
+	it('escapes descriptive text when creating a CalDAV object', () => {
+		const created = createCalendarObject(
+			{
+				kind: 'event',
+				title: 'Title, with; separators',
+				location: 'Room, 4; east',
+				description: 'First line\nSecond line',
+				start: Temporal.ZonedDateTime.from('2026-12-07T09:00Z[UTC]'),
+				end: Temporal.ZonedDateTime.from('2026-12-07T10:00Z[UTC]')
+			},
+			'escaped-text'
+		);
+		expect(created).toContain('SUMMARY:Title\\, with\\; separators');
+		expect(created).toContain('LOCATION:Room\\, 4\\; east');
+		expect(created).toContain('DESCRIPTION:First line\\nSecond line');
 	});
 });

@@ -13,10 +13,18 @@ just dev
 ```
 
 The app is available at http://localhost:5173 and the seeded Radicale CalDAV
-server at http://localhost:5232/. The server exposes `events` (VEVENT) and
-`tasks` (VTODO) calendars. Both host ports are bound to localhost. Run
+server at http://localhost:5232/. The seeded `calendar` collection supports
+both events (VEVENT) and tasks (VTODO), stored as separate calendar objects.
+Both host ports are bound to localhost. Run
 `just dev-down` to stop services while retaining their volumes, or
 `just dev-reset` to remove the volumes and seeded Radicale data.
+
+Existing development volumes retain the previous `events` and `tasks`
+collections; they are not migrated or deleted. The default source now points
+to `calendar/`, so entries in the old collections will not appear unless you
+configure those collections explicitly. An existing `data/sources.json`
+remains authoritative and must be updated separately if you want to use the
+new collection.
 
 ### Calendar sources
 
@@ -40,8 +48,11 @@ For the seeded development Radicale server, the app uses
 		"username": "dev",
 		"password": "dev",
 		"calendars": [
-			{ "name": "Events", "url": "events/", "components": ["VEVENT"] },
-			{ "name": "Tasks", "url": "tasks/", "components": ["VTODO"] }
+			{
+				"name": "Calendar",
+				"url": "calendar/",
+				"components": ["VEVENT", "VTODO"]
+			}
 		]
 	}
 ]
@@ -71,6 +82,40 @@ strings. `DELETE /api/items/:id` returns `204 No Content` after deletion.
 Errors use a non-2xx status and JSON
 `{ "error": string, "conflict"?: true }`; provider precondition failures use
 HTTP 409 and set `conflict: true`.
+
+### Entry editor
+
+Creating or opening an entry shows a floating editor near its calendar block
+when space allows, with a viewport-centered fallback when no visible block is
+available.
+The calendar stays visible, and the unsaved block reflects valid title and
+schedule edits; invalid or incomplete date/time values keep the last valid
+preview and show validation feedback. Click outside the editor or press Escape
+to close it.
+
+The editor currently supports title, calendar, event/task type for new entries,
+all-day status, start/end, location, and description where the selected
+provider supports them, plus task completion. Google events also support
+availability and visibility controls; these are event-only and are unavailable
+for CalDAV calendars. Blank location and description fields clear those values;
+omitted API patch fields preserve existing values. Existing entry types cannot
+be changed.
+
+Google events expose time-zone, common recurrence, reminder, and participant
+controls where supported. Their time fields use the editor's selected zone;
+CalDAV time fields use the calendar display zone. Editing text preserves the
+scheduled instants. Time-zone changes preserve the represented instant;
+all-day entries remain date-based. Supported recurrence choices cover daily,
+weekly, monthly, and yearly rules; complex provider rules remain read-only and
+are preserved unless explicitly replaced. CalDAV VEVENT/VTODO fields and
+VALARM data are preserved, while unsupported controls are omitted or identified
+as provider limitations.
+
+Participant changes are kept separate from ordinary event edits. Google sends
+no participant notification unless the editor explicitly confirms the change;
+the confirmation explains that invitations or updates may be sent. CalDAV
+participant scheduling is not controlled by this app. Declining confirmation
+keeps the draft and issues no notification-triggering provider operation.
 
 ### Settings
 

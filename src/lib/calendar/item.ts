@@ -17,6 +17,30 @@ function requiredString(record: JsonRecord, key: string): string {
 	return value;
 }
 
+function optionalNullableString(
+	record: JsonRecord,
+	key: string
+): string | null | undefined {
+	const value = record[key];
+	if (value === undefined) return undefined;
+	if (value === null || typeof value === 'string') return value;
+	throw new TypeError(
+		`Calendar item field "${key}" must be a string or null when present`
+	);
+}
+
+function optionalChoice<T extends string>(
+	record: JsonRecord,
+	key: string,
+	choices: readonly T[]
+): T | undefined {
+	const value = record[key];
+	if (value === undefined) return undefined;
+	if (typeof value === 'string' && choices.includes(value as T))
+		return value as T;
+	throw new TypeError(`Calendar item field "${key}" is invalid`);
+}
+
 function parseRecurrence(value: unknown): CalendarItem['recurrence'] {
 	if (value === null) return null;
 	if (!isRecord(value))
@@ -75,6 +99,71 @@ function parseTask(value: unknown): CalendarItem['task'] {
 		status: status as (typeof statuses)[number],
 		timing: timing as (typeof timings)[number],
 		completedAt
+	};
+}
+
+function parseReminders(value: unknown): CalendarItem['reminders'] {
+	if (value === undefined) return undefined;
+	if (!Array.isArray(value))
+		throw new TypeError('Calendar item reminders must be an array');
+	return value.map((reminder) => {
+		if (!isRecord(reminder))
+			throw new TypeError('Calendar item reminder must be an object');
+		if (
+			(reminder.method !== 'popup' && reminder.method !== 'email') ||
+			typeof reminder.minutes !== 'number' ||
+			!Number.isInteger(reminder.minutes) ||
+			reminder.minutes < 0
+		) {
+			throw new TypeError('Calendar item reminder is invalid');
+		}
+		return { method: reminder.method, minutes: reminder.minutes };
+	});
+}
+
+function parseParticipants(value: unknown): CalendarItem['participants'] {
+	if (value === undefined) return undefined;
+	if (!Array.isArray(value))
+		throw new TypeError('Calendar item participants must be an array');
+	return value.map((participant) => {
+		if (!isRecord(participant) || typeof participant.email !== 'string')
+			throw new TypeError('Calendar item participant is invalid');
+		return {
+			email: participant.email,
+			...(typeof participant.name === 'string'
+				? { name: participant.name }
+				: {}),
+			...(typeof participant.optional === 'boolean'
+				? { optional: participant.optional }
+				: {}),
+			...(['needsAction', 'declined', 'tentative', 'accepted'].includes(
+				participant.responseStatus as string
+			)
+				? {
+						responseStatus: participant.responseStatus as
+							'needsAction' | 'declined' | 'tentative' | 'accepted'
+					}
+				: {})
+		};
+	});
+}
+
+function parseRecurrenceRule(value: unknown): CalendarItem['recurrenceRule'] {
+	if (value === undefined) return undefined;
+	if (value === null) return null;
+	if (!isRecord(value))
+		throw new TypeError('Calendar item recurrenceRule must be an object');
+	if (
+		!['none', 'daily', 'weekly', 'monthly', 'yearly'].includes(
+			value.frequency as string
+		)
+	)
+		throw new TypeError('Calendar item recurrenceRule.frequency is invalid');
+	return {
+		frequency: value.frequency as
+			'none' | 'daily' | 'weekly' | 'monthly' | 'yearly',
+		...(typeof value.interval === 'number' ? { interval: value.interval } : {}),
+		...(typeof value.custom === 'string' ? { custom: value.custom } : {})
 	};
 }
 
@@ -223,7 +312,31 @@ export function parseCalendarItem(json: string): CalendarItem {
 		readOnly: parsed.readOnly,
 		etag: parsed.etag,
 		recurrence: parseRecurrence(parsed.recurrence),
-		task: parseTask(parsed.task)
+		task: parseTask(parsed.task),
+		location: optionalNullableString(parsed, 'location'),
+		description: optionalNullableString(parsed, 'description'),
+		availability: optionalChoice(parsed, 'availability', ['busy', 'free']),
+		visibility: optionalChoice(parsed, 'visibility', [
+			'default',
+			'public',
+			'private',
+			'confidential'
+		]),
+		timeZone:
+			parsed.timeZone === null
+				? null
+				: typeof parsed.timeZone === 'string'
+					? parsed.timeZone
+					: parsed.timeZone === undefined
+						? undefined
+						: (() => {
+								throw new TypeError(
+									'Calendar item field "timeZone" must be a string or null'
+								);
+							})(),
+		recurrenceRule: parseRecurrenceRule(parsed.recurrenceRule),
+		reminders: parseReminders(parsed.reminders),
+		participants: parseParticipants(parsed.participants)
 	};
 	assertCalendarItemInvariants(item);
 	return item;

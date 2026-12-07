@@ -23,7 +23,11 @@ describe.skipIf(!process.env.CALDAV_URL)('live source reconciliation', () => {
 			password: 'dev',
 			authMethod: 'Basic' as const,
 			calendars: [
-				{ name: 'Events', url: 'events/', components: ['VEVENT' as const] }
+				{
+					name: 'Calendar',
+					url: 'calendar/',
+					components: ['VEVENT' as const, 'VTODO' as const]
+				}
 			]
 		};
 		try {

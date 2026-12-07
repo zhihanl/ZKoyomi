@@ -78,6 +78,10 @@ describe('Google Calendar adapter', () => {
 					{
 						id: 'event-1',
 						summary: 'Visible',
+						location: 'Boardroom',
+						description: 'Agenda',
+						transparency: 'transparent',
+						visibility: 'private',
 						start: { dateTime: '2026-12-07T09:00:00-07:00' },
 						end: { dateTime: '2026-12-07T10:00:00-07:00' },
 						etag: '"v1"',
@@ -100,8 +104,23 @@ describe('Google Calendar adapter', () => {
 			'2026-12-08T00:00:00Z'
 		);
 		expect(calendars[0].supports).toEqual({ events: true, tasks: false });
+		expect(calendars[0].capabilities).toMatchObject({
+			location: 'read-write',
+			description: 'read-write',
+			timeZone: 'read-write',
+			recurrence: 'read-write',
+			reminders: 'read-write',
+			availability: 'read-write',
+			visibility: 'read-write',
+			participants: 'read-write',
+			participantNotifications: 'controllable'
+		});
 		expect(items).toHaveLength(1);
 		expect(items[0].title).toBe('Visible');
+		expect(items[0].location).toBe('Boardroom');
+		expect(items[0].description).toBe('Agenda');
+		expect(items[0].availability).toBe('free');
+		expect(items[0].visibility).toBe('private');
 		expect(items[0].readOnly).toBe(false);
 		expect(eventsList).toHaveBeenCalledWith(
 			expect.objectContaining({ singleEvents: true, showDeleted: true })
@@ -149,7 +168,9 @@ describe('Google Calendar adapter', () => {
 			data: {
 				...current,
 				start: { dateTime: '2026-12-07T10:00:00-07:00' },
-				end: { dateTime: '2026-12-07T11:00:00-07:00' }
+				end: { dateTime: '2026-12-07T11:00:00-07:00' },
+				transparency: 'transparent',
+				visibility: 'private'
 			}
 		});
 		const mockedApi = {
@@ -175,18 +196,27 @@ describe('Google Calendar adapter', () => {
 		await patchGoogleItem(source, id, {
 			scope: 'series',
 			etag: '"v1"',
-			start: '2026-12-07T10:00:00-07:00[America/Edmonton]'
+			start: '2026-12-07T10:00:00-07:00[America/Edmonton]',
+			location: null,
+			description: 'Revised agenda',
+			availability: 'free',
+			visibility: 'private'
 		});
 		expect(patch).toHaveBeenCalledWith(
 			expect.objectContaining({
 				calendarId: 'primary',
 				eventId: 'series',
+				sendUpdates: 'none',
 				requestBody: {
 					start: {
 						dateTime: '2026-12-07T17:00:00Z',
 						timeZone: 'America/Edmonton'
 					},
-					end: { dateTime: '2026-12-07T18:00:00.000Z' }
+					end: { dateTime: '2026-12-07T18:00:00.000Z' },
+					location: '',
+					description: 'Revised agenda',
+					transparency: 'transparent',
+					visibility: 'private'
 				}
 			}),
 			{ headers: { 'If-Match': '"v1"' } }
@@ -237,6 +267,147 @@ describe('Google Calendar adapter', () => {
 		);
 	});
 
+	it('preserves instants across time-zone changes and leaves all-day dates unchanged', async () => {
+		const timed = {
+			id: 'zoned',
+			summary: 'DST event',
+			start: {
+				dateTime: '2026-03-08T09:30:00Z',
+				timeZone: 'America/Los_Angeles'
+			},
+			end: {
+				dateTime: '2026-03-08T10:30:00Z',
+				timeZone: 'America/Los_Angeles'
+			},
+			etag: '"zone-v1"',
+			organizer: { self: true }
+		};
+		const patch = vi.fn().mockResolvedValue({ data: timed });
+		const allDayPatch = vi.fn().mockResolvedValue({
+			data: {
+				id: 'all-day',
+				summary: 'Date',
+				start: { date: '2026-03-08' },
+				end: { date: '2026-03-09' },
+				etag: '"date-v1"',
+				organizer: { self: true }
+			}
+		});
+		const mockedApi = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [{ id: 'primary', accessRole: 'writer' }] }
+				})
+			},
+			events: {
+				get: vi
+					.fn()
+					.mockResolvedValueOnce({ data: timed })
+					.mockResolvedValueOnce({
+						data: {
+							id: 'all-day',
+							start: { date: '2026-03-08' },
+							end: { date: '2026-03-09' },
+							etag: '"date-v1"',
+							organizer: { self: true }
+						}
+					}),
+				patch: vi
+					.fn()
+					.mockImplementation((request, options) =>
+						request.eventId === 'zoned'
+							? patch(request, options)
+							: allDayPatch(request, options)
+					)
+			}
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => mockedApi);
+		const calendar = (await listGoogleCalendars(source))[0];
+		await patchGoogleItem(
+			source,
+			encodeItemId({
+				calendarId: calendar.id,
+				objectRef: 'zoned',
+				recurrenceId: null
+			}),
+			{ scope: 'series', etag: '"zone-v1"', timeZone: 'America/New_York' }
+		);
+		expect(patch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				requestBody: {
+					start: {
+						dateTime: '2026-03-08T09:30:00Z',
+						timeZone: 'America/New_York'
+					},
+					end: {
+						dateTime: '2026-03-08T10:30:00Z',
+						timeZone: 'America/New_York'
+					}
+				}
+			}),
+			{ headers: { 'If-Match': '"zone-v1"' } }
+		);
+
+		await patchGoogleItem(
+			source,
+			encodeItemId({
+				calendarId: calendar.id,
+				objectRef: 'all-day',
+				recurrenceId: null
+			}),
+			{
+				scope: 'series',
+				etag: '"date-v1"',
+				start: '2026-03-08',
+				end: '2026-03-09',
+				timeZone: 'America/New_York'
+			}
+		);
+		expect(allDayPatch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				requestBody: {
+					start: { date: '2026-03-08' },
+					end: { date: '2026-03-09' }
+				}
+			}),
+			{ headers: { 'If-Match': '"date-v1"' } }
+		);
+	});
+
+	it('maps Google precondition failures to conflicts', async () => {
+		const current = {
+			id: 'conflict',
+			start: { dateTime: '2026-12-07T09:00:00Z' },
+			end: { dateTime: '2026-12-07T10:00:00Z' },
+			etag: '"old"',
+			organizer: { self: true }
+		};
+		const mockedApi = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [{ id: 'primary', accessRole: 'writer' }] }
+				})
+			},
+			events: {
+				get: vi.fn().mockResolvedValue({ data: current }),
+				patch: vi.fn().mockRejectedValue({ code: 412 })
+			}
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => mockedApi);
+		const calendar = (await listGoogleCalendars(source))[0];
+		await expect(
+			patchGoogleItem(
+				source,
+				encodeItemId({
+					calendarId: calendar.id,
+					objectRef: 'conflict',
+					recurrenceId: null
+				}),
+				{ scope: 'series', etag: '"old"', title: 'Stale' }
+			)
+		).rejects.toMatchObject({ status: 409, conflict: true });
+	});
+
 	it('creates Google timed and all-day events from drafts', async () => {
 		const insert = vi.fn().mockResolvedValue({
 			data: {
@@ -244,6 +415,8 @@ describe('Google Calendar adapter', () => {
 				summary: 'All day',
 				start: { date: '2026-12-07' },
 				end: { date: '2026-12-08' },
+				transparency: 'transparent',
+				visibility: 'private',
 				etag: '"new"',
 				organizer: { self: true }
 			}
@@ -265,6 +438,10 @@ describe('Google Calendar adapter', () => {
 		const item = await createGoogleItem(source, calendar.id, {
 			kind: 'event',
 			title: 'All day',
+			location: 'Boardroom',
+			description: 'Agenda',
+			availability: 'free',
+			visibility: 'private',
 			start: Temporal.PlainDate.from('2026-12-07'),
 			end: Temporal.PlainDate.from('2026-12-08')
 		});
@@ -273,7 +450,11 @@ describe('Google Calendar adapter', () => {
 			expect.objectContaining({
 				requestBody: expect.objectContaining({
 					start: { date: '2026-12-07' },
-					end: { date: '2026-12-08' }
+					end: { date: '2026-12-08' },
+					location: 'Boardroom',
+					description: 'Agenda',
+					transparency: 'transparent',
+					visibility: 'private'
 				})
 			})
 		);
@@ -367,7 +548,8 @@ describe('Google Calendar adapter', () => {
 			{
 				calendarId: 'primary',
 				eventId: 'move-me',
-				destination: 'secondary'
+				destination: 'secondary',
+				sendUpdates: 'none'
 			},
 			{ headers: { 'If-Match': '"move-v1"' } }
 		);

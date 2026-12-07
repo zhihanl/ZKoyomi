@@ -23,8 +23,7 @@ const source: ServerSource = {
 	password: 'dev',
 	authMethod: 'Basic',
 	calendars: [
-		{ name: 'Events', url: 'events/', components: ['VEVENT'] },
-		{ name: 'Tasks', url: 'tasks/', components: ['VTODO'] }
+		{ name: 'Calendar', url: 'calendar/', components: ['VEVENT', 'VTODO'] }
 	]
 };
 
@@ -34,7 +33,7 @@ let client: DAVClient;
 describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 	beforeAll(async () => {
 		const calendars = await listCaldavCalendars(source);
-		events = calendars.find((calendar) => calendar.name === 'Events')!;
+		events = calendars.find((calendar) => calendar.name === 'Calendar')!;
 		client = new DAVClient({
 			serverUrl: source.url!,
 			credentials: { username: 'dev', password: 'dev' },
@@ -50,20 +49,23 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 		};
 	});
 
-	it('lists VEVENT/VTODO calendars and reads seeded occurrences/tasks', async () => {
+	it('lists one mixed-component calendar and reads seeded events and tasks', async () => {
 		const calendars = await listCaldavCalendars(source);
-		expect(
-			calendars.find((calendar) => calendar.name === 'Events')?.supports
-		).toEqual({
+		expect(calendars).toHaveLength(1);
+		expect(calendars[0].supports).toEqual({
 			events: true,
-			tasks: false
-		});
-
-		expect(
-			calendars.find((calendar) => calendar.name === 'Tasks')?.supports
-		).toEqual({
-			events: false,
 			tasks: true
+		});
+		expect(calendars[0].capabilities).toMatchObject({
+			location: 'read-write',
+			description: 'read-write',
+			timeZone: 'read-only',
+			recurrence: 'read-only',
+			reminders: 'unsupported',
+			availability: 'unsupported',
+			visibility: 'unsupported',
+			participants: 'unsupported',
+			participantNotifications: 'uncontrolled'
 		});
 		const now = Temporal.Now.instant();
 		const items = await Promise.all(
@@ -83,15 +85,13 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 	it('tests a draft without changing remote calendars', async () => {
 		await expect(testCaldavConnection(source)).resolves.toBeUndefined();
 		const calendars = await listCaldavCalendars(source);
-		expect(calendars.map((calendar) => calendar.name)).toEqual(
-			expect.arrayContaining(['Events', 'Tasks'])
-		);
+		expect(calendars.map((calendar) => calendar.name)).toEqual(['Calendar']);
 	});
 
 	it('conditionally edits a CalDAV object without dropping DESCRIPTION', async () => {
 		const remote: DAVCalendar = {
-			url: new URL('events/', source.url).toString(),
-			components: ['VEVENT']
+			url: new URL('calendar/', source.url).toString(),
+			components: ['VEVENT', 'VTODO']
 		};
 		const uid = randomUUID();
 		const filename = `${uid}.ics`;
@@ -134,6 +134,20 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 				items.filter((candidate) => candidate.title === 'Original')
 			);
 			expect(item).toBeDefined();
+			await expect(
+				patchCaldavItem(source, item.id, {
+					scope: 'series',
+					etag: item.etag,
+					availability: 'free'
+				})
+			).rejects.toMatchObject({ status: 400 });
+			await expect(
+				patchCaldavItem(source, item.id, {
+					scope: 'series',
+					etag: item.etag,
+					visibility: 'private'
+				})
+			).rejects.toMatchObject({ status: 400 });
 			const concurrentWrite = await client.updateObject({
 				url: href,
 				data: original.replace('SUMMARY:Original', 'SUMMARY:External edit')
@@ -205,12 +219,24 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 		}
 	});
 
+	it('rejects event fields unavailable on CalDAV before writing', async () => {
+		const start = Temporal.Now.zonedDateTimeISO('UTC').add({ hours: 48 });
+		await expect(
+			createCaldavItem(source, events.id, {
+				kind: 'event',
+				title: 'Unsupported availability',
+				start,
+				end: start.add({ hours: 1 }),
+				allDay: false,
+				availability: 'free'
+			})
+		).rejects.toMatchObject({ status: 400 });
+	});
+
 	it('creates and completes/reopens a provider VTODO', async () => {
-		const calendars = await listCaldavCalendars(source);
-		const tasks = calendars.find((calendar) => calendar.name === 'Tasks')!;
 		const start = Temporal.Now.zonedDateTimeISO('UTC').add({ hours: 48 });
 		const end = start.add({ hours: 1 });
-		const item = await createCaldavItem(source, tasks.id, {
+		const item = await createCaldavItem(source, events.id, {
 			kind: 'task',
 			title: 'Integration task',
 			start,
@@ -243,8 +269,8 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 				try {
 					const object = await client.fetchCalendarObjects({
 						calendar: {
-							url: new URL('tasks/', source.url).toString(),
-							components: ['VTODO']
+							url: new URL('calendar/', source.url).toString(),
+							components: ['VEVENT', 'VTODO']
 						},
 						objectUrls: [locator.objectRef.href],
 						useMultiGet: true

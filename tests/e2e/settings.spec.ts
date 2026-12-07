@@ -66,7 +66,7 @@ test('opening settings cancels an active gesture and an unsaved entry draft', as
 }) => {
 	await page.goto('/');
 	await expect(
-		page.getByRole('checkbox', { name: 'Events', exact: true })
+		page.getByRole('checkbox', { name: 'Calendar', exact: true })
 	).toBeVisible();
 	const scroll = (await page.locator('.time-scroll').boundingBox())!;
 	const column = (await page.locator('.day-column').first().boundingBox())!;
@@ -200,8 +200,8 @@ test('settings persists General preferences, contains focus, and suspends calend
 }) => {
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Tasks' })).toBeVisible();
-	await page.getByRole('checkbox', { name: 'Tasks' }).uncheck();
+	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Calendar' }).uncheck();
 	await page.getByRole('button', { name: 'Zoom out' }).click();
 	const zoom = await page.evaluate(() =>
 		localStorage.getItem('zkoyomi.pxPerMin')
@@ -245,7 +245,9 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await expect(cog).toBeFocused();
 	await expect(page.locator('.day-heading span').first()).toHaveText('Sun');
 	await page.reload();
-	await expect(page.getByRole('checkbox', { name: 'Tasks' })).not.toBeChecked();
+	await expect(
+		page.getByRole('checkbox', { name: 'Calendar' })
+	).not.toBeChecked();
 	expect(
 		await page.evaluate(() => localStorage.getItem('zkoyomi.pxPerMin'))
 	).toBe(zoom);

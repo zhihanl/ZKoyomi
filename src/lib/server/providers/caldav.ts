@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import ICAL from 'ical.js';
 import { DAVClient, type DAVCalendar, type DAVCalendarObject } from 'tsdav';
 import { Temporal } from 'temporal-polyfill';
-import type { Calendar, CalendarItem } from '../../calendar/types.js';
+import type {
+	Calendar,
+	CalendarCapabilities,
+	CalendarItem
+} from '../../calendar/types.js';
 import { decodeItemId } from '../../calendar/identity.js';
 import { HttpError, providerHttpError } from '../errors.js';
 import { parseCalendarObject } from '../ical/parse.js';
@@ -30,6 +34,31 @@ const caldavRangeCache = new Map<
 >();
 let generation = getSourceGeneration();
 let epoch = 0;
+
+const caldavCapabilities: CalendarCapabilities = {
+	location: 'read-write',
+	description: 'read-write',
+	timeZone: 'read-only',
+	recurrence: 'read-only',
+	reminders: 'unsupported',
+	availability: 'unsupported',
+	visibility: 'unsupported',
+	participants: 'unsupported',
+	participantNotifications: 'uncontrolled'
+};
+
+function assertEventFieldWritable(
+	calendar: Calendar,
+	kind: CalendarItem['kind'],
+	field: 'availability' | 'visibility'
+): void {
+	if (kind !== 'event' || calendar.capabilities?.[field] !== 'read-write') {
+		throw new HttpError(
+			400,
+			`${field === 'availability' ? 'Availability' : 'Visibility'} is not writable on this calendar`
+		);
+	}
+}
 
 export function invalidateCaldav(): void {
 	handles.clear();
@@ -192,6 +221,7 @@ async function listSourceCalendars(source: ServerSource): Promise<Calendar[]> {
 				!privilegesResolved ||
 				readOnlyFromPrivileges(privileges),
 			supports: supportedComponents(remote),
+			capabilities: caldavCapabilities,
 			visible: true
 		};
 		if (startedAt === currentGeneration())
@@ -380,6 +410,7 @@ async function findRemoteCalendar(
 		color: '#4285f4',
 		readOnly: false,
 		supports: supportedComponents(remote),
+		capabilities: caldavCapabilities,
 		visible: true
 	};
 	return { handle, calendar: remote, normalized };
@@ -423,6 +454,35 @@ export async function patchCaldavItem(
 		return uid === objectRef.uid;
 	});
 	if (!component) throw new HttpError(404, 'Calendar item not found');
+	if (patch.availability !== undefined)
+		assertEventFieldWritable(
+			normalized,
+			component.name === 'vevent' ? 'event' : 'task',
+			'availability'
+		);
+	if (patch.timeZone !== undefined)
+		throw new HttpError(
+			400,
+			'Time zone changes are not writable on CalDAV calendars'
+		);
+	if (patch.recurrence !== undefined || patch.recurrenceRule !== undefined)
+		throw new HttpError(
+			400,
+			'Recurrence changes are not writable on CalDAV calendars'
+		);
+	if (patch.reminders !== undefined)
+		throw new HttpError(400, 'Reminders are not writable on CalDAV calendars');
+	if (patch.participants !== undefined)
+		throw new HttpError(
+			400,
+			'Participants are not writable on CalDAV calendars'
+		);
+	if (patch.visibility !== undefined)
+		assertEventFieldWritable(
+			normalized,
+			component.name === 'vevent' ? 'event' : 'task',
+			'visibility'
+		);
 	const updatedData = patchCalendarObject(
 		String(object.data),
 		objectRef.uid,
@@ -556,6 +616,10 @@ export async function createCaldavItem(
 		throw new HttpError(400, 'Calendar does not support events');
 	if (draft.kind === 'task' && !normalized.supports.tasks)
 		throw new HttpError(400, 'Calendar does not support tasks');
+	if (draft.availability !== undefined)
+		assertEventFieldWritable(normalized, draft.kind, 'availability');
+	if (draft.visibility !== undefined)
+		assertEventFieldWritable(normalized, draft.kind, 'visibility');
 	if (!draft.start || !draft.end)
 		throw new HttpError(400, 'Draft start and end are required');
 	const uid = randomUUID();

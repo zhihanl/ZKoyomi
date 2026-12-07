@@ -54,12 +54,28 @@ describe('CalendarItem JSON serialization', () => {
 				timing: 'start-due'
 			}
 		};
+		const described = {
+			...timed,
+			location: 'Boardroom',
+			description: 'Agenda\nDecisions',
+			availability: 'free' as const,
+			visibility: 'private' as const
+		};
 
-		for (const original of [timed, dateOnly, task]) {
+		for (const original of [timed, dateOnly, task, described]) {
 			const parsed = parseCalendarItem(serializeCalendarItem(original));
 			expect(parsed).toEqual(original);
 			expect(serializeCalendarItem(original)).toContain('"start":"');
 		}
+		expect(
+			parseCalendarItem(JSON.stringify(timed)).description
+		).toBeUndefined();
+		expect(() =>
+			parseCalendarItem(JSON.stringify({ ...timed, location: 42 }))
+		).toThrow('location');
+		expect(() =>
+			parseCalendarItem(JSON.stringify({ ...timed, availability: 'unknown' }))
+		).toThrow('availability');
 	});
 
 	it('rejects malformed or invariant-breaking item data', () => {

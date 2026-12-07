@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-07-improve-entry-editor -->
+
+### improve-entry-editor
+
+- Replace the side panel with an editor positioned near the selected entry for both creation and editing; keep a distinguishable unsaved block on the grid while a draft is open.
+- Match the reference's compact floating card, header, icon-led field rows, grouped sections, and outlined draft block as closely as practical while respecting the app's themes and accessible controls.
+- Place the calendar or task-list selector at the upper left and the entry type at the upper right, with event- and task-relevant fields and compatible destinations.
+- Add provider-supported time zone, common recurrence, location, participants, description, availability, visibility, and reminder controls where relevant to the entry type. Keep task completion available for tasks.
+- Preserve unsupported or more complex existing data without silently changing it, and obtain confirmation before sending participant invitations or updates.
+- Preserve existing drag, all-day, read-only, save error, recurrence, time-zone, and provider behaviors; handle keyboard creation and small viewports accessibly.
+- Out of scope: Google Tasks integration, arbitrary recurrence-rule editing, provider-independent storage, and unrelated calendar features.
+
+[Archived proposal](openspec/changes/archive/2026-12-07-improve-entry-editor/proposal.md)
+
 ## [0.1.0] - 2026-12-07
 
 <!-- openspec-archive: 2026-12-07-add-changelog-release-workflow -->

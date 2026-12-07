@@ -46,6 +46,97 @@ describe('write request validation and provider errors', () => {
 		).toThrow('allDay must match');
 	});
 
+	it('accepts explicit text-field clears and rejects invalid text payloads', () => {
+		expect(
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				location: null,
+				description: 'Agenda'
+			})
+		).toMatchObject({ location: null, description: 'Agenda' });
+		expect(() =>
+			validatePatch({ scope: 'series', etag: null, location: 42 })
+		).toThrow('location must be a string');
+		expect(() =>
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				reminders: [{ method: 'popup' }]
+			})
+		).toThrow('Reminder');
+		expect(() =>
+			validateDraft({
+				calendarId: 'cal',
+				title: 'New',
+				kind: 'event',
+				start: '2026-12-07T09:00:00Z[UTC]',
+				end: '2026-12-07T10:00:00Z[UTC]',
+				description: 'x'.repeat(20_001)
+			})
+		).toThrow('description must be a string');
+	});
+
+	it('validates time zones and preserves all-day date patch types', () => {
+		expect(
+			validatePatch({
+				scope: 'series',
+				etag: '"v1"',
+				timeZone: 'America/New_York',
+				start: '2026-03-08',
+				end: '2026-03-09',
+				allDay: true
+			})
+		).toMatchObject({
+			timeZone: 'America/New_York',
+			start: '2026-03-08',
+			end: '2026-03-09',
+			allDay: true
+		});
+		expect(() =>
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				timeZone: 'Not/AZone'
+			})
+		).toThrow('valid IANA time zone');
+	});
+
+	it('validates event-only availability and visibility values', () => {
+		expect(
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				availability: 'free',
+				visibility: 'private'
+			})
+		).toMatchObject({ availability: 'free', visibility: 'private' });
+		expect(() =>
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				availability: 'sometimes'
+			})
+		).toThrow('availability');
+		expect(() =>
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				visibility: 'unlisted'
+			})
+		).toThrow('visibility');
+		expect(() =>
+			validateDraft({
+				calendarId: 'cal',
+				title: 'Task',
+				kind: 'task',
+				start: '2026-12-07T09:00:00Z[UTC]',
+				end: '2026-12-07T10:00:00Z[UTC]',
+				availability: 'free'
+			})
+		).toThrow('only supported for events');
+	});
+
 	it('maps only precondition failures to explicit conflicts', async () => {
 		const conflict = errorResponse(providerHttpError(412));
 		expect(conflict.status).toBe(409);

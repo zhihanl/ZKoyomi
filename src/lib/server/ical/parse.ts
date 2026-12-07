@@ -67,6 +67,71 @@ function valuesAsStrings(value: unknown): string {
 	return typeof value === 'string' ? value : '';
 }
 
+function textProperty(component: ICAL.Component, name: string): string | null {
+	const value = getValue(component, name);
+	return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function recurrenceRule(
+	component: ICAL.Component
+): CalendarItem['recurrenceRule'] {
+	const property = component.getFirstProperty('rrule');
+	const value = property?.getFirstValue();
+	if (!(value instanceof ICAL.Recur)) return null;
+	const frequency = String(value.freq).toLowerCase();
+	if (!['daily', 'weekly', 'monthly', 'yearly'].includes(frequency)) {
+		return { frequency: 'none', custom: value.toString() };
+	}
+	const interval =
+		typeof value.interval === 'number' && value.interval > 0
+			? value.interval
+			: 1;
+	const complex =
+		value.count ||
+		value.until ||
+		(value.parts && Object.keys(value.parts).length > 0);
+	return {
+		frequency: frequency as 'daily' | 'weekly' | 'monthly' | 'yearly',
+		interval,
+		...(complex ? { custom: value.toString() } : {})
+	};
+}
+
+function reminders(component: ICAL.Component): CalendarItem['reminders'] {
+	return component.getAllSubcomponents('valarm').flatMap((alarm) => {
+		const trigger = alarm.getFirstProperty('trigger');
+		const value = trigger?.getFirstValue();
+		if (!(value instanceof ICAL.Duration)) return [];
+		const minutes = Math.abs(
+			value.weeks * 10080 + value.days * 1440 + value.hours * 60 + value.minutes
+		);
+		const action = alarm.getFirstPropertyValue('action');
+		return [
+			{
+				method: action === 'EMAIL' ? ('email' as const) : ('popup' as const),
+				minutes
+			}
+		];
+	});
+}
+
+function participants(component: ICAL.Component): CalendarItem['participants'] {
+	return component.getAllProperties('attendee').flatMap((property) => {
+		const value = property.getFirstValue();
+		if (typeof value !== 'string') return [];
+		const email = value.replace(/^mailto:/i, '');
+		const name = property.getParameter('cn');
+		const optional = property.getParameter('role') === 'OPT-PARTICIPANT';
+		return [
+			{
+				email,
+				...(typeof name === 'string' ? { name } : {}),
+				optional
+			}
+		];
+	});
+}
+
 function overlapsRange(item: CalendarItem, from: string, to: string): boolean {
 	const rangeStart = Temporal.Instant.from(from);
 	const rangeEnd = Temporal.Instant.from(to);
@@ -245,7 +310,16 @@ function componentForItem(
 						: null,
 					timing: timing ?? 'start-only'
 				}
-			: null
+			: null,
+		location: textProperty(component, 'location'),
+		description: textProperty(component, 'description'),
+		timeZone:
+			startValue instanceof Temporal.ZonedDateTime
+				? startValue.timeZoneId
+				: null,
+		recurrenceRule: recurrenceRule(component),
+		reminders: reminders(component),
+		participants: participants(component)
 	};
 	return correctCalendarItem(item);
 }

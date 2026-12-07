@@ -11,7 +11,10 @@ import {
 import { correctCalendarItem } from '../../calendar/item.js';
 import type {
 	Calendar as NormalizedCalendar,
-	CalendarItem
+	CalendarCapabilities,
+	CalendarItem,
+	EventAvailability,
+	EventVisibility
 } from '../../calendar/types.js';
 import { HttpError, providerHttpError } from '../errors.js';
 import { getSourceGeneration, type ServerSource } from '../sources.js';
@@ -81,6 +84,18 @@ function color(value: string | null | undefined): string {
 	return value && /^#[\da-f]{6}$/i.test(value) ? value : '#4285f4';
 }
 
+const googleCapabilities: CalendarCapabilities = {
+	location: 'read-write',
+	description: 'read-write',
+	timeZone: 'read-write',
+	recurrence: 'read-write',
+	reminders: 'read-write',
+	availability: 'read-write',
+	visibility: 'read-write',
+	participants: 'read-write',
+	participantNotifications: 'controllable'
+};
+
 export async function listGoogleCalendars(
 	source: ServerSource
 ): Promise<NormalizedCalendar[]> {
@@ -101,6 +116,7 @@ export async function listGoogleCalendars(
 				color: color(entry.backgroundColor),
 				readOnly,
 				supports: { events: true, tasks: false },
+				capabilities: googleCapabilities,
 				visible: entry.selected ?? true
 			};
 			if (startedAt === currentGeneration())
@@ -143,6 +159,55 @@ function isReadOnly(event: GoogleEvent, calendarReadOnly: boolean): boolean {
 		calendarReadOnly ||
 		(event.organizer?.self !== true && event.guestsCanModify !== true)
 	);
+}
+
+function eventAvailability(
+	value: string | null | undefined
+): EventAvailability {
+	if (value === undefined || value === null || value === 'opaque')
+		return 'busy';
+	if (value === 'transparent') return 'free';
+	throw new TypeError('Google event transparency is unsupported');
+}
+
+function eventVisibility(value: string | null | undefined): EventVisibility {
+	if (value === undefined || value === null || value === 'default')
+		return 'default';
+	if (value === 'public' || value === 'private' || value === 'confidential') {
+		return value;
+	}
+	throw new TypeError('Google event visibility is unsupported');
+}
+
+function googleRecurrenceRule(
+	value: string[] | null | undefined
+): CalendarItem['recurrenceRule'] {
+	if (!value?.length) return null;
+	const rule = value.find((entry) => entry.startsWith('RRULE:'))?.slice(6);
+	if (!rule) return { frequency: 'none', custom: value.join(',') };
+	const parts = new Map(
+		rule.split(';').map((part) => {
+			const [key, val] = part.split('=');
+			return [key, val] as const;
+		})
+	);
+	const frequency = parts.get('FREQ')?.toLowerCase();
+	if (!['daily', 'weekly', 'monthly', 'yearly'].includes(frequency ?? '')) {
+		return { frequency: 'none', custom: rule };
+	}
+	const interval = Number(parts.get('INTERVAL') ?? '1');
+	return {
+		frequency: frequency as 'daily' | 'weekly' | 'monthly' | 'yearly',
+		...(Number.isInteger(interval) && interval > 0 ? { interval } : {}),
+		...(!['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].some((name) =>
+			rule.startsWith(`FREQ=${name}`)
+		) ||
+		rule.includes('BY') ||
+		rule.includes('COUNT') ||
+		rule.includes('UNTIL')
+			? { custom: rule }
+			: {})
+	};
 }
 
 function mapEvent(
@@ -202,7 +267,38 @@ function mapEvent(
 					isException: recurrenceIsException
 				}
 			: null,
-		task: null
+		task: null,
+		location: event.location || null,
+		description: event.description || null,
+		availability: eventAvailability(event.transparency),
+		visibility: eventVisibility(event.visibility),
+		timeZone:
+			event.start?.timeZone ??
+			event.end?.timeZone ??
+			(start instanceof Temporal.ZonedDateTime ? start.timeZoneId : null),
+		recurrenceRule: googleRecurrenceRule(event.recurrence),
+		reminders:
+			event.reminders?.useDefault === false
+				? (event.reminders.overrides ?? []).map((override) => ({
+						method:
+							override.method === 'email'
+								? ('email' as const)
+								: ('popup' as const),
+						minutes: override.minutes ?? 0
+					}))
+				: [],
+		participants: (event.attendees ?? []).map((attendee) => ({
+			email: attendee.email ?? '',
+			...(attendee.displayName ? { name: attendee.displayName } : {}),
+			optional: attendee.optional ?? false,
+			responseStatus:
+				attendee.responseStatus === 'needsAction' ||
+				attendee.responseStatus === 'declined' ||
+				attendee.responseStatus === 'tentative' ||
+				attendee.responseStatus === 'accepted'
+					? attendee.responseStatus
+					: 'needsAction'
+		}))
 	});
 }
 
@@ -403,7 +499,8 @@ export async function patchGoogleItem(
 				{
 					calendarId: reference.googleId,
 					eventId,
-					destination: target.googleId
+					destination: target.googleId,
+					sendUpdates: 'none'
 				},
 				patch.etag ? { headers: { 'If-Match': patch.etag } } : {}
 			);
@@ -457,6 +554,76 @@ export async function patchGoogleItem(
 			requestBody = { start: newStart, end: newEnd };
 		}
 		if (patch.title !== undefined) requestBody.summary = patch.title;
+		if (patch.location !== undefined)
+			requestBody.location = patch.location ?? '';
+		if (patch.description !== undefined)
+			requestBody.description = patch.description ?? '';
+		if (patch.availability !== undefined)
+			requestBody.transparency =
+				patch.availability === 'free' ? 'transparent' : 'opaque';
+		if (patch.visibility !== undefined)
+			requestBody.visibility = patch.visibility;
+		if (patch.timeZone !== undefined && patch.timeZone !== null) {
+			if (!patch.start && current.start?.dateTime) {
+				requestBody.start = {
+					dateTime: Temporal.Instant.from(current.start.dateTime).toString({
+						smallestUnit: 'second'
+					}),
+					timeZone: patch.timeZone
+				};
+				if (current.end?.dateTime) {
+					requestBody.end = {
+						dateTime: Temporal.Instant.from(current.end.dateTime).toString({
+							smallestUnit: 'second'
+						}),
+						timeZone: patch.timeZone
+					};
+				}
+			}
+		}
+		if (patch.recurrence !== undefined || patch.recurrenceRule !== undefined) {
+			const rule =
+				patch.recurrenceRule !== undefined
+					? patch.recurrenceRule
+					: patch.recurrence;
+			requestBody.recurrence =
+				rule === null || rule?.frequency === 'none'
+					? []
+					: rule?.custom
+						? [
+								rule.custom.startsWith('RRULE:')
+									? rule.custom
+									: `RRULE:${rule.custom}`
+							]
+						: [
+								`RRULE:FREQ=${rule!.frequency.toUpperCase()}${rule!.interval && rule!.interval !== 1 ? `;INTERVAL=${rule!.interval}` : ''}`
+							];
+		}
+		if (patch.reminders !== undefined) {
+			requestBody.reminders =
+				patch.reminders === null
+					? { useDefault: true }
+					: {
+							useDefault: false,
+							overrides: patch.reminders.map((reminder) => ({
+								method: reminder.method,
+								minutes: reminder.minutes
+							}))
+						};
+		}
+		if (patch.participants !== undefined) {
+			if (!patch.notifyParticipants) {
+				throw new HttpError(
+					400,
+					'Participant changes require explicit notification confirmation'
+				);
+			}
+			requestBody.attendees = (patch.participants ?? []).map((participant) => ({
+				email: participant.email,
+				displayName: participant.name,
+				optional: participant.optional
+			}));
+		}
 		if (patch.start && patch.scope !== 'series') {
 			requestBody.start = googleDateTime(patch.start);
 			if (patch.end) requestBody.end = googleDateTime(patch.end);
@@ -485,7 +652,8 @@ export async function patchGoogleItem(
 			{
 				calendarId: destination.googleId,
 				eventId,
-				requestBody
+				requestBody,
+				sendUpdates: patch.notifyParticipants ? 'all' : 'none'
 			},
 			ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
 		);
@@ -567,7 +735,69 @@ export async function createGoogleItem(
 				id: randomUUID().replaceAll('-', ''),
 				summary: draft.title,
 				start: googleDateTime(draft.start.toString()),
-				end: googleDateTime(draft.end.toString())
+				end: googleDateTime(draft.end.toString()),
+				...(draft.location !== undefined
+					? { location: draft.location ?? '' }
+					: {}),
+				...(draft.description !== undefined
+					? { description: draft.description ?? '' }
+					: {}),
+				...(draft.availability !== undefined
+					? {
+							transparency:
+								draft.availability === 'free' ? 'transparent' : 'opaque'
+						}
+					: {}),
+				...(draft.visibility !== undefined
+					? { visibility: draft.visibility }
+					: {}),
+				...(draft.timeZone !== undefined && draft.timeZone
+					? {
+							start: {
+								...googleDateTime(draft.start.toString()),
+								timeZone: draft.timeZone
+							},
+							end: {
+								...googleDateTime(draft.end.toString()),
+								timeZone: draft.timeZone
+							}
+						}
+					: {}),
+				...(draft.recurrenceRule !== undefined
+					? {
+							recurrence:
+								draft.recurrenceRule === null ||
+								draft.recurrenceRule.frequency === 'none'
+									? []
+									: [
+											draft.recurrenceRule.custom
+												? draft.recurrenceRule.custom.startsWith('RRULE:')
+													? draft.recurrenceRule.custom
+													: `RRULE:${draft.recurrenceRule.custom}`
+												: `RRULE:FREQ=${draft.recurrenceRule.frequency.toUpperCase()}${draft.recurrenceRule.interval && draft.recurrenceRule.interval !== 1 ? `;INTERVAL=${draft.recurrenceRule.interval}` : ''}`
+										]
+						}
+					: {}),
+				...(draft.reminders !== undefined
+					? {
+							reminders: {
+								useDefault: draft.reminders.length === 0,
+								overrides: draft.reminders.map((reminder) => ({
+									method: reminder.method,
+									minutes: reminder.minutes
+								}))
+							}
+						}
+					: {}),
+				...(draft.participants !== undefined
+					? {
+							attendees: draft.participants.map((participant) => ({
+								email: participant.email,
+								displayName: participant.name,
+								optional: participant.optional
+							}))
+						}
+					: {})
 			}
 		});
 		const item = mapEvent(

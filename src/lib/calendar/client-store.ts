@@ -28,6 +28,16 @@ export interface ItemCreate {
 	end: string;
 	kind: 'event' | 'task';
 	status?: TaskInfo['status'];
+	location?: string | null;
+	description?: string | null;
+	availability?: CalendarItem['availability'];
+	visibility?: CalendarItem['visibility'];
+	timeZone?: string | null;
+	recurrence?: CalendarItem['recurrenceRule'];
+	recurrenceRule?: CalendarItem['recurrenceRule'];
+	reminders?: CalendarItem['reminders'];
+	participants?: CalendarItem['participants'];
+	notifyParticipants?: boolean;
 }
 
 type FetchLike = typeof fetch;
@@ -199,6 +209,29 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 				...original,
 				title: patch.title ?? original.title,
 				calendarId: patch.calendarId ?? original.calendarId,
+				location:
+					patch.location === undefined ? original.location : patch.location,
+				description:
+					patch.description === undefined
+						? original.description
+						: patch.description,
+				availability: patch.availability ?? original.availability,
+				visibility: patch.visibility ?? original.visibility,
+				timeZone: patch.timeZone ?? original.timeZone,
+				recurrenceRule:
+					patch.recurrenceRule !== undefined
+						? patch.recurrenceRule
+						: patch.recurrence !== undefined
+							? patch.recurrence
+							: original.recurrenceRule,
+				reminders:
+					patch.reminders === undefined
+						? original.reminders
+						: (patch.reminders ?? []),
+				participants:
+					patch.participants === undefined
+						? original.participants
+						: (patch.participants ?? []),
 				allDay,
 				start,
 				end,

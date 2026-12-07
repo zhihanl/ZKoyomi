@@ -41,6 +41,11 @@
 	import type {
 		Calendar,
 		CalendarItem,
+		EventAvailability,
+		EventVisibility,
+		RecurrenceRule,
+		Reminder,
+		Participant,
 		PlainDate,
 		Source,
 		ZonedDateTime
@@ -74,15 +79,34 @@
 	let now = $state(Temporal.Now.zonedDateTimeISO());
 	let pxPerMin = $state(1);
 	let selectedItem = $state<CalendarItem | null>(null);
+	let editorAnchor = $state<HTMLElement | null>(null);
 	let editorOpen = $state(false);
 	let editorTitle = $state('');
+	let editorLocation = $state('');
+	let editorDescription = $state('');
+	let editorAvailability = $state<EventAvailability>('busy');
+	let editorVisibility = $state<EventVisibility>('default');
+	let editorTimeZone = $state('UTC');
+	let editorRecurrence = $state<RecurrenceRule | null>(null);
+	let editorReminders = $state<Reminder[]>([]);
+	let editorParticipants = $state<Participant[]>([]);
 	let editorStart = $state('');
 	let editorEnd = $state('');
+	let editorPreview = $state<{
+		title: string;
+		location: string | null;
+		description: string | null;
+		calendarId: string;
+		allDay: boolean;
+		start: string;
+		end: string;
+	} | null>(null);
 	let editorAllDay = $state(false);
 	let editorCalendarId = $state('');
 	let editorKind = $state<'event' | 'task'>('event');
 	let editorCompleted = $state(false);
 	let editorError = $state<string | null>(null);
+	let editorDateError = $state<string | null>(null);
 	let overflowDay = $state<number | null>(null);
 	let mounted = $state(false);
 	let scrollElement: HTMLDivElement;
@@ -183,6 +207,7 @@
 		allDayLayout.items.filter((item) => !item.hidden)
 	);
 	const previewBar = $derived(allDayPreviewGeometry());
+	const editorPreviewBar = $derived(draftAllDayGeometry());
 
 	function zonedStartOfDay(date: PlainDate): ZonedDateTime {
 		return Temporal.ZonedDateTime.from({
@@ -307,6 +332,7 @@
 		cancelInteraction();
 		editorOpen = false;
 		selectedItem = null;
+		editorAnchor = null;
 		settingsTrigger =
 			event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 		settingsSection = 'general';
@@ -433,17 +459,34 @@
 		}
 		event?.stopPropagation();
 		selectedItem = item;
+		editorAnchor =
+			event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 		editorTitle = item.title;
+		editorLocation = item.location ?? '';
+		editorDescription = item.description ?? '';
+		editorAvailability = item.availability ?? 'busy';
+		editorVisibility = item.visibility ?? 'default';
+		const calendar = calendars.find((entry) => entry.id === item.calendarId);
+		editorTimeZone =
+			calendar?.capabilities?.timeZone === 'read-write'
+				? (item.timeZone ??
+					(item.start instanceof Temporal.ZonedDateTime
+						? item.start.timeZoneId
+						: displayZone))
+				: displayZone;
+		editorRecurrence = item.recurrenceRule ?? null;
+		editorReminders = item.reminders ?? [];
+		editorParticipants = item.participants ?? [];
 		editorAllDay = item.allDay;
 		editorStart = item.allDay
 			? (item.start as PlainDate).toString()
-			: toDisplayZone(item.start as ZonedDateTime, displayZone)
+			: toDisplayZone(item.start as ZonedDateTime, editorTimeZone)
 					.toPlainDateTime()
 					.toString()
 					.slice(0, 16);
 		editorEnd = item.allDay
 			? (item.end as PlainDate).toString()
-			: toDisplayZone(item.end as ZonedDateTime, displayZone)
+			: toDisplayZone(item.end as ZonedDateTime, editorTimeZone)
 					.toPlainDateTime()
 					.toString()
 					.slice(0, 16);
@@ -452,18 +495,29 @@
 		editorCompleted = item.task?.status === 'COMPLETED';
 		editorError = null;
 		editorOpen = true;
+		updateEditorPreview();
 	}
 
 	function openDraft(
 		date = now.toPlainDate(),
 		minute?: number,
-		allDay = false
+		allDay = false,
+		anchor: HTMLElement | null = null
 	): void {
 		selectedItem = null;
+		editorAnchor = anchor;
 		editorAllDay = allDay;
 		editorKind = 'event';
 		editorCompleted = false;
 		editorTitle = '';
+		editorLocation = '';
+		editorDescription = '';
+		editorAvailability = 'busy';
+		editorVisibility = 'default';
+		editorTimeZone = displayZone;
+		editorRecurrence = null;
+		editorReminders = [];
+		editorParticipants = [];
 		editorCalendarId = writableCalendarId();
 		if (allDay) {
 			editorStart = date.toString();
@@ -484,6 +538,139 @@
 		}
 		editorError = null;
 		editorOpen = true;
+		updateEditorPreview();
+	}
+
+	function closeEditor(): void {
+		editorOpen = false;
+		selectedItem = null;
+		editorAnchor = null;
+	}
+
+	function changeEditorKind(kind: 'event' | 'task'): void {
+		editorKind = kind;
+		const supportsKind = (calendar: Calendar) =>
+			kind === 'event' ? calendar.supports.events : calendar.supports.tasks;
+		const current = calendars.find(
+			(calendar) =>
+				calendar.id === editorCalendarId &&
+				!calendar.readOnly &&
+				supportsKind(calendar)
+		);
+		const compatible =
+			current ??
+			calendars.find(
+				(calendar) => !calendar.readOnly && supportsKind(calendar)
+			);
+		if (!compatible) {
+			editorError = `No writable calendar supports ${kind}s.`;
+			return;
+		}
+		editorCalendarId = compatible.id;
+		editorError = null;
+		updateEditorPreview();
+	}
+
+	function updateEditorPreview(): void {
+		try {
+			if (editorAllDay) {
+				const start = Temporal.PlainDate.from(editorStart);
+				const end = Temporal.PlainDate.from(editorEnd);
+				if (Temporal.PlainDate.compare(start, end) >= 0) {
+					editorDateError = 'End date must be after start date.';
+					return;
+				}
+			} else {
+				const start = Temporal.PlainDateTime.from(editorStart);
+				const end = Temporal.PlainDateTime.from(editorEnd);
+				if (Temporal.PlainDateTime.compare(start, end) >= 0) {
+					editorDateError = 'End time must be after start time.';
+					return;
+				}
+			}
+			editorDateError = null;
+			editorPreview = {
+				title: editorTitle,
+				location: editorLocation || null,
+				description: editorDescription || null,
+				calendarId: editorCalendarId,
+				allDay: editorAllDay,
+				start: editorStart,
+				end: editorEnd
+			};
+		} catch {
+			editorDateError = 'Enter a valid start and end date/time.';
+		}
+	}
+
+	function changeEditorTitle(value: string): void {
+		editorTitle = value;
+		updateEditorPreview();
+	}
+
+	function changeEditorCalendar(value: string): void {
+		editorCalendarId = value;
+		updateEditorPreview();
+	}
+
+	function changeEditorStart(value: string): void {
+		editorStart = value;
+		updateEditorPreview();
+	}
+
+	function changeEditorEnd(value: string): void {
+		editorEnd = value;
+		updateEditorPreview();
+	}
+
+	function draftAllDayGeometry() {
+		if (!editorOpen || !editorPreview?.allDay) return null;
+		try {
+			const visibleStart = visibleRange.start.toPlainDate();
+			const start = Temporal.PlainDate.from(editorPreview.start);
+			const end = Temporal.PlainDate.from(editorPreview.end);
+			const startDayIndex = Math.max(0, start.since(visibleStart).days);
+			const endDayIndex = Math.min(
+				dayDates.length,
+				end.since(visibleStart).days
+			);
+			if (startDayIndex >= endDayIndex) return null;
+			return { startDayIndex, endDayIndex };
+		} catch {
+			return null;
+		}
+	}
+
+	function draftTimedGeometry(date: PlainDate) {
+		if (!editorOpen || !editorPreview || editorPreview.allDay) return null;
+		try {
+			const start = Temporal.PlainDateTime.from(editorPreview.start)
+				.toZonedDateTime(editorTimeZone)
+				.withTimeZone(displayZone);
+			const end = Temporal.PlainDateTime.from(editorPreview.end)
+				.toZonedDateTime(editorTimeZone)
+				.withTimeZone(displayZone);
+			const dayStart = zonedStartOfDay(date);
+			const dayEnd = zonedStartOfDay(date.add({ days: 1 }));
+			if (
+				Temporal.ZonedDateTime.compare(start, end) >= 0 ||
+				Temporal.ZonedDateTime.compare(start, dayEnd) >= 0 ||
+				Temporal.ZonedDateTime.compare(end, dayStart) <= 0
+			) {
+				return null;
+			}
+			const top =
+				Temporal.PlainDate.compare(start.toPlainDate(), date) < 0
+					? 0
+					: minutesFromLocalMidnight(start);
+			const bottom =
+				Temporal.PlainDate.compare(end.toPlainDate(), date) > 0
+					? 1440
+					: minutesFromLocalMidnight(end);
+			return { top, height: Math.max(snapMinutes, bottom - top) };
+		} catch {
+			return null;
+		}
 	}
 
 	function writableCalendarId(): string {
@@ -519,26 +706,133 @@
 				.slice(0, 16);
 		}
 		editorAllDay = allDay;
+		updateEditorPreview();
+	}
+
+	function changeEditorTimeZone(timeZone: string): void {
+		if (editorAllDay) {
+			editorTimeZone = timeZone;
+			updateEditorPreview();
+			return;
+		}
+		try {
+			Temporal.Now.zonedDateTimeISO(timeZone);
+			const start = Temporal.ZonedDateTime.from(
+				`${editorStart}[${editorTimeZone}]`
+			);
+			const end = Temporal.ZonedDateTime.from(
+				`${editorEnd}[${editorTimeZone}]`
+			);
+			editorStart = start
+				.withTimeZone(timeZone)
+				.toPlainDateTime()
+				.toString()
+				.slice(0, 16);
+			editorEnd = end
+				.withTimeZone(timeZone)
+				.toPlainDateTime()
+				.toString()
+				.slice(0, 16);
+			editorTimeZone = timeZone;
+			updateEditorPreview();
+		} catch {
+			editorError = 'Choose a valid time zone.';
+		}
 	}
 
 	async function saveEntry(): Promise<void> {
 		editorError = null;
 		try {
+			updateEditorPreview();
+			if (editorDateError) throw new Error(editorDateError);
+			const destination = calendars.find(
+				(calendar) => calendar.id === editorCalendarId
+			);
+			if (
+				!destination ||
+				destination.readOnly ||
+				(editorKind === 'event'
+					? !destination.supports.events
+					: !destination.supports.tasks)
+			) {
+				throw new Error(
+					`Choose a writable calendar that supports ${editorKind}s.`
+				);
+			}
 			const start = editorAllDay
 				? Temporal.PlainDate.from(editorStart).toString()
 				: Temporal.PlainDateTime.from(editorStart)
-						.toZonedDateTime(displayZone)
+						.toZonedDateTime(editorTimeZone)
 						.toString();
 			const end = editorAllDay
 				? Temporal.PlainDate.from(editorEnd).toString()
 				: Temporal.PlainDateTime.from(editorEnd)
-						.toZonedDateTime(displayZone)
+						.toZonedDateTime(editorTimeZone)
 						.toString();
+			const eventDetails =
+				editorKind === 'event'
+					? {
+							...(destination.capabilities?.availability === 'read-write'
+								? { availability: editorAvailability }
+								: {}),
+							...(destination.capabilities?.visibility === 'read-write'
+								? { visibility: editorVisibility }
+								: {})
+						}
+					: {};
+			const participantsChanged =
+				JSON.stringify(editorParticipants) !==
+				JSON.stringify(selectedItem?.participants ?? []);
+			if (
+				editorKind === 'event' &&
+				participantsChanged &&
+				destination.capabilities?.participantNotifications === 'controllable'
+			) {
+				const confirmed = window.confirm(
+					'Participant changes may send invitations or updates through this provider. Continue and notify participants?'
+				);
+				if (!confirmed) return;
+			}
 			if (selectedItem) {
 				await itemStore.update(selectedItem.id, {
 					scope: 'series',
 					etag: selectedItem.etag,
 					title: editorTitle,
+					location: editorLocation || null,
+					description: editorDescription || null,
+					...eventDetails,
+					...(destination.capabilities?.timeZone === 'read-write'
+						? { timeZone: editorTimeZone }
+						: {}),
+					...(destination.capabilities?.recurrence === 'read-write'
+						? { recurrenceRule: editorRecurrence }
+						: {}),
+					...(destination.capabilities?.reminders === 'read-write'
+						? { reminders: editorReminders }
+						: {}),
+					...(editorKind === 'event' &&
+					destination.capabilities?.participants === 'read-write'
+						? {
+								participants: editorParticipants,
+								notifyParticipants: participantsChanged
+							}
+						: {}),
+					...(destination.capabilities?.timeZone === 'read-write'
+						? { timeZone: editorTimeZone }
+						: {}),
+					...(destination.capabilities?.recurrence === 'read-write'
+						? { recurrenceRule: editorRecurrence }
+						: {}),
+					...(destination.capabilities?.reminders === 'read-write'
+						? { reminders: editorReminders }
+						: {}),
+					...(editorKind === 'event' &&
+					destination.capabilities?.participants === 'read-write'
+						? {
+								participants: editorParticipants,
+								notifyParticipants: participantsChanged
+							}
+						: {}),
 					calendarId: editorCalendarId,
 					allDay: editorAllDay,
 					start,
@@ -551,6 +845,9 @@
 				await itemStore.create({
 					calendarId: editorCalendarId,
 					title: editorTitle,
+					location: editorLocation || null,
+					description: editorDescription || null,
+					...eventDetails,
 					allDay: editorAllDay,
 					start,
 					end,
@@ -562,6 +859,7 @@
 			}
 			editorOpen = false;
 			selectedItem = null;
+			editorAnchor = null;
 		} catch (error) {
 			editorError =
 				error instanceof Error ? error.message : 'Could not save entry';
@@ -654,7 +952,7 @@
 			return;
 		}
 		if (event.key === 'Escape' && editorOpen) {
-			editorOpen = false;
+			closeEditor();
 			return;
 		}
 		const target = event.target;
@@ -834,7 +1132,7 @@
 			(event.clientY - bounds.top + (scrollElement?.scrollTop ?? 0)) / pxPerMin,
 			snapMinutes
 		);
-		openDraft(date, Math.max(0, Math.min(1440, minute)));
+		openDraft(date, Math.max(0, Math.min(1440, minute)), false, target);
 	}
 
 	function pointerPositionAt(point: { x: number; y: number }) {
@@ -1114,10 +1412,14 @@
 				} else {
 					const position = pointerPositionAt(effect.gesture.start);
 					if (position) {
+						const anchorSelector = position.allDay
+							? `.all-day-cell[data-day-index="${position.dayIndex}"]`
+							: `.day-column[data-day-index="${position.dayIndex}"]`;
 						openDraft(
 							visibleRange.start.toPlainDate().add({ days: position.dayIndex }),
 							position.minute,
-							position.allDay
+							position.allDay,
+							calendarPanel.querySelector<HTMLElement>(anchorSelector)
 						);
 					}
 				}
@@ -1215,9 +1517,19 @@
 		values: NonNullable<typeof pointerPreview>
 	): void {
 		selectedItem = null;
+		editorAnchor = null;
 		editorTitle = values.title;
+		editorLocation = '';
+		editorDescription = '';
+		editorAvailability = 'busy';
+		editorVisibility = 'default';
+		editorTimeZone = displayZone;
+		editorRecurrence = null;
+		editorReminders = [];
+		editorParticipants = [];
 		editorCalendarId = values.calendarId;
 		editorKind = 'event';
+		editorCompleted = false;
 		editorAllDay = values.allDay;
 		editorStart = values.allDay
 			? values.start
@@ -1235,6 +1547,7 @@
 					.slice(0, 16);
 		editorError = null;
 		editorOpen = true;
+		updateEditorPreview();
 	}
 
 	function handlePointerDown(event: PointerEvent): void {
@@ -1493,7 +1806,8 @@
 						data-day-index={dayIndex}
 						style={`grid-column:${dayIndex + 2}; grid-row:1 / span ${Math.max(1, allDayLayout.visibleRowCount)}`}
 						aria-label={`Create all-day entry on ${date.toString()}`}
-						onclick={() => openDraft(date, undefined, true)}
+						onclick={(event) =>
+							openDraft(date, undefined, true, event.currentTarget)}
 					></button>
 				{/each}
 				{#each visibleAllDayBars as bar (`${bar.itemId}:${bar.startDayIndex}`)}
@@ -1502,6 +1816,7 @@
 						class="item-chip all-day-bar"
 						data-item-id={bar.itemId}
 						class:completed={item.task?.status === 'COMPLETED'}
+						class:editing={editorOpen && selectedItem?.id === item.id}
 						class:dragging={pointerPreview?.itemId === item.id}
 						style={`--calendar-color:${calendarColor(item.calendarId)}; grid-column:${bar.startDayIndex + 2} / ${bar.endDayIndex + 2}; grid-row:${bar.row + 1};`}
 						onclick={(event) => openItem(item, event)}
@@ -1526,6 +1841,15 @@
 						style={`grid-column:${previewBar.startDayIndex + 2} / ${previewBar.endDayIndex + 2}; grid-row:1`}
 					>
 						{pointerPreview?.title || 'New entry'}
+					</div>
+				{/if}
+				{#if editorPreviewBar}
+					<div
+						class="all-day-ghost draft-ghost"
+						data-draft-preview
+						style={`--calendar-color:${calendarColor(editorPreview?.calendarId ?? editorCalendarId)}; grid-column:${editorPreviewBar.startDayIndex + 2} / ${editorPreviewBar.endDayIndex + 2}; grid-row:1`}
+					>
+						{editorPreview?.title || 'Draft'}
 					</div>
 				{/if}
 				{#each allDayLayout.overflowCounts as count, dayIndex (dayIndex)}
@@ -1592,6 +1916,7 @@
 					</div>
 					{#each dayDates as date, dayIndex (date.toString())}
 						{@const timePreview = timedPreviewForDay(date)}
+						{@const editorTimePreview = draftTimedGeometry(date)}
 						<div
 							class:today={date.toString() === today}
 							class="day-column"
@@ -1608,6 +1933,8 @@
 									class="timed-item"
 									data-item-id={block.item.id}
 									class:completed={block.item.task?.status === 'COMPLETED'}
+									class:editing={editorOpen &&
+										selectedItem?.id === block.item.id}
 									class:dragging={pointerPreview?.itemId === block.item.id}
 									style={`--calendar-color:${calendarColor(block.item.calendarId)}; --top-min:${block.top}; --height-min:${block.height}; --left-frac:${block.leftFraction}; --width-frac:${block.widthFraction};`}
 									title={block.item.title}
@@ -1632,6 +1959,15 @@
 									style={`--top-min:${timePreview.top}; --height-min:${timePreview.height};`}
 								>
 									{pointerPreview?.title || 'New entry'}
+								</div>
+							{/if}
+							{#if editorTimePreview}
+								<div
+									class="timed-ghost draft-ghost"
+									data-draft-preview
+									style={`--calendar-color:${calendarColor(editorPreview?.calendarId ?? editorCalendarId)}; --top-min:${editorTimePreview.top}; --height-min:${editorTimePreview.height};`}
+								>
+									{editorPreview?.title || 'Draft'}
 								</div>
 							{/if}
 							{#if date.toString() === today}
@@ -1665,24 +2001,41 @@
 	<EntryPanel
 		open={editorOpen}
 		{selectedItem}
+		anchor={editorAnchor}
 		calendars={editorCalendars}
 		{editorTitle}
+		{editorLocation}
+		{editorDescription}
+		{editorAvailability}
+		{editorVisibility}
+		{editorTimeZone}
+		{editorRecurrence}
+		{editorReminders}
+		{editorParticipants}
 		{editorKind}
 		{editorCalendarId}
 		{editorAllDay}
 		{editorStart}
 		{editorEnd}
 		{editorCompleted}
-		{editorError}
-		onClose={() => (editorOpen = false)}
+		editorError={editorError ?? editorDateError}
+		onClose={closeEditor}
 		onSave={saveEntry}
 		onDelete={deleteSelectedItem}
-		onTitleChange={(value) => (editorTitle = value)}
-		onKindChange={(value) => (editorKind = value)}
-		onCalendarChange={(value) => (editorCalendarId = value)}
+		onTitleChange={changeEditorTitle}
+		onLocationChange={(value) => (editorLocation = value)}
+		onDescriptionChange={(value) => (editorDescription = value)}
+		onAvailabilityChange={(value) => (editorAvailability = value)}
+		onVisibilityChange={(value) => (editorVisibility = value)}
+		onTimeZoneChange={changeEditorTimeZone}
+		onRecurrenceChange={(value) => (editorRecurrence = value)}
+		onRemindersChange={(value) => (editorReminders = value)}
+		onParticipantsChange={(value) => (editorParticipants = value)}
+		onKindChange={changeEditorKind}
+		onCalendarChange={changeEditorCalendar}
 		onAllDayChange={changeEditorAllDay}
-		onStartChange={(value) => (editorStart = value)}
-		onEndChange={(value) => (editorEnd = value)}
+		onStartChange={changeEditorStart}
+		onEndChange={changeEditorEnd}
 		onCompletedChange={(value) => (editorCompleted = value)}
 	/>
 	{#if settingsOpen}
@@ -1840,6 +2193,12 @@
 		pointer-events: none;
 	}
 
+	.draft-ghost {
+		border-color: var(--calendar-color);
+		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
+		color: var(--text);
+	}
+
 	.all-day-ghost {
 		align-self: center;
 		height: 22px;
@@ -1979,6 +2338,10 @@
 		font-size: 11px;
 		font-weight: 600;
 		text-overflow: ellipsis;
+	}
+
+	.editing {
+		opacity: 0.3;
 	}
 
 	.timed-item input {
