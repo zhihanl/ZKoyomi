@@ -37,4 +37,7 @@ context: |
 operations:
   apply:
     guidance:
-      - Use the Docker Compose development environment for dependency installation and project validation; do not require host Node.js or npm.
+      - >-
+        Use recipes in the repository justfile for development, dependency
+        installation, validation, testing, and production Docker operations; do
+        not invoke Docker Compose, npm, or package managers directly.

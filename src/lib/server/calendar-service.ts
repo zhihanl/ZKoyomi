@@ -6,7 +6,7 @@ import {
 	fetchCaldavItems,
 	listCaldavCalendars,
 	patchCaldavItem
-} from './caldav.js';
+} from './providers/caldav.js';
 import { HttpError } from './errors.js';
 import {
 	createGoogleItem,
@@ -14,7 +14,7 @@ import {
 	fetchGoogleItems,
 	listGoogleCalendars,
 	patchGoogleItem
-} from './google.js';
+} from './providers/google.js';
 import { providerCache } from './cache.js';
 import { getSources, type ServerSource } from './sources.js';
 import type { ServerItemPatch } from './validation.js';

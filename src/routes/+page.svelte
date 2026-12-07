@@ -1,5 +1,5 @@
 <script lang="ts">
-	import CalendarView from '#lib/calendar/CalendarView.svelte';
+	import CalendarView from './_components/CalendarView.svelte';
 </script>
 
 <CalendarView />

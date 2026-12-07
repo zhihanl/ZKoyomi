@@ -1,7 +1,12 @@
 import { writable } from 'svelte/store';
 import { Temporal } from 'temporal-polyfill';
 import { assertCalendarItemInvariants, parseCalendarItem } from './item.js';
-import type { CalendarItem, ItemPatch, ZonedDateTime } from './types.js';
+import type {
+	CalendarItem,
+	ItemPatch,
+	TaskInfo,
+	ZonedDateTime
+} from './types.js';
 
 export interface ItemFetchRange {
 	from: string;
@@ -13,6 +18,16 @@ export interface ItemStoreState {
 	loading: boolean;
 	error: string | null;
 	notice: string | null;
+}
+
+export interface ItemCreate {
+	calendarId: string;
+	title: string;
+	allDay: boolean;
+	start: string;
+	end: string;
+	kind: 'event' | 'task';
+	status?: TaskInfo['status'];
 }
 
 type FetchLike = typeof fetch;
@@ -64,7 +79,11 @@ function parseItems(payload: unknown): CalendarItem[] {
 	return payload.map((item) => parseCalendarItem(JSON.stringify(item)));
 }
 
-function responseErrorMessage(payload: unknown, status: number): string {
+function responseErrorMessage(
+	payload: unknown,
+	status: number,
+	fallback = 'Could not load calendar items'
+): string {
 	if (
 		typeof payload === 'object' &&
 		payload !== null &&
@@ -73,7 +92,7 @@ function responseErrorMessage(payload: unknown, status: number): string {
 	) {
 		return payload.error;
 	}
-	return `Could not load calendar items (HTTP ${status})`;
+	return `${fallback} (HTTP ${status})`;
 }
 
 export function createItemStore(fetcher: FetchLike = fetch) {
@@ -241,6 +260,35 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		}
 	}
 
+	async function create(draft: ItemCreate): Promise<CalendarItem> {
+		const response = await fetcher('/api/items', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(draft)
+		});
+		let payload: unknown;
+		try {
+			payload = await response.json();
+		} catch (error) {
+			throw new Error('Item creation API returned invalid JSON', {
+				cause: error
+			});
+		}
+		if (!response.ok) {
+			throw new ApiResponseError(
+				responseErrorMessage(payload, response.status, 'Could not create entry')
+			);
+		}
+		const item = parseCalendarItem(JSON.stringify(payload));
+		state.update((current) => ({
+			...current,
+			items: mergeItemsById(current.items, [item]),
+			error: null,
+			notice: null
+		}));
+		return item;
+	}
+
 	async function remove(itemId: string): Promise<void> {
 		let original: CalendarItem | undefined;
 		state.update((current) => {
@@ -314,14 +362,5 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		}
 	}
 
-	function insert(item: CalendarItem): void {
-		state.update((current) => ({
-			...current,
-			items: mergeItemsById(current.items, [item]),
-			error: null,
-			notice: null
-		}));
-	}
-
-	return { state, load, update, remove, insert };
+	return { state, load, create, update, remove };
 }

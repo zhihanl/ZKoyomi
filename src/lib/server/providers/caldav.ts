@@ -1,0 +1,528 @@
+import { randomUUID } from 'node:crypto';
+import ICAL from 'ical.js';
+import { DAVClient, type DAVCalendar, type DAVCalendarObject } from 'tsdav';
+import { Temporal } from 'temporal-polyfill';
+import type { Calendar, CalendarItem } from '../../calendar/types.js';
+import { decodeItemId } from '../../calendar/identity.js';
+import { HttpError, providerHttpError } from '../errors.js';
+import { parseCalendarObject } from '../ical/parse.js';
+import {
+	createCalendarObject,
+	deleteCalendarOccurrence,
+	patchCalendarObject
+} from '../ical/write.js';
+import type { ServerSource } from '../sources.js';
+import type { ServerItemPatch } from '../validation.js';
+
+interface CaldavHandle {
+	client: DAVClient;
+	calendars: DAVCalendar[];
+}
+
+const handles = new Map<string, Promise<CaldavHandle>>();
+const calendarRefs = new Map<
+	string,
+	{ source: ServerSource; calendar: Calendar }
+>();
+const caldavRangeCache = new Map<
+	string,
+	{ version: string; items: CalendarItem[] }
+>();
+
+function stableId(sourceId: string, href: string): string {
+	return `caldav:${sourceId}:${Buffer.from(href).toString('base64url')}`;
+}
+
+function supportedComponents(calendar: DAVCalendar): {
+	events: boolean;
+	tasks: boolean;
+} {
+	const components = calendar.components ?? [];
+	return {
+		events: components.length === 0 || components.includes('VEVENT'),
+		tasks: components.includes('VTODO')
+	};
+}
+
+async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
+	let handlePromise = handles.get(source.id);
+	if (!handlePromise) {
+		handlePromise = (async () => {
+			const client = new DAVClient({
+				serverUrl: source.url!,
+				credentials: {
+					username: source.username,
+					password: source.password,
+					accessToken: source.accessToken
+				},
+				authMethod:
+					source.authMethod ?? (source.accessToken ? 'Bearer' : 'Basic')
+			});
+			const authMethod =
+				source.authMethod ?? (source.accessToken ? 'Bearer' : 'Basic');
+			const credentials =
+				source.username || source.password
+					? `${source.username ?? ''}:${source.password ?? ''}`
+					: '';
+			if (authMethod === 'Digest') {
+				await client.login({ loadCollections: false, loadObjects: false });
+			} else if (source.accessToken) {
+				client.authHeaders = { authorization: `Bearer ${source.accessToken}` };
+			} else if (credentials) {
+				client.authHeaders = {
+					authorization: `Basic ${Buffer.from(credentials).toString('base64')}`
+				};
+			}
+			const account = {
+				accountType: 'caldav' as const,
+				serverUrl: source.url!,
+				credentials: {
+					username: source.username,
+					password: source.password,
+					accessToken: source.accessToken
+				}
+			};
+			client.account = account;
+			const calendars: DAVCalendar[] = source.calendars
+				? source.calendars.map((calendar) => ({
+						url: new URL(calendar.url, source.url).toString(),
+						displayName: calendar.name,
+						components: calendar.components ?? [],
+						calendarColor: calendar.color
+					}))
+				: await client.fetchCalendars({
+						account,
+						projectedProps: {
+							displayname: true,
+							resourcetype: true,
+							supportedCalendarComponentSet: true,
+							calendarColor: true,
+							ctag: true,
+							syncToken: true
+						}
+					});
+			return { client, calendars };
+		})();
+		handles.set(source.id, handlePromise);
+	}
+	return handlePromise;
+}
+
+function readOnlyFromPrivileges(value: unknown): boolean {
+	const text = JSON.stringify(value).toLowerCase();
+	return !text.includes('write-content') && !text.includes('write');
+}
+
+async function listSourceCalendars(source: ServerSource): Promise<Calendar[]> {
+	const handle = await loadHandle(source);
+	const calendars: Calendar[] = [];
+	for (const remote of handle.calendars) {
+		if (!remote.url) continue;
+		const id = stableId(source.id, remote.url);
+		let privileges: unknown = null;
+		let privilegesResolved = false;
+		let privilegeLookupFailed = false;
+		try {
+			privileges = await handle.client.propfind({
+				url: remote.url,
+				depth: '0',
+				props: {
+					'cs:calendar-home-set': {},
+					'd:current-user-privilege-set': {
+						'd:privilege': [
+							{ 'd:read': {} },
+							{ 'd:write': {} },
+							{ 'd:write-content': {} }
+						]
+					}
+				}
+			});
+			privilegesResolved = true;
+		} catch {
+			privilegeLookupFailed = true;
+		}
+		const configured = source.calendars?.find(
+			(candidate) =>
+				new URL(
+					candidate.url,
+					source.url!.endsWith('/') ? source.url : `${source.url}/`
+				).toString() === remote.url
+		);
+		const color =
+			configured?.color ??
+			(typeof remote.calendarColor === 'string' &&
+			/^#[\da-f]{6}$/i.test(remote.calendarColor)
+				? remote.calendarColor
+				: '#4285f4');
+		const calendar: Calendar = {
+			id,
+			sourceId: source.id,
+			name:
+				typeof remote.displayName === 'string'
+					? remote.displayName
+					: (new URL(remote.url).pathname.split('/').filter(Boolean).at(-1) ??
+						'Calendar'),
+			color,
+			readOnly:
+				source.calendars?.find(
+					(configured) =>
+						new URL(
+							configured.url,
+							source.url!.endsWith('/') ? source.url : `${source.url}/`
+						).toString() === remote.url
+				)?.readOnly === true ||
+				privilegeLookupFailed ||
+				!privilegesResolved ||
+				readOnlyFromPrivileges(privileges),
+			supports: supportedComponents(remote),
+			visible: true
+		};
+		calendarRefs.set(id, { source, calendar });
+		calendars.push(calendar);
+	}
+	return calendars;
+}
+
+export async function listCaldavCalendars(
+	source: ServerSource
+): Promise<Calendar[]> {
+	try {
+		return await listSourceCalendars(source);
+	} catch {
+		throw new HttpError(
+			502,
+			`Unable to list CalDAV calendars for ${source.name}`
+		);
+	}
+}
+
+function caldavTime(value: string): string {
+	return new Date(value).toISOString();
+}
+
+function paddedInstant(value: CalendarItem['start'], days: number): string {
+	if (value instanceof Temporal.PlainDate) {
+		return value.add({ days }).toZonedDateTime('UTC').toInstant().toString();
+	}
+	return value.add({ days }).toInstant().toString();
+}
+
+export async function fetchCaldavItems(
+	source: ServerSource,
+	calendar: Calendar,
+	from: string,
+	to: string
+): Promise<CalendarItem[]> {
+	const reference = calendarRefs.get(calendar.id);
+	const handle = await loadHandle(source);
+	const remote = reference
+		? handle.calendars.find(
+				(candidate) =>
+					stableId(source.id, candidate.url) === reference.calendar.id
+			)
+		: handle.calendars.find(
+				(candidate) => stableId(source.id, candidate.url) === calendar.id
+			);
+	const actual =
+		remote ??
+		handle.calendars.find(
+			(candidate) => stableId(source.id, candidate.url) === calendar.id
+		);
+	if (!actual) throw new HttpError(404, 'CalDAV calendar not found');
+	const cacheKey = `${calendar.id}:${from}:${to}`;
+	const versionResponse = await handle.client.propfind({
+		url: actual.url,
+		depth: '0',
+		props: {
+			'cs:getctag': {},
+			'd:sync-token': {}
+		}
+	});
+	const version = JSON.stringify(versionResponse[0]?.props ?? versionResponse);
+	const cached = caldavRangeCache.get(cacheKey);
+	if (cached?.version === version) return cached.items;
+	const timeRange = { start: caldavTime(from), end: caldavTime(to) };
+	const componentNames = [
+		...(calendar.supports.events ? ['VEVENT'] : []),
+		...(calendar.supports.tasks ? ['VTODO'] : [])
+	];
+	const responses = await Promise.all(
+		componentNames.map((component) =>
+			handle.client.fetchCalendarObjects({
+				calendar: actual,
+				filters: [
+					{
+						'comp-filter': {
+							_attributes: { name: 'VCALENDAR' },
+							'comp-filter': {
+								_attributes: { name: component },
+								'time-range': {
+									_attributes: {
+										start: timeRange.start
+											.replaceAll('-', '')
+											.replaceAll(':', '')
+											.replace(/\.\d{3}Z$/, 'Z'),
+										end: timeRange.end
+											.replaceAll('-', '')
+											.replaceAll(':', '')
+											.replace(/\.\d{3}Z$/, 'Z')
+									}
+								}
+							}
+						}
+					}
+				],
+				timeRange,
+				expand: false
+			})
+		)
+	);
+	const objects = [
+		...new Map(
+			responses.flat().map((object) => [object.url, object] as const)
+		).values()
+	];
+	const items = objects.flatMap((object) =>
+		object.data
+			? parseCalendarObject(
+					String(object.data),
+					calendar,
+					source,
+					object.url,
+					object.etag ?? null,
+					from,
+					to
+				)
+			: []
+	);
+	caldavRangeCache.set(cacheKey, { version, items });
+	return items;
+}
+
+async function findRemoteCalendar(
+	source: ServerSource,
+	calendarId: string
+): Promise<{
+	handle: CaldavHandle;
+	calendar: DAVCalendar;
+	normalized: Calendar;
+}> {
+	const handle = await loadHandle(source);
+	const remote = handle.calendars.find(
+		(candidate) => stableId(source.id, candidate.url) === calendarId
+	);
+	if (!remote) throw new HttpError(404, 'CalDAV calendar not found');
+	const normalized = calendarRefs.get(calendarId)?.calendar ?? {
+		id: calendarId,
+		sourceId: source.id,
+		name: String(remote.displayName ?? 'Calendar'),
+		color: '#4285f4',
+		readOnly: false,
+		supports: supportedComponents(remote),
+		visible: true
+	};
+	return { handle, calendar: remote, normalized };
+}
+
+async function fetchObject(
+	handle: CaldavHandle,
+	calendar: DAVCalendar,
+	href: string
+): Promise<DAVCalendarObject> {
+	const objects = await handle.client.fetchCalendarObjects({
+		calendar,
+		objectUrls: [href],
+		useMultiGet: true
+	});
+	const object =
+		objects.find((candidate) => candidate.url === href) ?? objects[0];
+	if (!object?.data) throw new HttpError(404, 'Calendar item not found');
+	return object;
+}
+
+export async function patchCaldavItem(
+	source: ServerSource,
+	id: string,
+	patch: ServerItemPatch,
+	targetCalendar?: Calendar
+): Promise<CalendarItem> {
+	const locator = decodeItemId(id);
+	if (typeof locator.objectRef === 'string')
+		throw new HttpError(400, 'Invalid CalDAV item locator');
+	const objectRef = locator.objectRef;
+	const { handle, calendar, normalized } = await findRemoteCalendar(
+		source,
+		locator.calendarId
+	);
+	if (normalized.readOnly) throw new HttpError(403, 'Calendar is read-only');
+	const object = await fetchObject(handle, calendar, locator.objectRef.href);
+	const root = new ICAL.Component(ICAL.parse(String(object.data)));
+	const component = root.getAllSubcomponents().find((entry) => {
+		const uid = entry.getFirstPropertyValue('uid');
+		return uid === objectRef.uid;
+	});
+	if (!component) throw new HttpError(404, 'Calendar item not found');
+	const updatedData = patchCalendarObject(
+		String(object.data),
+		objectRef.uid,
+		patch,
+		locator.recurrenceId
+	);
+	if (targetCalendar && targetCalendar.id !== normalized.id) {
+		if (
+			(component.name === 'vevent' && !targetCalendar.supports.events) ||
+			(component.name === 'vtodo' && !targetCalendar.supports.tasks)
+		) {
+			throw new HttpError(
+				400,
+				'Target calendar does not support this item type'
+			);
+		}
+		const destination = handle.calendars.find(
+			(entry) => stableId(source.id, entry.url) === targetCalendar.id
+		);
+		if (!destination) throw new HttpError(404, 'Target calendar not found');
+		const filename = new URL(object.url).pathname
+			.split('/')
+			.filter(Boolean)
+			.at(-1);
+		if (!filename)
+			throw new HttpError(502, 'CalDAV object URL has no filename');
+		const created = await handle.client.createCalendarObject({
+			calendar: destination,
+			iCalString: updatedData,
+			filename
+		});
+		if (!created.ok) throw providerHttpError(created.status);
+		const deleted = await handle.client.deleteObject({
+			url: object.url,
+			etag: patch.etag ?? object.etag
+		});
+		if (!deleted.ok) {
+			try {
+				await handle.client.deleteObject({
+					url: new URL(filename, destination.url).toString()
+				});
+			} catch {
+				// Leave cleanup to the provider when the destination cannot be removed.
+			}
+			throw providerHttpError(deleted.status);
+		}
+		const destinationHref = new URL(filename, destination.url).toString();
+		const items = parseCalendarObject(
+			updatedData,
+			targetCalendar,
+			source,
+			destinationHref,
+			created.headers.get('etag'),
+			new Date(Date.now() - 366 * 86400000).toISOString(),
+			new Date(Date.now() + 366 * 86400000).toISOString()
+		);
+		return (
+			items.find(
+				(item) => item.recurrence?.recurrenceId === locator.recurrenceId
+			) ?? items[0]
+		);
+	}
+	const response = await handle.client.updateObject({
+		url: object.url,
+		data: updatedData,
+		etag: patch.etag ?? undefined,
+		headers: patch.etag ? { 'If-Match': patch.etag } : undefined
+	});
+	if (!response.ok) throw providerHttpError(response.status);
+	const items = parseCalendarObject(
+		updatedData,
+		normalized,
+		source,
+		object.url,
+		response.headers.get('etag') ?? object.etag ?? null,
+		new Date(Date.now() - 366 * 86400000).toISOString(),
+		new Date(Date.now() + 366 * 86400000).toISOString()
+	);
+	return items.find((item) => item.id === id) ?? items[0];
+}
+
+export async function deleteCaldavItem(
+	source: ServerSource,
+	id: string,
+	etag?: string | null
+): Promise<void> {
+	const locator = decodeItemId(id);
+	if (typeof locator.objectRef === 'string')
+		throw new HttpError(400, 'Invalid CalDAV item locator');
+	const objectRef = locator.objectRef;
+	const { handle, calendar, normalized } = await findRemoteCalendar(
+		source,
+		locator.calendarId
+	);
+	if (normalized.readOnly) throw new HttpError(403, 'Calendar is read-only');
+	const object = await fetchObject(handle, calendar, objectRef.href);
+	if (locator.recurrenceId) {
+		const updatedData = deleteCalendarOccurrence(
+			String(object.data),
+			objectRef.uid,
+			locator.recurrenceId
+		);
+		const response = await handle.client.updateObject({
+			url: object.url,
+			data: updatedData,
+			etag: etag ?? object.etag,
+			headers: etag ? { 'If-Match': etag } : undefined
+		});
+		if (!response.ok) throw providerHttpError(response.status);
+		return;
+	}
+	const response = await handle.client.deleteObject({
+		url: object.url,
+		etag: etag ?? object.etag,
+		headers: etag ? { 'If-Match': etag } : undefined
+	});
+	if (!response.ok) throw providerHttpError(response.status);
+}
+
+export async function createCaldavItem(
+	source: ServerSource,
+	calendarId: string,
+	draft: Partial<CalendarItem> & { title: string; kind: 'event' | 'task' }
+): Promise<CalendarItem> {
+	const { handle, calendar, normalized } = await findRemoteCalendar(
+		source,
+		calendarId
+	);
+	if (normalized.readOnly) throw new HttpError(403, 'Calendar is read-only');
+	if (draft.kind === 'event' && !normalized.supports.events)
+		throw new HttpError(400, 'Calendar does not support events');
+	if (draft.kind === 'task' && !normalized.supports.tasks)
+		throw new HttpError(400, 'Calendar does not support tasks');
+	if (!draft.start || !draft.end)
+		throw new HttpError(400, 'Draft start and end are required');
+	const uid = randomUUID();
+	const data = createCalendarObject(draft, uid);
+	const filename = `${uid}.ics`;
+	const response = await handle.client.createCalendarObject({
+		calendar,
+		iCalString: data,
+		filename
+	});
+	if (!response.ok) throw providerHttpError(response.status);
+	const href = new URL(filename, calendar.url).toString();
+	const items = parseCalendarObject(
+		data,
+		normalized,
+		source,
+		href,
+		response.headers.get('etag'),
+		paddedInstant(draft.start, -1),
+		paddedInstant(draft.end, 1)
+	);
+	if (!items[0])
+		throw new HttpError(502, 'Provider returned an unreadable calendar item');
+	return items[0];
+}
+
+export function resetCaldavForTests(): void {
+	handles.clear();
+	calendarRefs.clear();
+	caldavRangeCache.clear();
+}
