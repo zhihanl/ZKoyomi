@@ -1,0 +1,69 @@
+# Spec Delta
+
+## Purpose
+
+Provide an accessible settings dialog for configuring the calendar's appearance and time behavior without editing application files.
+
+## ADDED Requirements
+
+### Requirement: Settings entry point and navigation
+The system SHALL show a small cog button at the bottom-right of the left calendar sidebar that opens a popup dialog named Settings. The dialog SHALL contain a sidebar with General and Sources navigation items, initially showing General.
+
+#### Scenario: Open settings
+- **WHEN** the user activates the settings cog
+- **THEN** the Settings dialog opens with General selected
+
+#### Scenario: Navigate to sources
+- **WHEN** the user selects Sources in the settings sidebar
+- **THEN** the dialog shows CalDAV and Google Calendar configuration options
+
+### Requirement: Accessible modal behavior
+The system SHALL contain keyboard focus within the settings dialog, suspend calendar shortcuts while it is open, and close it using its close button or Escape. Closing SHALL restore focus to the settings entry point without discarding successfully saved settings.
+
+#### Scenario: Close settings by keyboard
+- **WHEN** the user presses Escape while Settings is open
+- **THEN** Settings closes and focus returns to the settings button
+
+#### Scenario: Calendar shortcuts are suspended
+- **WHEN** the user presses a calendar navigation or creation shortcut while Settings is open
+- **THEN** the calendar does not navigate or open an entry draft
+
+### Requirement: Mobile settings access
+The system SHALL keep a labeled settings entry point available when the calendar sidebar is hidden and SHALL keep both settings sections usable within the viewport on narrow screens.
+
+#### Scenario: Open on a narrow screen
+- **WHEN** the user opens the app at a viewport width where the calendar sidebar is hidden
+- **THEN** a settings button remains available and its dialog permits access to General and Sources without horizontal page overflow
+
+### Requirement: General preference controls
+General SHALL offer first day of week, System/Light/Dark theme, display time zone including an automatic browser-zone option, and time snap interval. Initial defaults SHALL retain Monday week start, system theme, browser time zone, and 15-minute snapping. Preferences SHALL apply immediately and persist per browser.
+
+#### Scenario: Reload saved preferences
+- **WHEN** the user changes valid General preferences and reloads the app
+- **THEN** the controls and calendar use those saved preferences
+
+#### Scenario: Apply explicit theme
+- **WHEN** the user selects Light or Dark
+- **THEN** that theme overrides the operating system color scheme
+
+### Requirement: Week and time preference application
+Changing week start SHALL update the visible week containing the focused date. Changing display time zone SHALL reproject timed items, headings, today, and the current-time indicator without changing stored item instants or all-day dates. The chosen snap interval SHALL apply consistently to creation, movement, resizing, and minimum resize length.
+
+#### Scenario: Change display time zone
+- **WHEN** the user selects another valid display time zone
+- **THEN** timed items are rendered in that zone and no provider item update is issued
+
+#### Scenario: Use selected snap interval
+- **WHEN** the user creates, moves, or resizes a timed item after changing the snap interval
+- **THEN** the interaction uses the selected interval and resizing cannot reduce the item below one interval
+
+### Requirement: Preference validation and compatibility
+The system SHALL reject invalid preference values, report preference load or persistence failures visibly, and retain usable defaults or the last valid state. Existing saved visibility and zoom preferences SHALL remain unchanged.
+
+#### Scenario: Invalid saved preferences
+- **WHEN** saved General preferences contain an invalid time zone or snap interval
+- **THEN** the user sees a preference error and the calendar remains usable with valid fallback preferences
+
+#### Scenario: Preserve existing preferences
+- **WHEN** the user saves a General preference
+- **THEN** existing calendar visibility and zoom preferences are retained

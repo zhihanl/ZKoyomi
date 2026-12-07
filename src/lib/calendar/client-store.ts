@@ -103,8 +103,25 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		notice: null
 	});
 	let lastRange: ItemFetchRange | null = null;
+	let generation = 0;
+	const invalidatedAt = new Map<string, number>();
+
+	function pruneCalendars(calendarIds: ReadonlySet<string>): void {
+		generation += 1;
+		for (const id of calendarIds) invalidatedAt.set(id, generation);
+		state.update((current) => ({
+			...current,
+			items: current.items.filter((item) => !calendarIds.has(item.calendarId)),
+			loading: false
+		}));
+	}
+
+	function isCurrent(calendarId: string, startedAt: number): boolean {
+		return (invalidatedAt.get(calendarId) ?? 0) <= startedAt;
+	}
 
 	async function load(range: ItemFetchRange): Promise<void> {
+		const startedAt = generation;
 		lastRange = range;
 		state.update((current) => ({ ...current, loading: true, error: null }));
 		try {
@@ -121,6 +138,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 					responseErrorMessage(payload, response.status)
 				);
 			const items = parseItems(payload);
+			if (startedAt !== generation) return;
 			state.update((current) => ({
 				items: mergeItemsById(current.items, items),
 				loading: false,
@@ -128,6 +146,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 				notice: current.notice
 			}));
 		} catch (error) {
+			if (startedAt !== generation) return;
 			const message =
 				error instanceof Error
 					? error.message
@@ -145,6 +164,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		itemId: string,
 		patch: ItemPatch
 	): Promise<CalendarItem> {
+		const startedAt = generation;
 		let original: CalendarItem | undefined;
 		state.update((current) => {
 			original = current.items.find((item) => item.id === itemId);
@@ -224,6 +244,10 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 				);
 			}
 			const saved = parseCalendarItem(JSON.stringify(payload));
+			if (!isCurrent(saved.calendarId, startedAt))
+				throw new Error(
+					'Connection changed while saving. Reload the calendar.'
+				);
 			state.update((current) => ({
 				...current,
 				items: current.items.map((item) => (item.id === itemId ? saved : item)),
@@ -237,7 +261,11 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 			state.update((current) => ({
 				...current,
 				items: current.items.map((item) =>
-					item.id === itemId && original ? original : item
+					item.id === itemId &&
+					original &&
+					isCurrent(original.calendarId, startedAt)
+						? original
+						: item
 				),
 				error: message,
 				notice: message
@@ -261,6 +289,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 	}
 
 	async function create(draft: ItemCreate): Promise<CalendarItem> {
+		const startedAt = generation;
 		const response = await fetcher('/api/items', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -280,6 +309,10 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 			);
 		}
 		const item = parseCalendarItem(JSON.stringify(payload));
+		if (!isCurrent(item.calendarId, startedAt))
+			throw new Error(
+				'Connection changed while creating. Reload the calendar.'
+			);
 		state.update((current) => ({
 			...current,
 			items: mergeItemsById(current.items, [item]),
@@ -290,6 +323,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 	}
 
 	async function remove(itemId: string): Promise<void> {
+		const startedAt = generation;
 		let original: CalendarItem | undefined;
 		state.update((current) => {
 			original = current.items.find((item) => item.id === itemId);
@@ -340,7 +374,9 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 					: 'Could not delete calendar item';
 			state.update((current) => ({
 				...current,
-				items: mergeItemsById(current.items, [itemToRestore]),
+				items: isCurrent(itemToRestore.calendarId, startedAt)
+					? mergeItemsById(current.items, [itemToRestore])
+					: current.items,
 				error: message,
 				notice: message
 			}));
@@ -362,5 +398,5 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		}
 	}
 
-	return { state, load, create, update, remove };
+	return { state, load, create, update, remove, pruneCalendars };
 }

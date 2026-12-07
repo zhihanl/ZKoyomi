@@ -11,7 +11,7 @@ import {
 	deleteCalendarOccurrence,
 	patchCalendarObject
 } from '../ical/write.js';
-import type { ServerSource } from '../sources.js';
+import { getSourceGeneration, type ServerSource } from '../sources.js';
 import type { ServerItemPatch } from '../validation.js';
 
 interface CaldavHandle {
@@ -28,6 +28,21 @@ const caldavRangeCache = new Map<
 	string,
 	{ version: string; items: CalendarItem[] }
 >();
+let generation = getSourceGeneration();
+let epoch = 0;
+
+export function invalidateCaldav(): void {
+	handles.clear();
+	calendarRefs.clear();
+	caldavRangeCache.clear();
+	generation = getSourceGeneration();
+	epoch += 1;
+}
+
+function currentGeneration(): number {
+	if (generation !== getSourceGeneration()) invalidateCaldav();
+	return epoch;
+}
 
 function stableId(sourceId: string, href: string): string {
 	return `caldav:${sourceId}:${Buffer.from(href).toString('base64url')}`;
@@ -45,6 +60,7 @@ function supportedComponents(calendar: DAVCalendar): {
 }
 
 async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
+	currentGeneration();
 	let handlePromise = handles.get(source.id);
 	if (!handlePromise) {
 		handlePromise = (async () => {
@@ -66,7 +82,7 @@ async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
 					: '';
 			if (authMethod === 'Digest') {
 				await client.login({ loadCollections: false, loadObjects: false });
-			} else if (source.accessToken) {
+			} else if (authMethod === 'Bearer' && source.accessToken) {
 				client.authHeaders = { authorization: `Bearer ${source.accessToken}` };
 			} else if (credentials) {
 				client.authHeaders = {
@@ -114,6 +130,7 @@ function readOnlyFromPrivileges(value: unknown): boolean {
 }
 
 async function listSourceCalendars(source: ServerSource): Promise<Calendar[]> {
+	const startedAt = currentGeneration();
 	const handle = await loadHandle(source);
 	const calendars: Calendar[] = [];
 	for (const remote of handle.calendars) {
@@ -177,7 +194,8 @@ async function listSourceCalendars(source: ServerSource): Promise<Calendar[]> {
 			supports: supportedComponents(remote),
 			visible: true
 		};
-		calendarRefs.set(id, { source, calendar });
+		if (startedAt === currentGeneration())
+			calendarRefs.set(id, { source, calendar });
 		calendars.push(calendar);
 	}
 	return calendars;
@@ -192,6 +210,47 @@ export async function listCaldavCalendars(
 		throw new HttpError(
 			502,
 			`Unable to list CalDAV calendars for ${source.name}`
+		);
+	}
+}
+
+export async function testCaldavConnection(
+	source: ServerSource
+): Promise<void> {
+	const signal = AbortSignal.timeout(15_000);
+	const client = new DAVClient({
+		serverUrl: source.url!,
+		credentials: {
+			username: source.username,
+			password: source.password,
+			accessToken: source.accessToken
+		},
+		authMethod: source.authMethod ?? 'Basic',
+		fetchOptions: { signal }
+	});
+	try {
+		await client.login({ loadCollections: false, loadObjects: false });
+		const calendars = source.calendars
+			? source.calendars.map((calendar) => ({
+					url: new URL(calendar.url, source.url).toString()
+				}))
+			: await client.fetchCalendars({ fetchOptions: { signal } });
+		if (!calendars.length)
+			throw new HttpError(502, 'No CalDAV calendars discovered');
+		for (const calendar of calendars) {
+			const response = await client.propfind({
+				url: calendar.url,
+				depth: '0',
+				props: { 'd:resourcetype': {} },
+				fetchOptions: { signal }
+			});
+			if (!response.length || response.some((entry) => entry.status >= 400))
+				throw new HttpError(502, 'CalDAV discovery failed');
+		}
+	} catch {
+		throw new HttpError(
+			502,
+			'CalDAV connection test failed. Check the URL, authentication, and server availability.'
 		);
 	}
 }
@@ -213,6 +272,7 @@ export async function fetchCaldavItems(
 	from: string,
 	to: string
 ): Promise<CalendarItem[]> {
+	const startedAt = currentGeneration();
 	const reference = calendarRefs.get(calendar.id);
 	const handle = await loadHandle(source);
 	const remote = reference
@@ -295,7 +355,8 @@ export async function fetchCaldavItems(
 				)
 			: []
 	);
-	caldavRangeCache.set(cacheKey, { version, items });
+	if (startedAt === currentGeneration())
+		caldavRangeCache.set(cacheKey, { version, items });
 	return items;
 }
 
@@ -522,7 +583,5 @@ export async function createCaldavItem(
 }
 
 export function resetCaldavForTests(): void {
-	handles.clear();
-	calendarRefs.clear();
-	caldavRangeCache.clear();
+	invalidateCaldav();
 }

@@ -8,7 +8,8 @@ import {
 	setGoogleClientFactoryForTests,
 	listGoogleCalendars,
 	fetchGoogleItems,
-	resetGoogleForTests
+	resetGoogleForTests,
+	invalidateGoogle
 } from '#lib/server/providers/google.js';
 import type { ServerSource } from '#lib/server/sources.js';
 
@@ -22,6 +23,41 @@ const source: ServerSource = {
 afterEach(() => resetGoogleForTests());
 
 describe('Google Calendar adapter', () => {
+	it('does not restore calendar references from an invalidated in-flight discovery', async () => {
+		let resolve!: (value: {
+			data: { items: { id: string; summary: string; accessRole: string }[] };
+		}) => void;
+		const list = vi
+			.fn()
+			.mockImplementationOnce(
+				() =>
+					new Promise((done) => {
+						resolve = done;
+					})
+			)
+			.mockResolvedValue({ data: { items: [] } });
+		const api = google.calendar({ version: 'v3' });
+		vi.spyOn(api.calendarList, 'list').mockImplementation(list);
+		setGoogleClientFactoryForTests(() => api);
+		const pending = listGoogleCalendars(source);
+		await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+		invalidateGoogle();
+		resolve({
+			data: {
+				items: [{ id: 'removed', summary: 'Removed', accessRole: 'writer' }]
+			}
+		});
+		const [stale] = await pending;
+		await expect(
+			fetchGoogleItems(
+				source,
+				stale,
+				'2026-12-07T00:00:00Z',
+				'2026-12-08T00:00:00Z'
+			)
+		).rejects.toThrow(/not found/);
+		expect(list).toHaveBeenCalledTimes(2);
+	});
 	it('lists calendars and fetches single expanded events while dropping cancelled instances', async () => {
 		const list = vi.fn().mockResolvedValue({
 			data: {

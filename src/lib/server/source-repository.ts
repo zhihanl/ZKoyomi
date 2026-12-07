@@ -1,0 +1,332 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, open, rename, unlink } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import type {
+	CredentialChange,
+	SourceDraft,
+	SourceMetadata
+} from '../calendar/source-settings.js';
+import { HttpError } from './errors.js';
+import {
+	loadSources,
+	publishSources,
+	validateSources,
+	type ServerSource
+} from './sources.js';
+
+export function sourceFingerprint(source: ServerSource): string {
+	return createHash('sha256')
+		.update(JSON.stringify(validateSources([source])[0]))
+		.digest('hex');
+}
+
+export function safeSource(source: ServerSource): SourceMetadata {
+	const url =
+		source.provider === 'caldav' && source.url
+			? new URL(source.url)
+			: undefined;
+	if (url) {
+		url.username = '';
+		url.password = '';
+	}
+	return {
+		id: source.id,
+		provider: source.provider,
+		name: source.name,
+		url: url?.toString(),
+		username: source.username,
+		authMethod: source.authMethod,
+		hasPassword: Boolean(source.password),
+		hasAccessToken: Boolean(source.accessToken),
+		hasRefreshToken: Boolean(source.refreshToken)
+	};
+}
+
+function validateConfiguration(value: unknown): ServerSource[] {
+	try {
+		return validateSources(value);
+	} catch (error) {
+		throw new HttpError(
+			400,
+			error instanceof Error ? error.message : 'Source configuration is invalid'
+		);
+	}
+}
+
+function credentialChange(value: unknown): CredentialChange {
+	if (value && typeof value === 'object' && 'action' in value) {
+		if (value.action === 'keep' || value.action === 'clear')
+			return { action: value.action };
+		if (
+			value.action === 'replace' &&
+			'value' in value &&
+			typeof value.value === 'string' &&
+			value.value
+		) {
+			return { action: 'replace', value: value.value };
+		}
+	}
+	throw new HttpError(
+		400,
+		'Credential change must explicitly keep, replace, or clear with a non-empty replacement'
+	);
+}
+
+export function parseSourceDraft(value: unknown): SourceDraft {
+	if (
+		!value ||
+		typeof value !== 'object' ||
+		!('provider' in value) ||
+		(value.provider !== 'caldav' && value.provider !== 'google') ||
+		!('name' in value) ||
+		typeof value.name !== 'string' ||
+		!value.name.trim()
+	) {
+		throw new HttpError(400, 'Connection name and provider are required');
+	}
+	const optionalFields = {
+		id: 'id' in value ? value.id : undefined,
+		url: 'url' in value ? value.url : undefined,
+		username: 'username' in value ? value.username : undefined
+	};
+	for (const [key, field] of Object.entries(optionalFields)) {
+		if (field !== undefined && typeof field !== 'string')
+			throw new HttpError(400, `Connection ${key} must be text`);
+	}
+	const id =
+		'id' in value && typeof value.id === 'string' ? value.id : undefined;
+	if (id !== undefined && !id.trim())
+		throw new HttpError(400, 'Connection ID must not be empty');
+	const authMethod = 'authMethod' in value ? value.authMethod : undefined;
+	if (
+		authMethod !== undefined &&
+		authMethod !== 'Basic' &&
+		authMethod !== 'Digest' &&
+		authMethod !== 'Bearer'
+	)
+		throw new HttpError(400, 'Authentication method is invalid');
+	return {
+		id,
+		provider: value.provider,
+		name: value.name,
+		url:
+			'url' in value && typeof value.url === 'string' ? value.url : undefined,
+		username:
+			'username' in value && typeof value.username === 'string'
+				? value.username
+				: undefined,
+		authMethod,
+		password: credentialChange(
+			'password' in value ? value.password : undefined
+		),
+		accessToken: credentialChange(
+			'accessToken' in value ? value.accessToken : undefined
+		)
+	};
+}
+
+export function mergeSourceDraft(
+	draft: SourceDraft,
+	existing?: ServerSource
+): ServerSource {
+	if (
+		!draft ||
+		(draft.provider !== 'caldav' && draft.provider !== 'google') ||
+		typeof draft.name !== 'string' ||
+		!draft.name.trim()
+	) {
+		throw new HttpError(400, 'Connection name and provider are required');
+	}
+	if (existing && existing.provider !== draft.provider)
+		throw new HttpError(400, 'Connection provider cannot be changed');
+	if (!existing && draft.provider === 'google')
+		throw new HttpError(
+			400,
+			'Use Sign in with Google to add a Google connection'
+		);
+	const merged: ServerSource = {
+		...existing,
+		id: existing?.id ?? randomUUID(),
+		provider: draft.provider,
+		name: draft.name.trim()
+	};
+	if (draft.provider === 'caldav') {
+		if (typeof draft.url !== 'string')
+			throw new HttpError(400, 'CalDAV URL is required');
+		let url: URL;
+		try {
+			url = new URL(draft.url);
+		} catch {
+			throw new HttpError(400, 'CalDAV URL must be an absolute HTTP(S) URL');
+		}
+		if (
+			!['http:', 'https:'].includes(url.protocol) ||
+			url.username ||
+			url.password
+		) {
+			throw new HttpError(
+				400,
+				'CalDAV URL must use HTTP(S) without embedded credentials'
+			);
+		}
+		merged.url = url.toString();
+		if (draft.username !== undefined && typeof draft.username !== 'string')
+			throw new HttpError(400, 'Username must be text');
+		if (draft.username !== undefined) merged.username = draft.username;
+		if (draft.authMethod !== undefined) merged.authMethod = draft.authMethod;
+		for (const key of ['password', 'accessToken'] as const) {
+			const change = draft[key];
+			if (!change || !['keep', 'clear', 'replace'].includes(change.action))
+				throw new HttpError(
+					400,
+					'Credential change must explicitly keep, replace, or clear'
+				);
+			if (change.action === 'clear') delete merged[key];
+			if (change.action === 'replace') {
+				if (typeof change.value !== 'string' || !change.value)
+					throw new HttpError(400, 'Replacement credential must not be empty');
+				merged[key] = change.value;
+			}
+		}
+	}
+	return validateConfiguration([merged])[0];
+}
+
+export function createSourceRepository(
+	file = resolve(process.cwd(), 'data/sources.json')
+) {
+	let tail: Promise<void> = Promise.resolve();
+	async function read() {
+		const sources = await loadSources(file);
+		const revision = createHash('sha256')
+			.update(JSON.stringify(sources))
+			.digest('hex');
+		return { sources, revision };
+	}
+	function serialize<T>(operation: () => Promise<T>): Promise<T> {
+		const result = tail.then(operation);
+		tail = result.then(
+			() => undefined,
+			() => undefined
+		);
+		return result;
+	}
+	async function write(
+		sources: ServerSource[],
+		invalidate = true
+	): Promise<void> {
+		const validated = validateConfiguration(sources);
+		const directory = dirname(file);
+		const temporary = `${file}.${randomUUID()}.tmp`;
+		let created = false;
+		let committed = false;
+		try {
+			await mkdir(directory, { recursive: true, mode: 0o700 });
+			const handle = await open(temporary, 'wx', 0o600);
+			created = true;
+			try {
+				await handle.writeFile(`${JSON.stringify(validated, null, '\t')}\n`);
+				await handle.sync();
+			} finally {
+				await handle.close();
+			}
+			await rename(temporary, file);
+			committed = true;
+			publishSources(validated, invalidate);
+			const directoryHandle = await open(directory, 'r');
+			try {
+				await directoryHandle.sync();
+			} finally {
+				await directoryHandle.close();
+			}
+		} catch {
+			throw new HttpError(
+				500,
+				committed
+					? 'Configuration was replaced but durability could not be confirmed. Reload Sources before retrying.'
+					: 'Could not save source configuration. Previous connections are unchanged.'
+			);
+		} finally {
+			if (created && !committed) await unlink(temporary);
+		}
+	}
+	function mutate(
+		revision: string,
+		update: (
+			sources: ServerSource[]
+		) => ServerSource[] | Promise<ServerSource[]>
+	) {
+		return serialize(async () => {
+			const current = await read();
+			if (current.revision !== revision)
+				throw new HttpError(
+					409,
+					'Source configuration changed. Reload Sources and retry.',
+					true
+				);
+			await write(await update(current.sources));
+			return read();
+		});
+	}
+	return {
+		read,
+		mutate,
+		save: (revision: string, draft: SourceDraft) =>
+			mutate(revision, (sources) => {
+				const existing = draft.id
+					? sources.find((source) => source.id === draft.id)
+					: undefined;
+				if (draft.id && !existing)
+					throw new HttpError(404, 'Connection not found');
+				const merged = mergeSourceDraft(draft, existing);
+				return existing
+					? sources.map((source) => (source.id === merged.id ? merged : source))
+					: [...sources, merged];
+			}),
+		remove: (revision: string, id: string) =>
+			mutate(revision, (sources) => {
+				if (!sources.some((source) => source.id === id))
+					throw new HttpError(404, 'Connection not found');
+				return sources.filter((source) => source.id !== id);
+			}),
+		updateTokens: (
+			original: ServerSource,
+			tokens: {
+				access_token?: string | null;
+				refresh_token?: string | null;
+				expiry_date?: number | null;
+			}
+		) =>
+			serialize(async () => {
+				const { sources } = await read();
+				const current = sources.find((source) => source.id === original.id);
+				if (
+					!current ||
+					sourceFingerprint(current) !== sourceFingerprint(original)
+				) {
+					throw new HttpError(
+						409,
+						'Google connection changed during token refresh. Retry with the current connection.',
+						true
+					);
+				}
+				const refreshed = {
+					...current,
+					...(tokens.access_token ? { accessToken: tokens.access_token } : {}),
+					...(tokens.refresh_token
+						? { refreshToken: tokens.refresh_token }
+						: {}),
+					...(tokens.expiry_date ? { tokenExpiry: tokens.expiry_date } : {})
+				};
+				await write(
+					sources.map((source) =>
+						source.id === current.id ? refreshed : source
+					),
+					false
+				);
+				return refreshed;
+			})
+	};
+}
+
+export const sourceRepository = createSourceRepository();

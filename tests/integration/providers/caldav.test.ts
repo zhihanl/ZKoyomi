@@ -7,7 +7,8 @@ import {
 	deleteCaldavItem,
 	fetchCaldavItems,
 	listCaldavCalendars,
-	patchCaldavItem
+	patchCaldavItem,
+	testCaldavConnection
 } from '#lib/server/providers/caldav.js';
 import type { Calendar } from '#lib/calendar/types.js';
 import type { ServerSource } from '#lib/server/sources.js';
@@ -57,6 +58,7 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 			events: true,
 			tasks: false
 		});
+
 		expect(
 			calendars.find((calendar) => calendar.name === 'Tasks')?.supports
 		).toEqual({
@@ -76,6 +78,14 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 		);
 		expect(items.flat().some((item) => item.kind === 'event')).toBe(true);
 		expect(items.flat().some((item) => item.kind === 'task')).toBe(true);
+	});
+
+	it('tests a draft without changing remote calendars', async () => {
+		await expect(testCaldavConnection(source)).resolves.toBeUndefined();
+		const calendars = await listCaldavCalendars(source);
+		expect(calendars.map((calendar) => calendar.name)).toEqual(
+			expect.arrayContaining(['Events', 'Tasks'])
+		);
 	});
 
 	it('conditionally edits a CalDAV object without dropping DESCRIPTION', async () => {

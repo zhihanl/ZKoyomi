@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { google, type calendar_v3 } from 'googleapis';
+import { googleSession, googleCredentialError } from '../google-auth.js';
+import { sourceFingerprint } from '../source-repository.js';
 import { Temporal } from 'temporal-polyfill';
 import {
 	decodeItemId,
@@ -12,7 +14,7 @@ import type {
 	CalendarItem
 } from '../../calendar/types.js';
 import { HttpError, providerHttpError } from '../errors.js';
-import type { ServerSource } from '../sources.js';
+import { getSourceGeneration, type ServerSource } from '../sources.js';
 import type { ServerItemPatch } from '../validation.js';
 
 type GoogleCalendarApi = ReturnType<typeof google.calendar>;
@@ -33,14 +35,43 @@ interface GoogleSyncState {
 	events: Map<string, GoogleEvent>;
 }
 const syncStates = new Map<string, GoogleSyncState>();
-let clientFactory: (source: ServerSource) => GoogleCalendarApi = (source) => {
-	const auth = new google.auth.OAuth2(source.clientId, source.clientSecret);
-	auth.setCredentials({
-		access_token: source.accessToken,
-		refresh_token: source.refreshToken
-	});
-	return google.calendar({ version: 'v3', auth });
-};
+let clientFactory: ((source: ServerSource) => GoogleCalendarApi) | undefined;
+const sessions = new Map<
+	string,
+	{ fingerprint: string; session: ReturnType<typeof googleSession> }
+>();
+let generation = getSourceGeneration();
+let epoch = 0;
+
+export function invalidateGoogle(): void {
+	calendarRefs.clear();
+	accessRoles.clear();
+	syncStates.clear();
+	sessions.clear();
+	generation = getSourceGeneration();
+	epoch += 1;
+}
+function currentGeneration(): number {
+	if (generation !== getSourceGeneration()) invalidateGoogle();
+	return epoch;
+}
+async function openSession(source: ServerSource) {
+	currentGeneration();
+	if (clientFactory)
+		return { api: clientFactory(source), flush: async () => {} };
+	const fingerprint = sourceFingerprint(source);
+	let cached = sessions.get(source.id);
+	if (!cached || cached.fingerprint !== fingerprint) {
+		const session = googleSession(source);
+		cached = { fingerprint, session };
+		sessions.set(source.id, cached);
+		session.catch(() => {
+			if (sessions.get(source.id)?.session === session)
+				sessions.delete(source.id);
+		});
+	}
+	return cached.session;
+}
 
 function stableId(sourceId: string, googleId: string): string {
 	return `google:${sourceId}:${Buffer.from(googleId).toString('base64url')}`;
@@ -53,8 +84,10 @@ function color(value: string | null | undefined): string {
 export async function listGoogleCalendars(
 	source: ServerSource
 ): Promise<NormalizedCalendar[]> {
+	const startedAt = currentGeneration();
+	const session = await openSession(source);
 	try {
-		const response = await clientFactory(source).calendarList.list();
+		const response = await session.api.calendarList.list();
 		return (response.data.items ?? []).map((entry) => {
 			const googleId = entry.id ?? '';
 			const id = stableId(source.id, googleId);
@@ -70,20 +103,27 @@ export async function listGoogleCalendars(
 				supports: { events: true, tasks: false },
 				visible: entry.selected ?? true
 			};
-			calendarRefs.set(id, {
-				sourceId: source.id,
-				googleId,
-				calendar,
-				readOnly
-			});
-			accessRoles.set(id, entry.accessRole ?? 'reader');
+			if (startedAt === currentGeneration())
+				calendarRefs.set(id, {
+					sourceId: source.id,
+					googleId,
+					calendar,
+					readOnly
+				});
+			if (startedAt === currentGeneration())
+				accessRoles.set(id, entry.accessRole ?? 'reader');
 			return calendar;
 		});
-	} catch {
+	} catch (error) {
+		if (error instanceof HttpError) throw error;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
 		throw new HttpError(
 			502,
 			`Unable to list Google calendars for ${source.name}`
 		);
+	} finally {
+		await session.flush();
 	}
 }
 
@@ -172,13 +212,18 @@ export async function fetchGoogleItems(
 	from: string,
 	to: string
 ): Promise<CalendarItem[]> {
+	const startedAt = currentGeneration();
 	const reference = calendarRefs.get(calendar.id);
 	if (!reference) await listGoogleCalendars(source);
 	const current = calendarRefs.get(calendar.id);
 	if (!current) throw new HttpError(404, 'Google calendar not found');
-	const api = clientFactory(source);
+	const session = await openSession(source);
+	const api = session.api;
 	try {
-		let state = syncStates.get(calendar.id);
+		const cached = syncStates.get(calendar.id);
+		let state = cached
+			? { token: cached.token, events: new Map(cached.events) }
+			: undefined;
 		if (state) {
 			try {
 				const response = await api.events.list({
@@ -199,7 +244,7 @@ export async function fetchGoogleItems(
 				if (![400, 410].includes((error as { code?: number }).code ?? 0)) {
 					throw error;
 				}
-				syncStates.delete(calendar.id);
+				if (startedAt === currentGeneration()) syncStates.delete(calendar.id);
 				state = undefined;
 			}
 		}
@@ -222,7 +267,8 @@ export async function fetchGoogleItems(
 						.map((event) => [event.id!, event])
 				)
 			};
-			if (state.token) syncStates.set(calendar.id, state);
+			if (state.token && startedAt === currentGeneration())
+				syncStates.set(calendar.id, state);
 			else state = undefined;
 			if (!state) {
 				return (response.data.items ?? [])
@@ -230,14 +276,20 @@ export async function fetchGoogleItems(
 					.filter((item): item is CalendarItem => item !== null);
 			}
 		}
+		if (startedAt === currentGeneration()) syncStates.set(calendar.id, state);
 		return [...state.events.values()]
 			.map((event) => mapEvent(event, calendar, current.readOnly))
 			.filter((item): item is CalendarItem => item !== null)
 			.filter((item) => itemOverlapsRange(item, from, to));
 	} catch (error) {
+		if (error instanceof HttpError) throw error;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
 		const status = (error as { code?: number }).code;
 		if (status) throw providerHttpError(status);
 		throw new HttpError(502, 'Unable to fetch Google events');
+	} finally {
+		await session.flush();
 	}
 
 	function itemOverlapsRange(
@@ -308,6 +360,7 @@ export async function patchGoogleItem(
 	patch: ServerItemPatch,
 	targetCalendar?: NormalizedCalendar
 ): Promise<CalendarItem> {
+	currentGeneration();
 	const locator = decodeItemId(id);
 	if (typeof locator.objectRef !== 'string')
 		throw new HttpError(400, 'Invalid Google item locator');
@@ -315,17 +368,18 @@ export async function patchGoogleItem(
 	const reference = calendarRefs.get(locator.calendarId);
 	if (!reference) throw new HttpError(404, 'Google calendar not found');
 	if (reference.readOnly) throw new HttpError(403, 'Calendar is read-only');
-	const api = clientFactory(source);
-	let eventId =
-		patch.scope === 'occurrence'
-			? await findOccurrenceId(
-					api,
-					reference.googleId,
-					locator.objectRef,
-					locator.recurrenceId
-				)
-			: locator.objectRef;
+	const session = await openSession(source);
+	const api = session.api;
 	try {
+		let eventId =
+			patch.scope === 'occurrence'
+				? await findOccurrenceId(
+						api,
+						reference.googleId,
+						locator.objectRef,
+						locator.recurrenceId
+					)
+				: locator.objectRef;
 		const current = (
 			await api.events.get({ calendarId: reference.googleId, eventId })
 		).data;
@@ -445,8 +499,12 @@ export async function patchGoogleItem(
 	} catch (error) {
 		const status = (error as { code?: number }).code;
 		if (error instanceof HttpError) throw error;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
 		if (status) throw providerHttpError(status);
 		throw new HttpError(502, 'Unable to update Google event');
+	} finally {
+		await session.flush();
 	}
 }
 
@@ -455,6 +513,7 @@ export async function deleteGoogleItem(
 	id: string,
 	etag?: string | null
 ): Promise<void> {
+	currentGeneration();
 	const locator = decodeItemId(id);
 	if (typeof locator.objectRef !== 'string')
 		throw new HttpError(400, 'Invalid Google item locator');
@@ -462,22 +521,27 @@ export async function deleteGoogleItem(
 	const reference = calendarRefs.get(locator.calendarId);
 	if (!reference) throw new HttpError(404, 'Google calendar not found');
 	if (reference.readOnly) throw new HttpError(403, 'Calendar is read-only');
-	const api = clientFactory(source);
-	const eventId = await findOccurrenceId(
-		api,
-		reference.googleId,
-		locator.objectRef,
-		locator.recurrenceId
-	);
+	const session = await openSession(source);
+	const api = session.api;
 	try {
+		const eventId = await findOccurrenceId(
+			api,
+			reference.googleId,
+			locator.objectRef,
+			locator.recurrenceId
+		);
 		await api.events.delete(
 			{ calendarId: reference.googleId, eventId },
 			etag ? { headers: { 'If-Match': etag } } : {}
 		);
 	} catch (error) {
 		const status = (error as { code?: number }).code;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
 		if (status) throw providerHttpError(status);
 		throw new HttpError(502, 'Unable to delete Google event');
+	} finally {
+		await session.flush();
 	}
 }
 
@@ -486,6 +550,7 @@ export async function createGoogleItem(
 	calendarId: string,
 	draft: Partial<CalendarItem> & { title: string; kind: 'event' | 'task' }
 ): Promise<CalendarItem> {
+	currentGeneration();
 	if (draft.kind !== 'event')
 		throw new HttpError(400, 'Google Calendar does not support tasks');
 	if (!calendarRefs.has(calendarId)) await listGoogleCalendars(source);
@@ -494,8 +559,9 @@ export async function createGoogleItem(
 	if (reference.readOnly) throw new HttpError(403, 'Calendar is read-only');
 	if (!draft.start || !draft.end)
 		throw new HttpError(400, 'Draft start and end are required');
+	const session = await openSession(source);
 	try {
-		const response = await clientFactory(source).events.insert({
+		const response = await session.api.events.insert({
 			calendarId: reference.googleId,
 			requestBody: {
 				id: randomUUID().replaceAll('-', ''),
@@ -513,9 +579,13 @@ export async function createGoogleItem(
 		return item;
 	} catch (error) {
 		if (error instanceof HttpError) throw error;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
 		const status = (error as { code?: number }).code;
 		if (status) throw providerHttpError(status);
 		throw new HttpError(502, 'Unable to create Google event');
+	} finally {
+		await session.flush();
 	}
 }
 
@@ -526,15 +596,6 @@ export function setGoogleClientFactoryForTests(
 }
 
 export function resetGoogleForTests(): void {
-	calendarRefs.clear();
-	accessRoles.clear();
-	syncStates.clear();
-	clientFactory = (source) => {
-		const auth = new google.auth.OAuth2(source.clientId, source.clientSecret);
-		auth.setCredentials({
-			access_token: source.accessToken,
-			refresh_token: source.refreshToken
-		});
-		return google.calendar({ version: 'v3', auth });
-	};
+	invalidateGoogle();
+	clientFactory = undefined;
 }

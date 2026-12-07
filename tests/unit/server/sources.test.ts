@@ -35,4 +35,19 @@ describe('source configuration', () => {
 			validateSources([{ id: 'a', provider: 'google', name: 'G' }])
 		).toThrow('accessToken or refreshToken');
 	});
+	it('preserves pinned metadata without unrelated optional string fields', () => {
+		const configured = {
+			id: 'google',
+			provider: 'google',
+			name: 'Google',
+			accessToken: 'test-token',
+			calendars: [{ name: 'Pinned', url: 'primary', components: ['VEVENT'] }]
+		};
+		expect(validateSources([configured])[0].calendars).toEqual(
+			configured.calendars
+		);
+		expect(() =>
+			validateSources([{ ...configured, calendars: 'invalid' }])
+		).toThrow(/calendars must be an array/);
+	});
 });

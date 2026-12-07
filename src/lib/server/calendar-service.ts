@@ -16,12 +16,24 @@ import {
 	patchGoogleItem
 } from './providers/google.js';
 import { providerCache } from './cache.js';
-import { getSources, type ServerSource } from './sources.js';
+import {
+	getSources,
+	getSourceGeneration,
+	type ServerSource
+} from './sources.js';
 import type { ServerItemPatch } from './validation.js';
 
 export interface CalendarListResponse {
 	sources: Source[];
 	calendars: Calendar[];
+}
+let sourceGeneration = getSourceGeneration();
+
+function refreshSourceCaches(): void {
+	if (sourceGeneration !== getSourceGeneration()) {
+		providerCache.invalidate();
+		sourceGeneration = getSourceGeneration();
+	}
 }
 
 function providerKey(source: ServerSource, range: string): string {
@@ -29,6 +41,7 @@ function providerKey(source: ServerSource, range: string): string {
 }
 
 async function loadCalendars(): Promise<CalendarListResponse> {
+	const generation = getSourceGeneration();
 	const sources = await getSources();
 	const calendars = (
 		await Promise.all(
@@ -39,6 +52,12 @@ async function loadCalendars(): Promise<CalendarListResponse> {
 			)
 		)
 	).flat();
+	if (generation !== getSourceGeneration())
+		throw new HttpError(
+			409,
+			'Connections changed while loading calendars. Refresh and retry.',
+			true
+		);
 	return {
 		sources: sources.map(({ id, provider, name }) => ({ id, provider, name })),
 		calendars
@@ -46,7 +65,11 @@ async function loadCalendars(): Promise<CalendarListResponse> {
 }
 
 export function getCalendarList(): Promise<CalendarListResponse> {
-	return providerCache.get('calendar-list', loadCalendars);
+	refreshSourceCaches();
+	return providerCache.get(
+		`calendar-list:${getSourceGeneration()}`,
+		loadCalendars
+	);
 }
 
 function parseRangeValue(value: string, label: string): Temporal.Instant {
@@ -71,6 +94,7 @@ export async function getItems(
 	from: string,
 	to: string
 ): Promise<CalendarItem[]> {
+	const generation = getSourceGeneration();
 	const fromInstant = parseRangeValue(from, 'from');
 	const toInstant = parseRangeValue(to, 'to');
 	if (Temporal.Instant.compare(toInstant, fromInstant) <= 0) {
@@ -89,7 +113,7 @@ export async function getItems(
 			if (!source) return [];
 			const cacheKey = providerKey(
 				source,
-				`${calendar.id}:${normalizedFrom}:${normalizedTo}`
+				`${getSourceGeneration()}:${calendar.id}:${normalizedFrom}:${normalizedTo}`
 			);
 			return providerCache.get(cacheKey, () =>
 				source.provider === 'caldav'
@@ -98,6 +122,12 @@ export async function getItems(
 			);
 		})
 	);
+	if (generation !== getSourceGeneration())
+		throw new HttpError(
+			409,
+			'Connections changed while loading items. Refresh and retry.',
+			true
+		);
 	return results.flat();
 }
 

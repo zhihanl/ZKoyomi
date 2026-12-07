@@ -1,9 +1,17 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, untrack, tick } from 'svelte';
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
 	import CalendarToolbar from './CalendarToolbar.svelte';
 	import EntryPanel from './EntryPanel.svelte';
+	import SettingsPanel from './SettingsPanel.svelte';
+	import {
+		defaultPreferences,
+		readPreferences,
+		savePreferences,
+		validatePreferences,
+		type GeneralPreferences
+	} from '#lib/calendar/preferences.js';
 	import {
 		createItemStore,
 		getPrefetchRange
@@ -39,7 +47,17 @@
 	} from '#lib/calendar/types.js';
 
 	const itemStore = createItemStore();
-	const displayZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+	let preferences = $state<GeneralPreferences>({ ...defaultPreferences });
+	const displayZone = $derived(
+		preferences.timeZone === 'auto'
+			? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+			: preferences.timeZone
+	);
+	const snapMinutes = $derived(preferences.snapMinutes);
+	let preferenceError = $state<string | null>(null);
+	let settingsOpen = $state(false);
+	let settingsSection = $state<'general' | 'sources'>('general');
+	let settingsTrigger: HTMLElement | null = null;
 	const itemState = $state({
 		items: [] as CalendarItem[],
 		loading: false,
@@ -51,11 +69,9 @@
 	let calendars = $state<Calendar[]>([]);
 	let visibilityError = $state<string | null>(null);
 	let viewMode = $state<'week' | 'day'>('week');
-	let firstDayOfWeek = $state(1);
-	let focusDate = $state(
-		Temporal.Now.zonedDateTimeISO(displayZone).toPlainDate()
-	);
-	let now = $state(Temporal.Now.zonedDateTimeISO(displayZone));
+	const firstDayOfWeek = $derived(preferences.firstDayOfWeek);
+	let focusDate = $state(Temporal.Now.zonedDateTimeISO().toPlainDate());
+	let now = $state(Temporal.Now.zonedDateTimeISO());
 	let pxPerMin = $state(1);
 	let selectedItem = $state<CalendarItem | null>(null);
 	let editorOpen = $state(false);
@@ -186,6 +202,7 @@
 		const lastDate = end.subtract({ days: 1 }).toPlainDate();
 		if (mode === 'day') {
 			return new Intl.DateTimeFormat(undefined, {
+				timeZone: displayZone,
 				weekday: 'long',
 				month: 'long',
 				day: 'numeric',
@@ -193,6 +210,7 @@
 			}).format(start.epochMilliseconds);
 		}
 		const formatter = new Intl.DateTimeFormat(undefined, {
+			timeZone: displayZone,
 			month: 'long',
 			day: 'numeric',
 			year: 'numeric'
@@ -205,9 +223,10 @@
 			timeZone: displayZone,
 			plainTime: '12:00'
 		});
-		return new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(
-			value.epochMilliseconds
-		);
+		return new Intl.DateTimeFormat(undefined, {
+			weekday: 'short',
+			timeZone: displayZone
+		}).format(value.epochMilliseconds);
 	}
 
 	function formatDayNumber(date: PlainDate): string {
@@ -215,9 +234,10 @@
 			timeZone: displayZone,
 			plainTime: '12:00'
 		});
-		return new Intl.DateTimeFormat(undefined, { day: 'numeric' }).format(
-			value.epochMilliseconds
-		);
+		return new Intl.DateTimeFormat(undefined, {
+			day: 'numeric',
+			timeZone: displayZone
+		}).format(value.epochMilliseconds);
 	}
 
 	function loadVisibleItems(): Promise<void> {
@@ -255,6 +275,7 @@
 				throw new TypeError('Calendars API returned an invalid response');
 			}
 			sources = payload.sources as Source[];
+			visibilityError = null;
 			const savedVisibility = readVisibilityPreferences();
 			calendars = (payload.calendars as Calendar[]).map((calendar) => ({
 				...calendar,
@@ -265,7 +286,73 @@
 				error instanceof Error
 					? error.message
 					: 'Could not load calendar sources';
+			throw error;
 		}
+	}
+
+	function cancelInteraction(): void {
+		if (touchLongPress !== null) window.clearTimeout(touchLongPress);
+		touchLongPress = null;
+		touchOrigin = null;
+		if (pointerState.phase !== 'idle') {
+			const pointerId = pointerState.pointerId;
+			dispatchPointer({ type: 'escape' });
+			if (calendarPanel?.hasPointerCapture(pointerId))
+				calendarPanel.releasePointerCapture(pointerId);
+		}
+		stopEdgeAutoScroll();
+	}
+
+	function openSettings(event: MouseEvent): void {
+		cancelInteraction();
+		editorOpen = false;
+		selectedItem = null;
+		settingsTrigger =
+			event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+		settingsSection = 'general';
+		settingsOpen = true;
+	}
+
+	function closeSettings(): void {
+		settingsOpen = false;
+		void tick().then(() => settingsTrigger?.focus());
+	}
+
+	function changePreferences(value: GeneralPreferences): void {
+		try {
+			const valid = validatePreferences(value);
+			cancelInteraction();
+			preferences = valid;
+			now = Temporal.Now.zonedDateTimeISO(displayZone);
+			initialScrollApplied = false;
+			document.documentElement.dataset.theme = valid.theme;
+			savePreferences(localStorage, valid);
+			preferenceError = null;
+		} catch (error) {
+			preferenceError =
+				error instanceof Error
+					? error.message
+					: 'Could not save General preferences';
+		}
+	}
+
+	async function refreshSources(sourceId?: string): Promise<void> {
+		cancelInteraction();
+		const affected = new Set(
+			calendars
+				.filter((calendar) => !sourceId || calendar.sourceId === sourceId)
+				.map((calendar) => calendar.id)
+		);
+		itemStore.pruneCalendars(affected);
+		sources = sources.filter((source) => source.id !== sourceId);
+		calendars = calendars.filter((calendar) => !affected.has(calendar.id));
+		if (selectedItem && affected.has(selectedItem.calendarId)) {
+			editorOpen = false;
+			selectedItem = null;
+			itemState.notice = 'The connection changed; its entry editor was closed.';
+		}
+		await loadCalendars();
+		await loadVisibleItems();
 	}
 
 	function readVisibilityPreferences(): Record<string, boolean> {
@@ -350,10 +437,16 @@
 		editorAllDay = item.allDay;
 		editorStart = item.allDay
 			? (item.start as PlainDate).toString()
-			: (item.start as ZonedDateTime).toPlainDateTime().toString().slice(0, 16);
+			: toDisplayZone(item.start as ZonedDateTime, displayZone)
+					.toPlainDateTime()
+					.toString()
+					.slice(0, 16);
 		editorEnd = item.allDay
 			? (item.end as PlainDate).toString()
-			: (item.end as ZonedDateTime).toPlainDateTime().toString().slice(0, 16);
+			: toDisplayZone(item.end as ZonedDateTime, displayZone)
+					.toPlainDateTime()
+					.toString()
+					.slice(0, 16);
 		editorCalendarId = item.calendarId;
 		editorKind = item.kind;
 		editorCompleted = item.task?.status === 'COMPLETED';
@@ -377,11 +470,14 @@
 			editorEnd = date.add({ days: 1 }).toString();
 		} else {
 			const startMinute =
-				minute ?? snapToStep(minutesFromLocalMidnight(now), 15);
-			const start = zonedStartOfDay(date).add({ minutes: startMinute });
+				minute ?? snapToStep(minutesFromLocalMidnight(now), snapMinutes);
+			const start = date
+				.toPlainDateTime('00:00')
+				.add({ minutes: startMinute })
+				.toZonedDateTime(displayZone);
 			editorStart = start.toPlainDateTime().toString().slice(0, 16);
 			editorEnd = start
-				.add({ minutes: 30 })
+				.add({ minutes: Math.max(30, snapMinutes) })
 				.toPlainDateTime()
 				.toString()
 				.slice(0, 16);
@@ -417,7 +513,7 @@
 			});
 			editorStart = start.toPlainDateTime().toString().slice(0, 16);
 			editorEnd = start
-				.add({ minutes: 30 })
+				.add({ minutes: Math.max(30, snapMinutes) })
 				.toPlainDateTime()
 				.toString()
 				.slice(0, 16);
@@ -510,7 +606,7 @@
 			Temporal.PlainDate.compare(end.toPlainDate(), date) > 0
 				? 1440
 				: minutesFromLocalMidnight(end);
-		return { top, height: Math.max(15, endMinute - top) };
+		return { top, height: Math.max(snapMinutes, endMinute - top) };
 	}
 
 	function allDayPreviewGeometry() {
@@ -551,6 +647,7 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent): void {
+		if (settingsOpen) return;
 		if (event.key === 'Escape' && pointerState.phase !== 'idle') {
 			event.preventDefault();
 			dispatchPointer({ type: 'escape' });
@@ -610,15 +707,18 @@
 			.sort((left, right) => left.start - right.start);
 		let minute = snapToStep(
 			date.toString() === today ? Math.max(currentMinute, 8 * 60) : 8 * 60,
-			15
+			snapMinutes
 		);
 		for (const item of candidates) {
-			if (minute + 30 <= item.start) break;
-			if (minute < item.end && minute + 30 > item.start) {
-				minute = snapToStep(item.end, 15);
+			if (minute + Math.max(30, snapMinutes) <= item.start) break;
+			if (
+				minute < item.end &&
+				minute + Math.max(30, snapMinutes) > item.start
+			) {
+				minute = snapToStep(item.end, snapMinutes);
 			}
 		}
-		return Math.min(1410, minute);
+		return Math.min(1440 - Math.max(30, snapMinutes), minute);
 	}
 
 	function isTimedItemOnDate(item: CalendarItem, date: PlainDate): boolean {
@@ -732,9 +832,9 @@
 		const bounds = target.getBoundingClientRect();
 		const minute = snapToStep(
 			(event.clientY - bounds.top + (scrollElement?.scrollTop ?? 0)) / pxPerMin,
-			15
+			snapMinutes
 		);
-		openDraft(date, Math.max(0, Math.min(1439, minute)));
+		openDraft(date, Math.max(0, Math.min(1440, minute)));
 	}
 
 	function pointerPositionAt(point: { x: number; y: number }) {
@@ -771,10 +871,13 @@
 				point.y >= bounds.top &&
 				point.y < bounds.bottom
 			) {
-				const minute = snapToStep((point.y - bounds.top) / pxPerMin, 15);
+				const minute = snapToStep(
+					(point.y - bounds.top) / pxPerMin,
+					snapMinutes
+				);
 				return {
 					dayIndex: Number(column.dataset.dayIndex),
-					minute: Math.max(0, Math.min(1439, minute)),
+					minute: Math.max(0, Math.min(1440, minute)),
 					allDay: false
 				};
 			}
@@ -823,7 +926,10 @@
 
 	function instantOnGrid(dayIndex: number, minute: number): ZonedDateTime {
 		const date = visibleRange.start.toPlainDate().add({ days: dayIndex });
-		return zonedStartOfDay(date).add({ minutes: minute });
+		return date
+			.toPlainDateTime('00:00')
+			.add({ minutes: minute })
+			.toZonedDateTime(displayZone);
 	}
 
 	function gestureValues(gesture: Extract<PointerState, { phase: 'active' }>) {
@@ -858,7 +964,7 @@
 					itemId: null,
 					allDay: false,
 					start: start.toString(),
-					end: start.add({ minutes: 30 }).toString(),
+					end: start.add({ minutes: Math.max(30, snapMinutes) }).toString(),
 					dayIndex: to.dayIndex,
 					title: '',
 					calendarId: writableCalendarId()
@@ -869,7 +975,7 @@
 			const start = instantOnGrid(to.dayIndex, startMinute);
 			const end = instantOnGrid(
 				to.dayIndex,
-				endMinute <= startMinute ? startMinute + 15 : endMinute
+				endMinute <= startMinute ? startMinute + snapMinutes : endMinute
 			);
 			return {
 				itemId: null,
@@ -906,18 +1012,20 @@
 			const start = toDisplayZone(original.start as ZonedDateTime, displayZone);
 			const end = toDisplayZone(original.end as ZonedDateTime, displayZone);
 			const target = instantOnGrid(to.dayIndex, to.minute);
-			const minimumEnd = start.add({ minutes: 15 });
+			const minimumEnd = start.add({ minutes: snapMinutes });
 			const nextStart =
 				gesture.target.kind === 'edge' && gesture.target.edge === 'start'
 					? target.toInstant().epochNanoseconds <
-						end.toInstant().epochNanoseconds - 900_000_000_000n
+						end.toInstant().epochNanoseconds -
+							BigInt(snapMinutes) * 60_000_000_000n
 						? target
-						: end.subtract({ minutes: 15 })
+						: end.subtract({ minutes: snapMinutes })
 					: start;
 			const nextEnd =
 				gesture.target.kind === 'edge' && gesture.target.edge === 'end'
 					? target.toInstant().epochNanoseconds >
-						start.toInstant().epochNanoseconds + 900_000_000_000n
+						start.toInstant().epochNanoseconds +
+							BigInt(snapMinutes) * 60_000_000_000n
 						? target
 						: minimumEnd
 					: end;
@@ -953,7 +1061,7 @@
 				itemId: original.id,
 				allDay: false,
 				start: start.toString(),
-				end: start.add({ minutes: 30 }).toString(),
+				end: start.add({ minutes: Math.max(30, snapMinutes) }).toString(),
 				dayIndex: to.dayIndex,
 				title: original.title,
 				calendarId: original.calendarId
@@ -969,9 +1077,18 @@
 		);
 		const deltaMinutes =
 			(to.dayIndex - from.dayIndex) * 1440 + to.minute - from.minute;
-		const nextStart = originalStart
+		const candidateStart = originalStart
 			.toPlainDateTime()
-			.add({ minutes: deltaMinutes })
+			.add({ minutes: deltaMinutes });
+		const nextStart = candidateStart
+			.toPlainDate()
+			.toPlainDateTime('00:00')
+			.add({
+				minutes: snapToStep(
+					candidateStart.hour * 60 + candidateStart.minute,
+					snapMinutes
+				)
+			})
 			.toZonedDateTime(displayZone);
 		const durationMinutes =
 			Number(
@@ -1121,6 +1238,7 @@
 	}
 
 	function handlePointerDown(event: PointerEvent): void {
+		if (settingsOpen) return;
 		if (event.button !== 0 || pointerState.phase !== 'idle') return;
 		const target = pointerTargetAt(event);
 		if (!target) return;
@@ -1221,8 +1339,34 @@
 	}
 
 	onMount(() => {
+		try {
+			preferences = readPreferences(localStorage);
+		} catch (error) {
+			preferenceError =
+				error instanceof Error
+					? error.message
+					: 'Could not restore General preferences';
+		}
+		now = Temporal.Now.zonedDateTimeISO(displayZone);
+		focusDate = now.toPlainDate();
+		document.documentElement.dataset.theme = preferences.theme;
 		mounted = true;
-		void loadCalendars();
+		void loadCalendars().catch(() => undefined);
+		if (
+			new URL(window.location.href).searchParams.get('settings') === 'sources'
+		) {
+			settingsSection = 'sources';
+			settingsTrigger =
+				Array.from(
+					document.querySelectorAll<HTMLElement>(
+						'button[aria-label="Settings"]'
+					)
+				).find((button) => button.getClientRects().length > 0) ?? null;
+			settingsOpen = true;
+			const url = new URL(window.location.href);
+			url.searchParams.delete('settings');
+			window.history.replaceState({}, '', url);
+		}
 		try {
 			const storedZoom = Number(localStorage.getItem('zkoyomi.pxPerMin'));
 			if (Number.isFinite(storedZoom) && storedZoom >= 0.5 && storedZoom <= 4) {
@@ -1291,6 +1435,8 @@
 		{rangeTitle}
 		onNavigate={navigate}
 		onGoToday={goToday}
+		onSettings={openSettings}
+		settingsEnabled={mounted}
 		onViewModeChange={(mode) => (viewMode = mode)}
 	/>
 
@@ -1300,6 +1446,8 @@
 			{calendars}
 			{visibilityError}
 			onCreate={() => openDraft()}
+			onSettings={openSettings}
+			settingsEnabled={mounted}
 			onToggleCalendar={toggleCalendar}
 		/>
 
@@ -1313,6 +1461,9 @@
 			onpointercancel={handlePointerCancel}
 			onlostpointercapture={handlePointerCancel}
 		>
+			{#if preferenceError}<div class="notice" role="alert">
+					{preferenceError}
+				</div>{/if}
 			{#if itemState.error || itemState.notice}
 				<div class="notice" role="status">
 					{itemState.notice ?? itemState.error}
@@ -1534,6 +1685,17 @@
 		onEndChange={(value) => (editorEnd = value)}
 		onCompletedChange={(value) => (editorCompleted = value)}
 	/>
+	{#if settingsOpen}
+		<SettingsPanel
+			{preferences}
+			{preferenceError}
+			initialSection={settingsSection}
+			onChange={changePreferences}
+			onClose={closeSettings}
+			onSourceError={(message) => (itemState.notice = message)}
+			onSourcesChanged={refreshSources}
+		/>
+	{/if}
 </main>
 
 <style>

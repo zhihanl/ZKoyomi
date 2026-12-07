@@ -32,8 +32,20 @@
 	--radius-small: 4px;
 }
 
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--surface-canvas: #191a18;
+	--surface: #20211f;
+	--surface-raised: #282926;
+	--text: #ededeb;
+	--text-muted: #a2a39e;
+	--border: rgb(237 237 235 / 12%);
+	--border-strong: rgb(237 237 235 / 20%);
+	--accent: #a2b3f2;
+}
+
 @media (prefers-color-scheme: dark) {
-	:root {
+	:root:not([data-theme='light']) {
 		color-scheme: dark;
 
 		--surface-canvas: #191a18;

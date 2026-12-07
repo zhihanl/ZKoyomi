@@ -6,12 +6,16 @@
 		rangeTitle,
 		onNavigate,
 		onGoToday,
+		onSettings,
+		settingsEnabled,
 		onViewModeChange
 	}: {
 		viewMode: 'week' | 'day';
 		rangeTitle: string;
 		onNavigate: (direction: -1 | 1) => void;
 		onGoToday: () => void;
+		onSettings: (event: MouseEvent) => void;
+		settingsEnabled: boolean;
 		onViewModeChange: (mode: 'week' | 'day') => void;
 	} = $props();
 </script>
@@ -50,6 +54,14 @@
 			Day
 		</button>
 	</div>
+	<button
+		class="mobile-settings"
+		disabled={!settingsEnabled}
+		aria-label="Settings"
+		onclick={onSettings}
+	>
+		Settings
+	</button>
 </header>
 
 <style>
@@ -64,6 +76,14 @@
 		border-bottom: 1px solid var(--border);
 		padding: 0 22px;
 		background: var(--surface);
+	}
+	.mobile-settings {
+		display: none;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-small);
+		padding: 6px;
+		background: var(--surface);
+		cursor: pointer;
 	}
 
 	.brand {
@@ -135,18 +155,46 @@
 	}
 
 	@media (max-width: 760px) {
+		.mobile-settings {
+			display: block;
+		}
+		.brand {
+			display: none;
+		}
+		.toolbar-navigation h1 {
+			max-width: 90px;
+		}
+		.view-switch button {
+			padding: 6px;
+		}
 		.toolbar {
-			gap: 10px;
+			gap: 6px;
 			padding: 0 10px;
 		}
 
 		.toolbar-navigation {
 			gap: 4px;
+			flex: 1;
+			min-width: 0;
 		}
 
 		.toolbar-navigation h1 {
 			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
 			font-size: 13px;
+		}
+		.view-switch {
+			margin-left: 0;
+			flex-shrink: 0;
+		}
+		.today-button {
+			padding: 0 6px;
+		}
+		.mobile-settings {
+			font-size: 12px;
+			flex-shrink: 0;
 		}
 	}
 </style>

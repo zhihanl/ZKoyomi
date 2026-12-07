@@ -1,0 +1,75 @@
+import { Temporal } from 'temporal-polyfill';
+
+export const preferenceKey = 'zkoyomi.general';
+export const snapIntervals = [5, 10, 15, 30, 60] as const;
+export interface GeneralPreferences {
+	version: 1;
+	firstDayOfWeek: number;
+	theme: 'system' | 'light' | 'dark';
+	timeZone: string;
+	snapMinutes: number;
+}
+export const defaultPreferences: GeneralPreferences = {
+	version: 1,
+	firstDayOfWeek: 1,
+	theme: 'system',
+	timeZone: 'auto',
+	snapMinutes: 15
+};
+
+export function validatePreferences(value: unknown): GeneralPreferences {
+	if (
+		typeof value !== 'object' ||
+		value === null ||
+		!('version' in value) ||
+		value.version !== 1 ||
+		!('firstDayOfWeek' in value) ||
+		typeof value.firstDayOfWeek !== 'number' ||
+		!Number.isInteger(value.firstDayOfWeek) ||
+		value.firstDayOfWeek < 1 ||
+		value.firstDayOfWeek > 7 ||
+		!('theme' in value) ||
+		(value.theme !== 'system' &&
+			value.theme !== 'light' &&
+			value.theme !== 'dark') ||
+		!('timeZone' in value) ||
+		typeof value.timeZone !== 'string' ||
+		!('snapMinutes' in value) ||
+		!snapIntervals.some((step) => step === value.snapMinutes)
+	) {
+		throw new TypeError('General preferences are invalid');
+	}
+	if (value.timeZone !== 'auto') {
+		try {
+			Temporal.Now.zonedDateTimeISO(value.timeZone);
+		} catch {
+			throw new TypeError('Display time zone is invalid');
+		}
+	}
+	return {
+		version: 1,
+		firstDayOfWeek: value.firstDayOfWeek,
+		theme: value.theme,
+		timeZone: value.timeZone,
+		snapMinutes: Number(value.snapMinutes)
+	};
+}
+
+export function readPreferences(
+	storage: Pick<Storage, 'getItem'>
+): GeneralPreferences {
+	const raw = storage.getItem(preferenceKey);
+	return raw === null
+		? { ...defaultPreferences }
+		: validatePreferences(JSON.parse(raw));
+}
+
+export function savePreferences(
+	storage: Pick<Storage, 'setItem'>,
+	preferences: GeneralPreferences
+): void {
+	storage.setItem(
+		preferenceKey,
+		JSON.stringify(validatePreferences(preferences))
+	);
+}

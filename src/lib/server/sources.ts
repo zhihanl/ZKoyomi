@@ -13,6 +13,7 @@ export interface ServerSource {
 	refreshToken?: string;
 	clientId?: string;
 	clientSecret?: string;
+	tokenExpiry?: number;
 	displayTimeZone?: string;
 	calendars?: {
 		name: string;
@@ -63,60 +64,68 @@ export function validateSources(value: unknown): ServerSource[] {
 				if (typeof field !== 'string') {
 					throw new TypeError(`Source ${id}.${key} must be a string`);
 				}
-				if (entry.calendars !== undefined) {
-					if (!Array.isArray(entry.calendars)) {
-						throw new TypeError(`Source ${id}.calendars must be an array`);
-					}
-					source.calendars = entry.calendars.map((calendar, calendarIndex) => {
-						if (
-							!isRecord(calendar) ||
-							typeof calendar.name !== 'string' ||
-							typeof calendar.url !== 'string'
-						) {
-							throw new TypeError(
-								`Source ${id}.calendars[${calendarIndex}] is invalid`
-							);
-						}
-						const components = calendar.components;
-						if (
-							components !== undefined &&
-							(!Array.isArray(components) ||
-								components.some(
-									(component) => component !== 'VEVENT' && component !== 'VTODO'
-								))
-						) {
-							throw new TypeError(
-								`Source ${id}.calendars[${calendarIndex}].components is invalid`
-							);
-						}
-						if (
-							calendar.color !== undefined &&
-							(typeof calendar.color !== 'string' ||
-								!/^#[\da-f]{6}$/i.test(calendar.color))
-						) {
-							throw new TypeError(
-								`Source ${id}.calendars[${calendarIndex}].color is invalid`
-							);
-						}
-						if (
-							calendar.readOnly !== undefined &&
-							typeof calendar.readOnly !== 'boolean'
-						) {
-							throw new TypeError(
-								`Source ${id}.calendars[${calendarIndex}].readOnly must be boolean`
-							);
-						}
-						return {
-							name: calendar.name,
-							url: calendar.url,
-							components: components as ('VEVENT' | 'VTODO')[] | undefined,
-							color: calendar.color as string | undefined,
-							readOnly: calendar.readOnly as boolean | undefined
-						};
-					});
-				}
 				source[key] = field;
 			}
+		}
+		if (entry.calendars !== undefined) {
+			if (!Array.isArray(entry.calendars)) {
+				throw new TypeError(`Source ${id}.calendars must be an array`);
+			}
+			source.calendars = entry.calendars.map((calendar, calendarIndex) => {
+				if (
+					!isRecord(calendar) ||
+					typeof calendar.name !== 'string' ||
+					typeof calendar.url !== 'string'
+				) {
+					throw new TypeError(
+						`Source ${id}.calendars[${calendarIndex}] is invalid`
+					);
+				}
+				const components = calendar.components;
+				if (
+					components !== undefined &&
+					(!Array.isArray(components) ||
+						components.some(
+							(component) => component !== 'VEVENT' && component !== 'VTODO'
+						))
+				) {
+					throw new TypeError(
+						`Source ${id}.calendars[${calendarIndex}].components is invalid`
+					);
+				}
+				if (
+					calendar.color !== undefined &&
+					(typeof calendar.color !== 'string' ||
+						!/^#[\da-f]{6}$/i.test(calendar.color))
+				) {
+					throw new TypeError(
+						`Source ${id}.calendars[${calendarIndex}].color is invalid`
+					);
+				}
+				if (
+					calendar.readOnly !== undefined &&
+					typeof calendar.readOnly !== 'boolean'
+				) {
+					throw new TypeError(
+						`Source ${id}.calendars[${calendarIndex}].readOnly must be boolean`
+					);
+				}
+				return {
+					name: calendar.name,
+					url: calendar.url,
+					components: components as ('VEVENT' | 'VTODO')[] | undefined,
+					color: calendar.color as string | undefined,
+					readOnly: calendar.readOnly as boolean | undefined
+				};
+			});
+		}
+		if (entry.tokenExpiry !== undefined) {
+			if (
+				typeof entry.tokenExpiry !== 'number' ||
+				!Number.isFinite(entry.tokenExpiry)
+			)
+				throw new TypeError(`Source ${id}.tokenExpiry is invalid`);
+			source.tokenExpiry = entry.tokenExpiry;
 		}
 		if (entry.authMethod !== undefined) {
 			if (
@@ -196,6 +205,19 @@ export async function loadSources(
 }
 
 let sourcesPromise: Promise<ServerSource[]> | undefined;
+let sourceGeneration = 0;
+
+export function getSourceGeneration(): number {
+	return sourceGeneration;
+}
+
+export function publishSources(
+	sources: ServerSource[],
+	invalidate = true
+): void {
+	sourcesPromise = Promise.resolve(sources);
+	if (invalidate) sourceGeneration += 1;
+}
 
 export function getSources(): Promise<ServerSource[]> {
 	sourcesPromise ??= loadSources();
@@ -204,8 +226,9 @@ export function getSources(): Promise<ServerSource[]> {
 
 export function resetSourcesForTests(): void {
 	sourcesPromise = undefined;
+	sourceGeneration += 1;
 }
 
 export function setSourcesForTests(sources: ServerSource[]): void {
-	sourcesPromise = Promise.resolve(validateSources(sources));
+	publishSources(validateSources(sources));
 }

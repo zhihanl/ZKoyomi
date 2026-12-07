@@ -25,6 +25,34 @@ function item(id: string, title = id): CalendarItem {
 }
 
 describe('client item store helpers', () => {
+	it('prunes changed calendars and ignores late loads without losing unrelated items', async () => {
+		let resolve!: (response: Response) => void;
+		const other = { ...item('other'), calendarId: 'calendar-2' };
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(new Response(JSON.stringify([item('one'), other])))
+			.mockImplementationOnce(
+				() =>
+					new Promise((done) => {
+						resolve = done;
+					})
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ error: 'Provider unavailable' }), {
+					status: 502
+				})
+			);
+		const store = createItemStore(fetcher);
+		await store.load({ from: 'from', to: 'to' });
+		const pending = store.load({ from: 'from', to: 'to' });
+		store.pruneCalendars(new Set(['calendar-1']));
+		resolve(new Response(JSON.stringify([item('one')])));
+		await pending;
+		await expect(store.load({ from: 'from', to: 'to' })).rejects.toThrow(
+			'Provider unavailable'
+		);
+		expect(get(store.state).items).toEqual([other]);
+	});
 	it('fetches one visible range plus one range before and after', () => {
 		const start = Temporal.ZonedDateTime.from('2026-12-07T00:00+00:00[UTC]');
 		const end = start.add({ days: 7 });

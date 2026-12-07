@@ -23,6 +23,7 @@ services:
       - e2e-node-modules:/app/node_modules
     environment:
       CI: 'true'
+      ORIGIN: http://127.0.0.1:4173
       CALDAV_URL: http://radicale:5232/
     depends_on:
       radicale-seed:

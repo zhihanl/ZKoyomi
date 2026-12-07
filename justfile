@@ -18,8 +18,12 @@ check:
 	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm run check'
 
 # Run unit and Radicale integration tests in Docker.
-test:
-	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm test'
+test *args:
+	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm test -- {{args}}'
+
+# Format changed files with the project's Prettier configuration.
+format +paths:
+	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm exec -- prettier --write {{paths}}'
 
 # Run lint and formatting checks in Docker.
 lint:

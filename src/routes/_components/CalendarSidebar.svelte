@@ -6,12 +6,16 @@
 		calendars,
 		visibilityError,
 		onCreate,
+		onSettings,
+		settingsEnabled,
 		onToggleCalendar
 	}: {
 		sources: Source[];
 		calendars: Calendar[];
 		visibilityError: string | null;
 		onCreate: () => void;
+		onSettings: (event: MouseEvent) => void;
+		settingsEnabled: boolean;
 		onToggleCalendar: (calendarId: string) => void;
 	} = $props();
 </script>
@@ -39,13 +43,57 @@
 			{/each}
 		</section>
 	{/each}
+	<div class="sidebar-footer">
+		<button
+			class="settings-button"
+			aria-label="Settings"
+			disabled={!settingsEnabled}
+			title="Settings"
+			onclick={onSettings}
+		>
+			<svg
+				width="20"
+				height="20"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.7"
+				aria-hidden="true"
+			>
+				<path
+					d="m9 3-.7 2.2-2 .9-2.1-.5-1.5 2.6 1.5 1.7-.2 2.2-1.5 1.7L4 16.4l2.2-.4 1.9 1.2.7 2.3h3l.7-2.3 1.9-1.2 2.2.4 1.5-2.6-1.5-1.7-.2-2.2 1.5-1.7-1.5-2.6-2.1.5-2-.9L12 3Z"
+					transform="translate(1.5 1)"
+				/>
+				<circle cx="12" cy="12" r="3" />
+			</svg>
+		</button>
+	</div>
 </aside>
 
 <style>
 	.sidebar {
+		display: flex;
+		flex-direction: column;
 		border-right: 1px solid var(--border);
 		padding: 20px 14px;
 		background: var(--surface);
+	}
+
+	.sidebar-footer {
+		margin-top: auto;
+		display: flex;
+		justify-content: flex-end;
+		padding-top: 20px;
+	}
+	.settings-button {
+		display: grid;
+		place-items: center;
+		width: 34px;
+		height: 34px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-small);
+		background: var(--surface);
+		cursor: pointer;
 	}
 
 	.sidebar h2 {
