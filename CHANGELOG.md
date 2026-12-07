@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 <!-- openspec-archive: 2026-12-07-improve-entry-editor -->
 
 ### improve-entry-editor
