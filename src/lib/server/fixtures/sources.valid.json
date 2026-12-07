@@ -1,0 +1,9 @@
+[
+	{
+		"id": "radicale-dev",
+		"provider": "caldav",
+		"name": "Radicale development",
+		"url": "http://radicale:5232/",
+		"authMethod": "Basic"
+	}
+]

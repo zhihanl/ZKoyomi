@@ -23,6 +23,10 @@ services:
       - e2e-node-modules:/app/node_modules
     environment:
       CI: 'true'
+      CALDAV_URL: http://radicale:5232/
+    depends_on:
+      radicale-seed:
+        condition: service_completed_successfully
     profiles:
       - test
 
