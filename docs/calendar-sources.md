@@ -1,0 +1,55 @@
+# Calendar source configuration
+
+[Back to README](../README.md)
+
+Use **Settings -> Sources** to manage connections through the UI. The server
+reads `data/sources.json` when it first handles an API request. The file is
+ignored by git because it may contain provider credentials. It must be a JSON
+array; each entry has a stable `id`, a `provider` (`caldav` or `google`), and a
+display `name`.
+
+For the seeded development Radicale server, the app uses
+`CALDAV_URL=http://radicale:5232/` as a development source when
+`data/sources.json` is absent. To configure it explicitly, create:
+
+```json
+[
+	{
+		"id": "radicale-dev",
+		"provider": "caldav",
+		"name": "Radicale development",
+		"url": "http://radicale:5232/",
+		"authMethod": "Basic",
+		"username": "dev",
+		"password": "dev",
+		"calendars": [
+			{
+				"name": "Calendar",
+				"url": "calendar/",
+				"components": ["VEVENT", "VTODO"]
+			}
+		]
+	}
+]
+```
+
+CalDAV entries accept `url`, optional `username` / `password`, `authMethod`
+(`Basic`, `Digest`, or `Bearer`), and optional `accessToken` and
+`displayTimeZone`. Optional `calendars` can pin calendar name, URL, supported
+`components`, color, and read-only state; this is useful for minimal servers
+such as the seeded Radicale instance. Google entries accept `accessToken` or
+`refreshToken`, and optional `clientId` / `clientSecret`. Existing credentials
+remain supported; new Google connections use
+[Sign in with Google](./google-calendar.md). A missing source file without
+`CALDAV_URL` means no configured sources; malformed JSON or invalid fields
+produce a server configuration error.
+
+The first settings save writes the effective connection list (including the
+development Radicale fallback, unless removed) to `data/sources.json`. The
+file then becomes authoritative. Existing IDs and optional pinned calendar
+metadata are preserved on edits. Run only one app instance writing this file,
+and coordinate manual edits with the running app. Back up the file before
+deployment changes. Writes use restrictive file permissions and atomic
+same-directory replacement; ensure the app user can write the mounted data
+directory and the filesystem supports file/directory flushing. Credentials
+remain plaintext server-side in this file: protect mounted data and backups.

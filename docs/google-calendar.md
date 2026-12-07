@@ -1,0 +1,51 @@
+# Google Calendar OAuth
+
+[Back to README](../README.md)
+
+Configure a Google OAuth web client and enable the Google Calendar API.
+Provide `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `ORIGIN` as runtime
+environment variables (or in an ignored `.env` file for production Compose).
+`ORIGIN` is the canonical public origin, for example
+`https://calendar.example.com`, without a trailing slash or path. Register exactly:
+
+```text
+https://calendar.example.com/api/sources/google/callback
+```
+
+The app requests `https://www.googleapis.com/auth/calendar.calendarlist.readonly`
+and `https://www.googleapis.com/auth/calendar.events` for existing discovery
+and event writes, plus offline access and renewed consent. Configure the
+consent screen and allowed test users as required by Google. A testing-mode
+consent app may have expiring grants. In Sources, choose Sign in with Google
+for each new connection; use Reconnect to retain a connection's ID and name.
+Tokens stay server-side, refresh updates are persisted, and revoked grants
+require reconnection. Removing a local connection does not revoke unrelated
+Google grants.
+
+Production **must** sit behind an authenticated HTTPS reverse proxy protecting
+the entire app, including all API routes and the Google callback. Prevent
+direct access to the upstream; production Compose binds port 3000 to localhost.
+There is no application sign-in or per-user source ownership. The app rejects
+cross-origin settings mutations in addition to proxy authentication; arbitrary
+forwarded hosts are not trusted for OAuth redirects. CalDAV endpoints may be
+private-network servers, so only trusted administrators should manage sources.
+For development the default origin is `http://localhost:5173`; configure
+`ORIGIN` if accessing the dev app at another origin.
+
+See [self-hosting](./self-hosting.md) for deployment instructions.
+
+## Live deployment checklist
+
+Requires real credentials and a Google account:
+
+1. Confirm an unauthenticated request to the app, source APIs, and callback
+   is denied by the proxy; confirm the upstream is not publicly reachable.
+2. Connect Google, confirm calendars/events load, and rename the connection.
+3. Confirm token refresh persists and the account remains usable after restart.
+4. Reconnect and verify the source ID/name are unchanged; add a second account.
+5. Cancel consent and verify existing connections remain unchanged. Revoke a
+   grant in Google and verify the app reports reconnection is needed.
+6. Remove one local connection and verify remote events are unchanged.
+
+Automated tests mock Google authorization and token responses; they do not
+verify live consent, Google's deployment configuration, or proxy authentication.

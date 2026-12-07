@@ -1,0 +1,73 @@
+# Development
+
+[Back to README](../README.md)
+
+Requires Docker with Compose and [Just](https://just.systems/). The development
+environment installs dependencies in containers; no host Node.js or npm is
+needed. Its development image includes Git for isolated release-workflow tests.
+
+```sh
+just dev
+```
+
+The app is available at http://localhost:5173 and the seeded Radicale CalDAV
+server at http://localhost:5232/. The seeded `calendar` collection supports
+both events (VEVENT) and tasks (VTODO), stored as separate calendar objects.
+Both host ports are bound to localhost. Run `just dev-down` to stop services
+while retaining their volumes, or `just dev-reset` to remove the volumes and
+seeded Radicale data.
+
+Existing development volumes retain the previous `events` and `tasks`
+collections; they are not migrated or deleted. The default source points
+to `calendar/`, so entries in the old collections will not appear unless you
+configure those collections explicitly. An existing `data/sources.json`
+remains authoritative and must be updated separately if you want to use the
+new collection. See [calendar source configuration](./calendar-sources.md).
+
+## Testing and formatting
+
+Run checks in Docker:
+
+```sh
+just check
+just test
+just lint
+```
+
+`just test` includes the CalDAV integration tests and starts Radicale as needed.
+Pass test paths to run a focused selection, for example
+`just test tests/unit/server/google-auth.test.ts`. The development Radicale
+server disables authentication; negative authentication tests use mocks.
+Format changed files with `just format <paths>`.
+
+Run browser tests with `just test-e2e`, or every check and test suite with
+`just validate`. Run app-based recipes sequentially: they share the development
+dependency volume.
+
+## Repository layout
+
+- `src/`: application code.
+- `tests/`: unit, integration, and browser tests and fixtures.
+- `static/`: public assets.
+- `docs/`: detailed project guides.
+- `examples/self-hosting/`: standalone published-image Compose and environment examples.
+- `docker/`: development/production Compose configurations, development image,
+  and Radicale configuration and seed.
+- `scripts/`: archive and release automation.
+- `openspec/`: specifications and archived changes.
+
+Standard package, framework, and tool configuration files stay at the root,
+along with the production Dockerfile, Just recipes, license, and changelog.
+
+The Just recipes use `--project-directory .` so relocated Compose files retain
+the repository-root build context, bind mounts, `.env` lookup, and existing
+project/volume names. Prefer the recipes; equivalent direct commands must
+include that flag and run from the repository root:
+
+```sh
+docker compose --project-directory . -f docker/compose.dev.yaml config
+```
+
+For app-only development against separately configured calendar providers,
+use `docker/compose.app-dev.yaml` with the same project-directory flag. It
+does not start or seed Radicale.

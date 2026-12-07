@@ -1,0 +1,17 @@
+name: zkoyomi-selfhost
+
+services:
+  app:
+    image: zhihanl43/zkoyomi:latest
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:3000:3000'
+    environment:
+      ORIGIN: ${ORIGIN:?Set ORIGIN in .env}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    volumes:
+      - zkoyomi-data:/app/data
+
+volumes:
+  zkoyomi-data:

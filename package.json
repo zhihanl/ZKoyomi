@@ -13,7 +13,7 @@
 		"preview": "vite preview",
 		"test": "vitest run",
 		"test:e2e": "playwright test",
-		"lint": "eslint src tests scripts vite.config.ts vitest.config.ts playwright.config.ts eslint.config.js prettier.config.js && prettier --check src tests scripts/*.ts vite.config.ts vitest.config.ts playwright.config.ts eslint.config.js prettier.config.js package.json README.md CHANGELOG.md",
+		"lint": "eslint src tests scripts vite.config.ts vitest.config.ts playwright.config.ts eslint.config.js prettier.config.js && prettier --check src tests scripts/*.ts vite.config.ts vitest.config.ts playwright.config.ts eslint.config.js prettier.config.js package.json README.md CHANGELOG.md docs docker/*.yaml examples",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"

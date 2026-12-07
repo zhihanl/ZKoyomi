@@ -1,0 +1,78 @@
+# Self-hosting
+
+[Back to README](../README.md)
+
+## Published image with Docker Compose
+
+Requires Docker with Compose and an authenticated HTTPS reverse proxy on the
+same host. ZKoyomi has no built-in login or per-user source ownership; protect
+the entire app, including API routes and the Google callback.
+
+Use the [Compose example](../examples/self-hosting/compose.yaml) and
+[environment example](../examples/self-hosting/.env.example) to deploy the
+published image without building from source. From the repository root, copy
+them into a separate deployment directory:
+
+```sh
+mkdir -p ~/zkoyomi
+cp examples/self-hosting/compose.yaml ~/zkoyomi/compose.yaml
+cp examples/self-hosting/.env.example ~/zkoyomi/.env
+cd ~/zkoyomi
+```
+
+Edit `.env` and set `ORIGIN` to your public HTTPS URL, without a trailing slash
+or path, for example `https://calendar.example.com`. The Google variables may
+remain blank for CalDAV-only installations. For Google sign-in, supply your
+OAuth client ID and secret and register exactly
+`https://calendar.example.com/api/sources/google/callback`, replacing the domain
+with your own. See [Google Calendar OAuth](./google-calendar.md) for details.
+Keep `.env` private and out of version control.
+
+The example uses `zhihanl43/zkoyomi:latest`; replace `latest` with a published
+version tag for predictable upgrades. Start the app:
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose logs -f app
+```
+
+Configure your reverse proxy to forward to `http://127.0.0.1:3000`. The upstream
+port is bound to localhost and must not be exposed publicly. Open your public
+URL and add your existing CalDAV server under **Settings -> Sources**, or sign
+in with Google. The example does not run a CalDAV server. CalDAV URLs must be
+reachable from inside the app container; `localhost` there means the container
+itself, not the Docker host.
+
+## Persistence and upgrades
+
+The `zkoyomi-data` named volume persists connection settings and credentials,
+including Google tokens; protect and back it up. Calendar events and tasks
+remain on their remote providers. Stop the app with `docker compose down`;
+do not add `--volumes` unless you intend to delete its saved configuration.
+To upgrade, update the image tag if pinned, then run `docker compose pull`
+followed by `docker compose up -d`.
+
+Only trusted administrators should manage sources. Connections are shared
+by everyone using the app, and CalDAV endpoints may be private-network servers.
+See [source configuration](./calendar-sources.md) and
+[settings](./user-guide.md#settings) for credential storage and persistence.
+
+## Production build from source
+
+From the repository root, use `just prod-build` to build the image without
+starting the app, or `just prod-up` to build and start the production service:
+
+```sh
+just prod-up
+```
+
+Configure `ORIGIN` and optional Google OAuth variables in a root `.env` file.
+The authentication and HTTPS proxy requirements above also apply to this setup.
+
+The app is built with SvelteKit and served in production with `adapter-node` on
+http://localhost:3000. The [production Compose configuration](../docker/compose.prod.yaml)
+persists application data in `./data` at the repository root. Ensure it is
+writable by the container's `node` user. Stop it with `just prod-down`; follow
+its logs with `just prod-logs`. These commands build and run locally without
+publishing images.
