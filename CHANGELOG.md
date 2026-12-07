@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-07-refine-calendar-grid -->
+
+### refine-calendar-grid
+
+- Keep calendar color dots circular and non-shrinking, including Google calendars with long names.
+- Give calendar toolbar controls and the sidebar Create button a shared Today-style rounded-box treatment, replacing the Create button's pill shape.
+- Add a three-day view and replace the separate view buttons with one accessible dropdown offering Day, 3 days, and Week.
+- Move date navigation to the toolbar's right side as a joined rounded control with previous/next chevrons around Today, matching the supplied reference without the shortcut badge.
+- Move Settings from the sidebar to the top-right toolbar on all screen sizes, ordered left-to-right as date navigation, view dropdown, then Settings.
+- Reserve a right-hand creation gutter in each timed day column, even when events or tasks occupy the entire time range.
+- Round event and task blocks more noticeably so consecutive entries remain visually distinct.
+- Enlarge grid entry titles and show a secondary, display-time-zone-aware time range beneath timed entry titles, such as `9:00am - 1:20pm`.
+- Preserve usable compact blocks, task checkboxes, and existing editing, moving, resizing, and keyboard interactions.
+
+[Archived proposal](openspec/changes/archive/2026-12-07-refine-calendar-grid/proposal.md)
+
 ## [0.2.0] - 2026-12-07
 
 <!-- openspec-archive: 2026-12-07-improve-entry-editor -->

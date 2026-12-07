@@ -34,13 +34,16 @@
 	} from '#lib/calendar/interaction/zoom.js';
 	import {
 		minutesFromLocalMidnight,
+		calendarViewRange,
+		daysInCalendarView,
+		formatTimedRange,
 		snapToStep,
-		toDisplayZone,
-		weekRange
+		toDisplayZone
 	} from '#lib/calendar/time.js';
 	import type {
 		Calendar,
 		CalendarItem,
+		CalendarViewMode,
 		EventAvailability,
 		EventVisibility,
 		RecurrenceRule,
@@ -73,7 +76,7 @@
 	let sources = $state<Source[]>([]);
 	let calendars = $state<Calendar[]>([]);
 	let visibilityError = $state<string | null>(null);
-	let viewMode = $state<'week' | 'day'>('week');
+	let viewMode = $state<CalendarViewMode>('week');
 	const firstDayOfWeek = $derived(preferences.firstDayOfWeek);
 	let focusDate = $state(Temporal.Now.zonedDateTimeISO().toPlainDate());
 	let now = $state(Temporal.Now.zonedDateTimeISO());
@@ -150,14 +153,11 @@
 
 	const visibleRange = $derived.by(() => {
 		const focus = zonedStartOfDay(focusDate);
-		if (viewMode === 'day') {
-			return { start: focus, end: focus.add({ days: 1 }) };
-		}
-		return weekRange(focus, firstDayOfWeek);
+		return calendarViewRange(focus, viewMode, firstDayOfWeek);
 	});
 
 	const dayDates = $derived.by(() => {
-		const dayCount = viewMode === 'week' ? 7 : 1;
+		const dayCount = daysInCalendarView(viewMode);
 		return Array.from({ length: dayCount }, (_, index) =>
 			visibleRange.start.toPlainDate().add({ days: index })
 		);
@@ -222,7 +222,7 @@
 	function formatRangeTitle(
 		start: ZonedDateTime,
 		end: ZonedDateTime,
-		mode: 'week' | 'day'
+		mode: CalendarViewMode
 	): string {
 		const lastDate = end.subtract({ days: 1 }).toPlainDate();
 		if (mode === 'day') {
@@ -270,7 +270,7 @@
 			getPrefetchRange(
 				visibleRange.start,
 				visibleRange.end,
-				viewMode === 'week' ? 7 : 1
+				daysInCalendarView(viewMode)
 			)
 		);
 	}
@@ -440,7 +440,7 @@
 
 	function navigate(direction: -1 | 1): void {
 		focusDate = focusDate.add({
-			days: (viewMode === 'week' ? 7 : 1) * direction
+			days: daysInCalendarView(viewMode) * direction
 		});
 		initialScrollApplied = false;
 	}
@@ -877,6 +877,22 @@
 		if (!item)
 			throw new Error(`Calendar item "${itemId}" disappeared during layout`);
 		return item;
+	}
+
+	function timedItemLabel(item: CalendarItem): {
+		title: string;
+		range: string;
+		label: string;
+	} {
+		if (
+			!(item.start instanceof Temporal.ZonedDateTime) ||
+			!(item.end instanceof Temporal.ZonedDateTime)
+		) {
+			throw new TypeError(`Timed item "${item.id}" has date-only values`);
+		}
+		const title = item.title || '(No title)';
+		const range = formatTimedRange(item.start, item.end, displayZone);
+		return { title, range, label: `${title}, ${range}` };
 	}
 
 	function hiddenAllDayItemsForDay(dayIndex: number): CalendarItem[] {
@@ -1724,7 +1740,7 @@
 		const prefetchRange = getPrefetchRange(
 			range.start,
 			range.end,
-			viewMode === 'week' ? 7 : 1
+			daysInCalendarView(viewMode)
 		);
 		untrack(() => {
 			void itemStore.load(prefetchRange).catch(() => undefined);
@@ -1759,8 +1775,6 @@
 			{calendars}
 			{visibilityError}
 			onCreate={() => openDraft()}
-			onSettings={openSettings}
-			settingsEnabled={mounted}
 			onToggleCalendar={toggleCalendar}
 		/>
 
@@ -1928,48 +1942,55 @@
 								aria-label={`Create entry on ${date.toString()}`}
 								onclick={(event) => createAtPointer(date, event)}
 							></button>
-							{#each timedBlocksForDay(dayIndex) as block (`${block.item.id}:${block.startMinute}`)}
-								<button
-									class="timed-item"
-									data-item-id={block.item.id}
-									class:completed={block.item.task?.status === 'COMPLETED'}
-									class:editing={editorOpen &&
-										selectedItem?.id === block.item.id}
-									class:dragging={pointerPreview?.itemId === block.item.id}
-									style={`--calendar-color:${calendarColor(block.item.calendarId)}; --top-min:${block.top}; --height-min:${block.height}; --left-frac:${block.leftFraction}; --width-frac:${block.widthFraction};`}
-									title={block.item.title}
-									onclick={(event) => openItem(block.item, event)}
-								>
-									{#if block.item.kind === 'task' && !block.item.readOnly}
-										<input
-											type="checkbox"
-											checked={block.item.task?.status === 'COMPLETED'}
-											aria-label={`Complete ${block.item.title}`}
-											onclick={(event) => event.stopPropagation()}
-											onchange={(event) =>
-												void toggleTaskCompletion(block.item, event)}
-										/>
-									{/if}
-									<span>{block.item.title || '(No title)'}</span>
-								</button>
-							{/each}
-							{#if timePreview}
-								<div
-									class="timed-ghost"
-									style={`--top-min:${timePreview.top}; --height-min:${timePreview.height};`}
-								>
-									{pointerPreview?.title || 'New entry'}
-								</div>
-							{/if}
-							{#if editorTimePreview}
-								<div
-									class="timed-ghost draft-ghost"
-									data-draft-preview
-									style={`--calendar-color:${calendarColor(editorPreview?.calendarId ?? editorCalendarId)}; --top-min:${editorTimePreview.top}; --height-min:${editorTimePreview.height};`}
-								>
-									{editorPreview?.title || 'Draft'}
-								</div>
-							{/if}
+							<div class="timed-content-area">
+								{#each timedBlocksForDay(dayIndex) as block (`${block.item.id}:${block.startMinute}`)}
+									{@const label = timedItemLabel(block.item)}
+									<button
+										class="timed-item"
+										data-item-id={block.item.id}
+										class:completed={block.item.task?.status === 'COMPLETED'}
+										class:editing={editorOpen &&
+											selectedItem?.id === block.item.id}
+										class:dragging={pointerPreview?.itemId === block.item.id}
+										style={`--calendar-color:${calendarColor(block.item.calendarId)}; --top-min:${block.top}; --height-min:${block.height}; --left-frac:${block.leftFraction}; --width-frac:${block.widthFraction};`}
+										title={label.label}
+										aria-label={label.label}
+										onclick={(event) => openItem(block.item, event)}
+									>
+										{#if block.item.kind === 'task' && !block.item.readOnly}
+											<input
+												type="checkbox"
+												checked={block.item.task?.status === 'COMPLETED'}
+												aria-label={`Complete ${block.item.title}`}
+												onclick={(event) => event.stopPropagation()}
+												onchange={(event) =>
+													void toggleTaskCompletion(block.item, event)}
+											/>
+										{/if}
+										<span class="timed-item-content">
+											<span class="timed-title">{label.title}</span>
+											<span class="time-range">{label.range}</span>
+										</span>
+									</button>
+								{/each}
+								{#if timePreview}
+									<div
+										class="timed-ghost"
+										style={`--top-min:${timePreview.top}; --height-min:${timePreview.height};`}
+									>
+										{pointerPreview?.title || 'New entry'}
+									</div>
+								{/if}
+								{#if editorTimePreview}
+									<div
+										class="timed-ghost draft-ghost"
+										data-draft-preview
+										style={`--calendar-color:${calendarColor(editorPreview?.calendarId ?? editorCalendarId)}; --top-min:${editorTimePreview.top}; --height-min:${editorTimePreview.height};`}
+									>
+										{editorPreview?.title || 'Draft'}
+									</div>
+								{/if}
+							</div>
 							{#if date.toString() === today}
 								<div
 									class="current-time"
@@ -2053,6 +2074,7 @@
 
 <style>
 	.calendar-app {
+		--sidebar-width: 220px;
 		--px-per-min: 1;
 		min-height: 100vh;
 		color: var(--text);
@@ -2074,7 +2096,7 @@
 	.workspace {
 		display: grid;
 		min-height: calc(100vh - 65px);
-		grid-template-columns: 220px minmax(0, 1fr);
+		grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
 	}
 
 	.calendar-panel {
@@ -2131,7 +2153,7 @@
 
 	.all-day-grid {
 		position: relative;
-		grid-template-rows: repeat(var(--row-count), minmax(25px, auto));
+		grid-template-rows: repeat(var(--row-count), minmax(30px, auto));
 		border-bottom: 1px solid var(--border-strong);
 		background: var(--surface);
 	}
@@ -2164,11 +2186,12 @@
 		overflow: hidden;
 		border: 0;
 		border-left: 3px solid var(--calendar-color);
-		border-radius: 3px;
+		border-radius: 6px;
 		margin: 2px;
 		padding: 3px 5px;
 		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
 		font-size: 11px;
+		font-weight: 400;
 		text-align: left;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -2177,7 +2200,7 @@
 
 	.all-day-bar {
 		align-self: center;
-		height: 22px;
+		min-height: 26px;
 	}
 
 	.all-day-ghost,
@@ -2185,7 +2208,7 @@
 		z-index: 4;
 		overflow: hidden;
 		border: 1px dashed var(--accent);
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 4px;
 		background: color-mix(in srgb, var(--accent) 18%, var(--surface));
 		color: var(--text);
@@ -2211,6 +2234,7 @@
 		left: 3px;
 		width: calc(100% - 6px);
 		height: calc(var(--height-min) * 1px * var(--px-per-min));
+		pointer-events: none;
 	}
 
 	.dragging {
@@ -2308,6 +2332,12 @@
 		cursor: crosshair;
 	}
 
+	.timed-content-area {
+		position: absolute;
+		inset: 0 15px 0 0;
+		pointer-events: none;
+	}
+
 	.day-column.today {
 		background-color: color-mix(in srgb, var(--accent) 3%, var(--surface));
 	}
@@ -2319,25 +2349,55 @@
 		left: calc(var(--left-frac) * 100% + 3px);
 		display: flex;
 		width: calc(var(--width-frac) * 100% - 6px);
-		height: calc(var(--height-min) * 1px * var(--px-per-min));
-		min-height: 18px;
+		height: max(16px, calc(var(--height-min) * 1px * var(--px-per-min) - 2px));
+		min-height: 16px;
 		align-items: flex-start;
 		gap: 4px;
 		overflow: hidden;
 		border: 0;
 		border-left: 3px solid var(--calendar-color);
-		border-radius: 3px;
-		padding: 4px;
+		border-radius: 6px;
+		padding: 1px 4px;
 		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
 		text-align: left;
 		cursor: pointer;
+		pointer-events: auto;
 	}
 
-	.timed-item span {
+	.timed-item {
+		container-type: size;
+	}
+
+	.timed-item-content {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+	}
+
+	.timed-title {
+		display: block;
 		overflow: hidden;
 		font-size: 11px;
-		font-weight: 600;
+		font-weight: 400;
+		line-height: 15px;
 		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.time-range {
+		display: none;
+		overflow: hidden;
+		font-size: 11px;
+		font-weight: 400;
+		line-height: 13px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	@container (min-height: 34px) and (min-width: 96px) {
+		.timed-item .time-range {
+			display: block;
+		}
 	}
 
 	.editing {
@@ -2363,6 +2423,12 @@
 		height: 2px;
 		background: #d34b4b;
 		pointer-events: none;
+	}
+
+	.timed-item:focus-visible,
+	.item-chip:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
 	}
 
 	.notice,
@@ -2399,7 +2465,7 @@
 
 	@media (max-width: 760px) {
 		.workspace {
-			grid-template-columns: 0 minmax(0, 1fr);
+			grid-template-columns: minmax(0, 1fr);
 		}
 
 		.day-heading-grid,

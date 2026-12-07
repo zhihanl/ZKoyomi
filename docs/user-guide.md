@@ -2,6 +2,22 @@
 
 [Back to README](../README.md)
 
+## Calendar grid
+
+Choose Day, 3 days, or Week from the Calendar view dropdown. Day and 3 days
+start at the focused date; three-day ranges show that date and the next two
+local calendar dates. Week ranges continue to follow the configured first
+weekday. Previous/next moves by the selected range, while Today keeps the
+current view. Use the clear 16px strip at the right edge of a timed day column
+to create an entry even when the rest of the column is occupied.
+
+Timed entries show a title and, when the block has room, a time range in the
+active display time zone (for example, `9:00am - 1:20pm`).
+Overnight or multi-day entries include dates on both endpoints. Short or
+crowded blocks prioritize the title; the complete title and range remain
+available on hover and to assistive technology. All-day entries remain
+date-based and do not show clock times.
+
 ## Entry editor
 
 Creating or opening an entry shows a floating editor near its calendar block
@@ -37,10 +53,11 @@ keeps the draft and issues no notification-triggering provider operation.
 
 ## Settings
 
-Open Settings using the small cog at the bottom-right of the left calendar
-sidebar, or the Settings button in the mobile toolbar. The popup has General
-and Sources sections; Escape closes it and calendar shortcuts are suspended
-while it is open.
+Open Settings using the cog at the far right of the calendar toolbar. The
+toolbar groups previous, Today, and next navigation beside the Calendar view
+dropdown, with Settings last. The controls remain available on narrow screens.
+The popup has General and Sources sections; Escape closes it and calendar
+shortcuts are suspended while it is open.
 
 General preferences apply immediately and persist only in the current
 browser. Defaults are Monday week start, System theme, Automatic browser time

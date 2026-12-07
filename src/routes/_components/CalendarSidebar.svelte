@@ -6,16 +6,12 @@
 		calendars,
 		visibilityError,
 		onCreate,
-		onSettings,
-		settingsEnabled,
 		onToggleCalendar
 	}: {
 		sources: Source[];
 		calendars: Calendar[];
 		visibilityError: string | null;
 		onCreate: () => void;
-		onSettings: (event: MouseEvent) => void;
-		settingsEnabled: boolean;
 		onToggleCalendar: (calendarId: string) => void;
 	} = $props();
 </script>
@@ -43,31 +39,6 @@
 			{/each}
 		</section>
 	{/each}
-	<div class="sidebar-footer">
-		<button
-			class="settings-button"
-			aria-label="Settings"
-			disabled={!settingsEnabled}
-			title="Settings"
-			onclick={onSettings}
-		>
-			<svg
-				width="20"
-				height="20"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="1.7"
-				aria-hidden="true"
-			>
-				<path
-					d="m9 3-.7 2.2-2 .9-2.1-.5-1.5 2.6 1.5 1.7-.2 2.2-1.5 1.7L4 16.4l2.2-.4 1.9 1.2.7 2.3h3l.7-2.3 1.9-1.2 2.2.4 1.5-2.6-1.5-1.7-.2-2.2 1.5-1.7-1.5-2.6-2.1.5-2-.9L12 3Z"
-					transform="translate(1.5 1)"
-				/>
-				<circle cx="12" cy="12" r="3" />
-			</svg>
-		</button>
-	</div>
 </aside>
 
 <style>
@@ -77,23 +48,6 @@
 		border-right: 1px solid var(--border);
 		padding: 20px 14px;
 		background: var(--surface);
-	}
-
-	.sidebar-footer {
-		margin-top: auto;
-		display: flex;
-		justify-content: flex-end;
-		padding-top: 20px;
-	}
-	.settings-button {
-		display: grid;
-		place-items: center;
-		width: 34px;
-		height: 34px;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-small);
-		background: var(--surface);
-		cursor: pointer;
 	}
 
 	.sidebar h2 {
@@ -113,11 +67,20 @@
 	.create-button {
 		width: 100%;
 		border: 1px solid var(--border);
-		border-radius: 999px;
-		padding: 10px 14px;
+		border-radius: var(--radius-small);
+		padding: 9px 14px;
 		background: var(--surface);
 		cursor: pointer;
 		text-align: left;
+	}
+
+	.create-button:hover {
+		background: var(--surface-raised);
+	}
+
+	.create-button:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 
 	.calendar-source {
@@ -132,6 +95,7 @@
 
 	.calendar-toggle {
 		display: flex;
+		min-width: 0;
 		align-items: center;
 		gap: 8px;
 		padding: 7px 8px;
@@ -140,14 +104,23 @@
 	}
 
 	.calendar-toggle input {
+		flex: 0 0 auto;
 		accent-color: var(--calendar-color);
 	}
 
 	.calendar-dot {
+		flex: 0 0 9px;
 		width: 9px;
 		height: 9px;
+		min-width: 9px;
+		min-height: 9px;
 		border-radius: 50%;
 		background: var(--calendar-color);
+	}
+
+	.calendar-toggle > span:last-child {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.inline-error {

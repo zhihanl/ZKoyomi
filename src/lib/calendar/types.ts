@@ -5,6 +5,7 @@ export type ZonedDateTime = InstanceType<typeof Temporal.ZonedDateTime>;
 export type PlainDate = InstanceType<typeof Temporal.PlainDate>;
 export type Instant = InstanceType<typeof Temporal.Instant>;
 export type CalendarDateTime = ZonedDateTime | PlainDate;
+export type CalendarViewMode = 'week' | 'three-day' | 'day';
 
 export interface Source {
 	id: string;

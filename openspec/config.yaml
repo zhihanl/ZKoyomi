@@ -38,9 +38,12 @@ operations:
   apply:
     guidance:
       - >-
-        Use recipes in the repository justfile for development, dependency
-        installation, validation, testing, and production Docker operations; do
-        not invoke Docker Compose, npm, or package managers directly.
+        Use recipes in the repository justfile for development, formatting,
+        validation, testing, and production Docker operations; do not invoke
+        Docker Compose, npm, npx, or package managers directly. Use just format
+        <paths> for changed files, just check for Svelte/TypeScript checks, just
+        test <selectors> for focused unit/integration tests, just test-e2e for
+        browser tests, and just validate for the full suite.
       - >-
         Update the change's tasks.md immediately after completing and verifying
         each individual subtask, changing its checkbox from [ ] to [x]. Do not

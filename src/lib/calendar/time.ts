@@ -1,10 +1,66 @@
-import type { ZonedDateTime } from './types.js';
+import type { CalendarViewMode, ZonedDateTime } from './types.js';
 
 const NANOSECONDS_PER_MINUTE = 60_000_000_000n;
 
 export interface ZonedDateRange {
 	start: ZonedDateTime;
 	end: ZonedDateTime;
+}
+
+export function daysInCalendarView(mode: CalendarViewMode): number {
+	switch (mode) {
+		case 'week':
+			return 7;
+		case 'three-day':
+			return 3;
+		case 'day':
+			return 1;
+	}
+}
+
+export function calendarViewRange(
+	value: ZonedDateTime,
+	mode: CalendarViewMode,
+	firstDayOfWeek: number
+): ZonedDateRange {
+	if (mode === 'week') return weekRange(value, firstDayOfWeek);
+	const start = value.startOfDay();
+	return { start, end: start.add({ days: daysInCalendarView(mode) }) };
+}
+
+export function formatTimedRange(
+	start: ZonedDateTime,
+	end: ZonedDateTime,
+	timeZone: string
+): string {
+	if (!timeZone) throw new RangeError('Display time zone must not be empty');
+	const displayedStart = start.withTimeZone(timeZone);
+	const displayedEnd = end.withTimeZone(timeZone);
+	const timeFormatter = new Intl.DateTimeFormat('en', {
+		timeZone,
+		hour: 'numeric',
+		minute: '2-digit',
+		hour12: true
+	});
+	const formatTime = (value: ZonedDateTime) =>
+		timeFormatter
+			.format(value.epochMilliseconds)
+			.replace(/\s/g, '')
+			.toLowerCase();
+	const startDate = displayedStart.toPlainDate();
+	const endDate = displayedEnd.toPlainDate();
+	if (startDate.equals(endDate)) {
+		return `${formatTime(displayedStart)} - ${formatTime(displayedEnd)}`;
+	}
+	const dateFormatter = new Intl.DateTimeFormat('en', {
+		timeZone,
+		weekday: 'short',
+		month: 'short',
+		day: 'numeric'
+	});
+	const formatDate = (value: ZonedDateTime) =>
+		dateFormatter.format(value.epochMilliseconds);
+	return `${formatDate(displayedStart)} ${formatTime(displayedStart)} - ${formatDate(displayedEnd)} ${formatTime(displayedEnd)}`;
 }
 
 export function toDisplayZone(

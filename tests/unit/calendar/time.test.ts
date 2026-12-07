@@ -1,6 +1,9 @@
 import { Temporal } from 'temporal-polyfill';
 import { describe, expect, it } from 'vitest';
 import {
+	calendarViewRange,
+	daysInCalendarView,
+	formatTimedRange,
 	minutesFromLocalMidnight,
 	snapToStep,
 	snapZonedDateTime,
@@ -34,6 +37,65 @@ describe('calendar time helpers', () => {
 
 		expect(range.start.toPlainDate().toString()).toBe('2026-12-07');
 		expect(range.end.toPlainDate().toString()).toBe('2026-12-14');
+	});
+
+	it('keeps three-day ranges on local calendar dates across DST', () => {
+		const value = Temporal.ZonedDateTime.from(
+			'2025-03-08T12:00[America/Edmonton]'
+		);
+		const range = calendarViewRange(value, 'three-day', 1);
+		const elapsedHours = Number(
+			(range.end.toInstant().epochNanoseconds -
+				range.start.toInstant().epochNanoseconds) /
+				3_600_000_000_000n
+		);
+
+		expect(daysInCalendarView('week')).toBe(7);
+		expect(daysInCalendarView('three-day')).toBe(3);
+		expect(daysInCalendarView('day')).toBe(1);
+		expect(range.start.toPlainDate().toString()).toBe('2025-03-08');
+		expect(range.end.toPlainDate().toString()).toBe('2025-03-11');
+		expect(range.start.hour).toBe(0);
+		expect(range.end.hour).toBe(0);
+		expect(elapsedHours).toBe(71);
+	});
+
+	it('keeps three-day ranges consecutive across month and year boundaries', () => {
+		const value = Temporal.ZonedDateTime.from('2026-12-31T12:00[UTC]');
+		const range = calendarViewRange(value, 'three-day', 1);
+
+		expect(range.start.toPlainDate().toString()).toBe('2026-12-31');
+		expect(range.end.toPlainDate().toString()).toBe('2027-01-03');
+	});
+
+	it('formats display-zone ranges with meridiem and overnight date context', () => {
+		const sameDayStart = Temporal.ZonedDateTime.from('2026-03-08T09:00[UTC]');
+		const sameDayEnd = Temporal.ZonedDateTime.from('2026-03-08T13:20[UTC]');
+		const overnightStart = Temporal.ZonedDateTime.from('2026-12-08T06:00[UTC]');
+		const overnightEnd = Temporal.ZonedDateTime.from('2026-12-08T10:00[UTC]');
+
+		expect(formatTimedRange(sameDayStart, sameDayEnd, 'UTC')).toBe(
+			'9:00am - 1:20pm'
+		);
+		expect(
+			formatTimedRange(
+				Temporal.ZonedDateTime.from('2026-03-08T00:00[UTC]'),
+				Temporal.ZonedDateTime.from('2026-03-08T12:00[UTC]'),
+				'UTC'
+			)
+		).toBe('12:00am - 12:00pm');
+		expect(
+			formatTimedRange(overnightStart, overnightEnd, 'America/Los_Angeles')
+		).toBe('Mon, Dec 7 10:00pm - Tue, Dec 8 2:00am');
+	});
+
+	it('formats both endpoints using their applicable daylight-saving offsets', () => {
+		const start = Temporal.ZonedDateTime.from('2026-03-08T06:30[UTC]');
+		const end = Temporal.ZonedDateTime.from('2026-03-08T07:30[UTC]');
+
+		expect(formatTimedRange(start, end, 'America/New_York')).toBe(
+			'1:30am - 3:30am'
+		);
 	});
 
 	it.each([

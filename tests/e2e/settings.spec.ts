@@ -163,10 +163,7 @@ test('uses non-default snapping for creation, movement, and minimum resizing', a
 	await expect(page.getByLabel('Ends', { exact: true })).toHaveValue(/T09:30$/);
 	await page.getByLabel('Title').fill('Snapped entry');
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	const entry = page.getByRole('button', {
-		name: 'Snapped entry',
-		exact: true
-	});
+	const entry = page.getByRole('button', { name: 'Snapped entry' });
 	await expect(entry).toBeVisible();
 	const before = (await entry.boundingBox())!;
 	const nextDay = (await page.locator('.day-column').nth(1).boundingBox())!;
@@ -207,14 +204,18 @@ test('settings persists General preferences, contains focus, and suspends calend
 		localStorage.getItem('zkoyomi.pxPerMin')
 	);
 	const cog = page.getByRole('button', { name: 'Settings', exact: true });
+	await expect(cog).toHaveCount(1);
 	const cogBox = await cog.boundingBox();
-	const sidebar = await page
-		.getByRole('complementary', { name: 'Calendars' })
-		.boundingBox();
+	const toolbar = await page.locator('.toolbar').boundingBox();
+	const controls = page.locator('.toolbar-controls');
+	await expect(controls.locator(':scope > *')).toHaveCount(3);
 	expect(cogBox!.x + cogBox!.width).toBeLessThanOrEqual(
-		sidebar!.x + sidebar!.width
+		toolbar!.x + toolbar!.width
 	);
-	expect(cogBox!.y).toBeGreaterThan(sidebar!.y + sidebar!.height / 2);
+	expect(cogBox!.y).toBeGreaterThanOrEqual(toolbar!.y);
+	expect(cogBox!.y + cogBox!.height).toBeLessThanOrEqual(
+		toolbar!.y + toolbar!.height
+	);
 	await cog.click();
 	const dialog = page.getByRole('dialog', { name: 'Settings' });
 	await expect(dialog).toBeVisible();
@@ -366,13 +367,21 @@ test('changes display zone across DST without writing timed instants or all-day 
 		});
 	});
 	await page.goto('/');
-	await page.getByRole('button', { name: 'DST item', exact: true }).click();
+	const dstItem = page.getByRole('button', {
+		name: 'DST item, 7:30am - 8:30am'
+	});
+	await expect(dstItem).toBeVisible();
+	await expect(dstItem.locator('.time-range')).toBeVisible();
+	await page.getByRole('button', { name: /^DST item, / }).click();
 	await expect(page.getByLabel('Starts')).toHaveValue('2026-03-08T07:30');
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByLabel('Display time zone').selectOption('America/New_York');
 	await page.keyboard.press('Escape');
-	await page.getByRole('button', { name: 'DST item', exact: true }).click();
+	await expect(
+		page.getByRole('button', { name: 'DST item, 3:30am - 4:30am' })
+	).toBeVisible();
+	await page.getByRole('button', { name: /^DST item, / }).click();
 	await expect(page.getByLabel('Starts')).toHaveValue('2026-03-08T03:30');
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'All-day date', exact: true }).click();

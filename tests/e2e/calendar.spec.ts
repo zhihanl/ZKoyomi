@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { Temporal } from 'temporal-polyfill';
 
-test('renders the seeded calendar and switches between week and day views', async ({
+test('renders the seeded calendar and switches between calendar views', async ({
 	page
 }) => {
+	await page.setViewportSize({ width: 1280, height: 900 });
 	await page.goto('/');
 	await expect(page.locator('.day-heading')).toHaveCount(7);
 	const calendarList = page.getByRole('complementary', { name: 'Calendars' });
@@ -17,6 +18,14 @@ test('renders the seeded calendar and switches between week and day views', asyn
 	await expect(page.getByText('Project offsite')).toBeVisible();
 	await expect(page.getByText('Prepare agenda')).toBeVisible();
 	await expect(page.getByText('Confirm venue')).toBeVisible();
+	const timedTitle = page
+		.getByRole('button', { name: /Planning session/ })
+		.locator('.timed-title');
+	const allDayTitle = page.getByRole('button', { name: 'Project offsite' });
+	for (const title of [timedTitle, allDayTitle]) {
+		await expect(title).toHaveCSS('font-size', '11px');
+		await expect(title).toHaveCSS('font-weight', '400');
+	}
 
 	const planning = page.getByRole('button', { name: /Planning session/ });
 	const review = page.getByRole('button', { name: /Design review/ });
@@ -26,16 +35,381 @@ test('renders the seeded calendar and switches between week and day views', asyn
 	expect(reviewBox).not.toBeNull();
 	expect(planningBox!.x).not.toBe(reviewBox!.x);
 
-	await page.getByRole('button', { name: 'Day', exact: true }).click();
+	const view = page.getByLabel('Calendar view');
+	await expect(view).toHaveValue('week');
+	const weekWidth = (await view.boundingBox())!.width;
+	const headingBounds = (await page.locator('.toolbar h1').boundingBox())!;
+	const panelBounds = (await page.locator('.calendar-panel').boundingBox())!;
+	expect(headingBounds.x).toBeCloseTo(panelBounds.x, 0);
+	await view.selectOption('day');
 	await expect(page.locator('.day-heading')).toHaveCount(1);
-	await page.getByRole('button', { name: 'Week', exact: true }).click();
+	const dayWidth = (await view.boundingBox())!.width;
+	await view.selectOption('three-day');
+	await expect(page.locator('.day-heading')).toHaveCount(3);
+	const threeDayWidth = (await view.boundingBox())!.width;
+	expect(dayWidth).toBeLessThan(weekWidth);
+	expect(weekWidth).toBeLessThan(threeDayWidth);
+	await view.focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(view).toHaveValue('week');
 	await expect(page.locator('.day-heading')).toHaveCount(7);
+	await view.selectOption('week');
 
+	await view.evaluate((element) => (element as HTMLElement).blur());
 	const initialHeading = await page.locator('h1').innerText();
 	await page.keyboard.press('ArrowRight');
 	await expect(page.locator('h1')).not.toHaveText(initialHeading);
+	const movedHeading = await page.locator('h1').innerText();
+	await view.focus();
+	await page.keyboard.press('t');
+	await expect(page.locator('h1')).toHaveText(movedHeading);
+	await expect(page.getByRole('button', { name: 'Today' })).toHaveText('Today');
+	await view.evaluate((element) => (element as HTMLElement).blur());
 	await page.keyboard.press('w');
 	await expect(page.locator('.day-heading')).toHaveCount(7);
+});
+
+test('three-day navigation advances by three dates and Today preserves the view', async ({
+	page
+}) => {
+	await page.clock.install({ time: new Date('2026-03-08T12:00:00Z') });
+	await page.addInitScript(() =>
+		localStorage.setItem(
+			'zkoyomi.general',
+			JSON.stringify({
+				version: 1,
+				firstDayOfWeek: 1,
+				theme: 'system',
+				timeZone: 'UTC',
+				snapMinutes: 15
+			})
+		)
+	);
+	const requestedRanges: Array<{ from: string; to: string }> = [];
+	await page.route(/\/api\/items(?:\?.*)?$/, (route) => {
+		const url = new URL(route.request().url());
+		const from = url.searchParams.get('from');
+		const to = url.searchParams.get('to');
+		if (from && to) requestedRanges.push({ from, to });
+		return route.fulfill({ json: [] });
+	});
+	await page.goto('/');
+	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	const view = page.getByLabel('Calendar view');
+	await view.selectOption('three-day');
+	await expect(page.locator('.day-heading')).toHaveCount(3);
+	await expect
+		.poll(() =>
+			requestedRanges.some(
+				({ from, to }) =>
+					from.startsWith('2026-03-05') && to.startsWith('2026-03-14')
+			)
+		)
+		.toBe(true);
+	await expect(page.locator('.day-heading strong')).toHaveText([
+		'8',
+		'9',
+		'10'
+	]);
+	await page.getByRole('button', { name: 'Next range' }).click();
+	await expect(page.locator('.day-heading strong')).toHaveText([
+		'11',
+		'12',
+		'13'
+	]);
+	await page.getByRole('button', { name: 'Today' }).click();
+	await expect(view).toHaveValue('three-day');
+	await expect(page.locator('.day-heading strong')).toHaveText([
+		'8',
+		'9',
+		'10'
+	]);
+});
+
+test('three-day view preserves multi-day all-day bars and overflow', async ({
+	page
+}) => {
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+	await page.addInitScript(() =>
+		localStorage.setItem(
+			'zkoyomi.general',
+			JSON.stringify({
+				version: 1,
+				firstDayOfWeek: 1,
+				theme: 'system',
+				timeZone: 'UTC',
+				snapMinutes: 15
+			})
+		)
+	);
+	const calendar = {
+		id: 'all-day-calendar',
+		sourceId: 'all-day-source',
+		name: 'All day',
+		color: '#345678',
+		readOnly: false,
+		supports: { events: true, tasks: false },
+		visible: true
+	};
+	const item = (id: string, title: string, start: string, end: string) => ({
+		id,
+		calendarId: calendar.id,
+		kind: 'event',
+		title,
+		allDay: true,
+		start,
+		end,
+		etag: null,
+		readOnly: false,
+		recurrence: null,
+		task: null
+	});
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({
+			json: {
+				sources: [
+					{ id: 'all-day-source', provider: 'caldav', name: 'All day' }
+				],
+				calendars: [calendar]
+			}
+		})
+	);
+	await page.route(/\/api\/items(?:\?.*)?$/, (route) =>
+		route.fulfill({
+			json: [
+				item('span', 'Multi-day item', '2026-12-06', '2026-12-11'),
+				item('one', 'First item', '2026-12-07', '2026-12-08'),
+				item('two', 'Second item', '2026-12-07', '2026-12-08'),
+				item('three', 'Overflow item', '2026-12-07', '2026-12-08')
+			]
+		})
+	);
+	await page.goto('/');
+	await expect(
+		page.getByRole('checkbox', { name: 'All day', exact: true })
+	).toBeVisible();
+	await page.getByLabel('Calendar view').selectOption('three-day');
+	await expect(page.locator('.day-heading')).toHaveCount(3);
+
+	const span = page.getByRole('button', { name: /Multi-day item/ });
+	await expect(span).toBeVisible();
+	await expect(span).toContainText('‹');
+	await expect(span).toContainText('›');
+	await expect(span).not.toContainText(/\d:\d{2}/);
+	const overflowButton = page.locator('.overflow-button');
+	await expect(overflowButton).toBeVisible();
+	await overflowButton.click();
+	await expect(page.locator('.overflow-popover')).toContainText(
+		'Overflow item'
+	);
+});
+
+for (const mode of ['week', 'three-day', 'day'] as const) {
+	test(`keeps a creation gutter beside occupied items in ${mode} view`, async ({
+		page
+	}) => {
+		await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+		await page.addInitScript(() =>
+			localStorage.setItem(
+				'zkoyomi.general',
+				JSON.stringify({
+					version: 1,
+					firstDayOfWeek: 1,
+					theme: 'system',
+					timeZone: 'UTC',
+					snapMinutes: 15
+				})
+			)
+		);
+		if (mode === 'three-day') {
+			await page.setViewportSize({ width: 375, height: 800 });
+		}
+		const calendar = {
+			id: 'gutter-calendar',
+			sourceId: 'gutter-source',
+			name: 'Gutter',
+			color: '#345678',
+			readOnly: false,
+			supports: { events: true, tasks: true },
+			visible: true
+		};
+		const occupiedItem = {
+			id: 'occupied-item',
+			calendarId: calendar.id,
+			kind: 'event',
+			title: 'Occupied time',
+			allDay: false,
+			start: '2026-12-07T09:00:00+00:00[UTC]',
+			end: '2026-12-07T10:00:00+00:00[UTC]',
+			etag: null,
+			readOnly: false,
+			recurrence: null,
+			task: null
+		};
+		const occupiedTask = {
+			...occupiedItem,
+			id: 'occupied-task',
+			kind: 'task',
+			title: 'Occupied task',
+			task: {
+				status: 'NEEDS-ACTION',
+				completedAt: null,
+				timing: 'start-duration'
+			}
+		};
+		const nextEvent = {
+			...occupiedItem,
+			id: 'next-event',
+			title: 'Next event',
+			start: '2026-12-07T10:00:00+00:00[UTC]',
+			end: '2026-12-07T11:00:00+00:00[UTC]'
+		};
+		let writes = 0;
+		await page.route('**/api/calendars', (route) =>
+			route.fulfill({
+				json: {
+					sources: [
+						{ id: 'gutter-source', provider: 'caldav', name: 'Gutter' }
+					],
+					calendars: [calendar]
+				}
+			})
+		);
+		await page.route(/\/api\/items(?:\?.*)?$/, (route) => {
+			if (route.request().method() !== 'GET') writes += 1;
+			return route.fulfill({ json: [occupiedItem, occupiedTask, nextEvent] });
+		});
+
+		await page.goto('/');
+		await expect(
+			page.getByRole('button', { name: /^Occupied time, / })
+		).toBeVisible();
+		if (mode !== 'week') {
+			await page.getByLabel('Calendar view').selectOption(mode);
+			await expect(page.locator('.day-heading')).toHaveCount(
+				mode === 'day' ? 1 : 3
+			);
+		}
+		if (mode === 'three-day') {
+			const panelBounds = await page.locator('.calendar-panel').boundingBox();
+			expect(panelBounds?.width).toBe(375);
+			const headingBounds = await page.locator('.toolbar h1').boundingBox();
+			expect(headingBounds?.x).toBeCloseTo(panelBounds!.x + 10, 0);
+			await expect(
+				page
+					.getByRole('button', { name: /^Occupied task, / })
+					.locator('.time-range')
+			).toBeHidden();
+		}
+		await page.locator('.time-scroll').evaluate((element) => {
+			element.scrollTop = 480;
+		});
+		const column = page.locator('.day-column').first();
+		const item = page.getByRole('button', { name: /^Occupied time, / });
+		await expect(column).toBeVisible();
+		await expect(item).toBeVisible();
+		const columnBounds = (await column.boundingBox())!;
+		const areaBounds = (await column
+			.locator('.timed-content-area')
+			.boundingBox())!;
+		expect(
+			columnBounds.x + columnBounds.width - areaBounds.x - areaBounds.width
+		).toBeCloseTo(16, 0);
+		for (const title of ['Occupied time', 'Occupied task']) {
+			const bounds = await page
+				.getByRole('button', { name: new RegExp(`^${title}, `) })
+				.boundingBox();
+			expect(bounds).not.toBeNull();
+			expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(
+				areaBounds.x + areaBounds.width
+			);
+		}
+		const itemBounds = (await item.boundingBox())!;
+		const nextEventBounds = (await page
+			.getByRole('button', { name: /^Next event, / })
+			.boundingBox())!;
+		expect(nextEventBounds.y - (itemBounds.y + itemBounds.height)).toBeCloseTo(
+			2,
+			0
+		);
+
+		if (mode === 'three-day') {
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await page.locator('.time-scroll').evaluate((element) => {
+				element.scrollTop = 480;
+			});
+		}
+		const interactionBounds = (await column.boundingBox())!;
+		const gutterX = interactionBounds.x + interactionBounds.width - 8;
+		const startY = interactionBounds.y + 555;
+		await page.mouse.click(gutterX, startY);
+		await expect(
+			page.getByRole('complementary', { name: 'Entry editor' })
+		).toBeVisible();
+		await expect(page.getByLabel('Starts')).toHaveValue('2026-12-07T09:15');
+		await expect(page.getByLabel('Ends', { exact: true })).toHaveValue(
+			'2026-12-07T09:45'
+		);
+		await page.keyboard.press('Escape');
+
+		await page.mouse.move(gutterX, startY);
+		await page.mouse.down();
+		await page.mouse.move(gutterX, startY + 30, { steps: 3 });
+		await page.mouse.up();
+
+		await expect(
+			page.getByRole('complementary', { name: 'Entry editor' })
+		).toBeVisible();
+		await expect(page.getByLabel('Starts')).toHaveValue('2026-12-07T09:15');
+		await expect(page.getByLabel('Ends', { exact: true })).toHaveValue(
+			'2026-12-07T09:45'
+		);
+		expect(writes).toBe(0);
+	});
+}
+
+test('keeps long Google and CalDAV calendar names from shrinking color markers', async ({
+	page
+}) => {
+	const names = [
+		'Google calendar with a very long name that wraps across the sidebar',
+		'CalDAV collection with a very long name that wraps across the sidebar'
+	];
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({
+			json: {
+				sources: [
+					{ id: 'google-source', provider: 'google', name: 'Google' },
+					{ id: 'caldav-source', provider: 'caldav', name: 'CalDAV' }
+				],
+				calendars: names.map((name, index) => ({
+					id: `calendar-${index}`,
+					sourceId: index === 0 ? 'google-source' : 'caldav-source',
+					name,
+					color: index === 0 ? '#345678' : '#987654',
+					readOnly: false,
+					supports: { events: true, tasks: false },
+					visible: true
+				}))
+			}
+		})
+	);
+	await page.route(/\/api\/items(?:\?.*)?$/, (route) =>
+		route.fulfill({ json: [] })
+	);
+	await page.goto('/');
+
+	for (const name of names) {
+		const checkbox = page.getByRole('checkbox', { name, exact: true });
+		await expect(checkbox).toBeVisible();
+		const label = checkbox.locator('xpath=..');
+		const dot = label.locator('.calendar-dot');
+		const bounds = await dot.boundingBox();
+		expect(bounds?.width).toBe(9);
+		expect(bounds?.height).toBe(9);
+		await checkbox.uncheck();
+		await expect(checkbox).not.toBeChecked();
+	}
 });
 
 test('creates, edits, and deletes an entry through the calendar editor', async ({
@@ -45,7 +419,17 @@ test('creates, edits, and deletes an entry through the calendar editor', async (
 	const editedTitle = `${title} updated`;
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
-	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
+	const createButton = page.getByRole('button', {
+		name: '＋ Create',
+		exact: true
+	});
+	await createButton.focus();
+	await page.keyboard.press('Enter');
+	await expect(
+		page.getByRole('complementary', { name: 'Entry editor' })
+	).toBeVisible();
+	await page.keyboard.press('Escape');
+	await createButton.click();
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toBeVisible();
@@ -59,7 +443,7 @@ test('creates, edits, and deletes an entry through the calendar editor', async (
 		.fill('Bring the project update');
 	await page.getByRole('button', { name: 'Save' }).click();
 
-	const created = page.getByRole('button', { name: title });
+	const created = page.getByRole('button', { name: title }).first();
 	await expect(created).toBeVisible();
 	await created.click();
 	await expect(page.getByLabel('Location')).toHaveValue('Boardroom');
@@ -74,7 +458,7 @@ test('creates, edits, and deletes an entry through the calendar editor', async (
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toHaveCount(0);
 
-	const edited = page.getByRole('button', { name: editedTitle });
+	const edited = page.getByRole('button', { name: editedTitle }).first();
 	await expect(edited).toBeVisible();
 	await edited.click();
 	await expect(page.getByLabel('Location')).toHaveValue('Conference room');
@@ -188,14 +572,14 @@ test('exposes Google event availability and visibility controls and saves them',
 	await page.getByRole('button', { name: 'Save' }).click();
 
 	await expect(
-		page.getByRole('button', { name: 'Google event' })
+		page.getByRole('button', { name: 'Google event' }).first()
 	).toBeVisible();
 	expect(createPayload).toMatchObject({
 		availability: 'free',
 		visibility: 'private'
 	});
 
-	await page.getByRole('button', { name: 'Google event' }).click();
+	await page.getByRole('button', { name: 'Google event' }).first().click();
 	const originalStart = Temporal.ZonedDateTime.from(String(createdItem.start));
 	await expect(page.getByLabel('Time zone', { exact: true })).toHaveValue(
 		'America/New_York'
@@ -240,7 +624,7 @@ test('keeps the editor draft visible and closes it from an outside click', async
 	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
 
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
-	const draft = page.locator('[data-draft-preview]');
+	const draft = page.locator('[data-draft-preview]').first();
 	await expect(editor).toBeVisible();
 	await expect(draft).toBeVisible();
 	await expect(draft).toHaveText('Draft');
@@ -492,10 +876,7 @@ test('saves entries scheduled more than a day in the past', async ({
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toHaveCount(0);
-	const backdatedEvent = page.getByRole('button', {
-		name: title,
-		exact: true
-	});
+	const backdatedEvent = page.getByRole('button', { name: title });
 	if (!(await backdatedEvent.isVisible())) {
 		await page.getByRole('button', { name: 'Previous range' }).click();
 	}
@@ -579,6 +960,7 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 test('completes and deletes a task through the calendar', async ({ page }) => {
 	const title = `Playwright task ${Date.now()}`;
 
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
 	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
@@ -593,6 +975,14 @@ test('completes and deletes a task through the calendar', async ({ page }) => {
 		name: `Complete ${title}`
 	});
 	await expect(completion).toBeVisible();
+	const taskBlock = page.getByRole('button', {
+		name: new RegExp(`^${title}, `)
+	});
+	await expect(taskBlock.locator('.time-range')).toBeHidden();
+	await expect(taskBlock).toHaveAttribute(
+		'aria-label',
+		new RegExp(`^${title}, \\d{1,2}:\\d{2}(am|pm) - \\d{1,2}:\\d{2}(am|pm)$`)
+	);
 	await completion.check();
 	await expect(completion).toBeChecked();
 	await page.reload();
@@ -600,10 +990,10 @@ test('completes and deletes a task through the calendar', async ({ page }) => {
 		page.getByRole('checkbox', { name: `Complete ${title}` })
 	).toBeChecked();
 
-	const taskBlock = page
+	const refreshedTaskBlock = page
 		.locator('.timed-item')
 		.filter({ has: page.getByRole('checkbox', { name: `Complete ${title}` }) });
-	await taskBlock.focus();
+	await refreshedTaskBlock.focus();
 	await page.keyboard.press('Enter');
 	await expect(page.locator('#entry-kind')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Delete entry' }).click();
@@ -636,7 +1026,7 @@ for (const kind of ['event', 'task'] as const) {
 		await expect(page.getByRole('status')).toHaveCount(0);
 		const scroll = (await page.locator('.time-scroll').boundingBox())!;
 		const day = (await page.locator('.day-column').first().boundingBox())!;
-		const x = day.x + day.width / 2;
+		const x = day.x + day.width - 8;
 		const y = scroll.y + 140;
 		await page.mouse.move(x, y);
 		await page.mouse.down();
@@ -670,7 +1060,7 @@ for (const kind of ['event', 'task'] as const) {
 					? page.locator('.timed-item').filter({
 							has: page.getByRole('checkbox', { name: `Complete ${title}` })
 						})
-					: page.getByRole('button', { name: title, exact: true });
+					: page.getByRole('button', { name: new RegExp(`^${title}, `) });
 			await expect(item).toBeVisible();
 			await item.focus();
 			await page.keyboard.press('Enter');
@@ -711,80 +1101,90 @@ for (const kind of ['event', 'task'] as const) {
 	});
 }
 
-test('drag-creates, moves, and resizes a timed entry', async ({ page }) => {
-	const title = `Playwright drag ${Date.now()}`;
-	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+for (const mode of ['week', 'three-day'] as const) {
+	test(`drag-creates, moves, and resizes a timed entry in ${mode} view`, async ({
+		page
+	}) => {
+		const title = `Playwright drag ${Date.now()}`;
+		await page.goto('/');
+		await expect(
+			page.getByRole('checkbox', { name: 'Calendar' })
+		).toBeVisible();
+		if (mode === 'three-day') {
+			await page.getByLabel('Calendar view').selectOption(mode);
+			await expect(page.locator('.day-heading')).toHaveCount(3);
+		}
 
-	const scroll = await page.locator('.time-scroll').boundingBox();
-	const firstDay = await page.locator('.day-column').nth(0).boundingBox();
-	expect(scroll).not.toBeNull();
-	expect(firstDay).not.toBeNull();
-	const startX = firstDay!.x + firstDay!.width / 2;
-	const startY = scroll!.y + 140;
-	await page.mouse.move(startX, startY);
-	await page.mouse.down();
-	await page.mouse.move(startX, startY + 45, { steps: 4 });
-	await page.mouse.up();
+		const scroll = await page.locator('.time-scroll').boundingBox();
+		const firstDay = await page.locator('.day-column').nth(0).boundingBox();
+		expect(scroll).not.toBeNull();
+		expect(firstDay).not.toBeNull();
+		const startX = firstDay!.x + firstDay!.width / 2;
+		const startY = scroll!.y + 140;
+		await page.mouse.move(startX, startY);
+		await page.mouse.down();
+		await page.mouse.move(startX, startY + 45, { steps: 4 });
+		await page.mouse.up();
 
-	await expect(
-		page.getByRole('complementary', { name: 'Entry editor' })
-	).toBeVisible();
-	await page.getByLabel('Title').fill(title);
-	await page.getByRole('button', { name: 'Save' }).click();
+		await expect(
+			page.getByRole('complementary', { name: 'Entry editor' })
+		).toBeVisible();
+		await page.getByLabel('Title').fill(title);
+		await page.getByRole('button', { name: 'Save' }).click();
 
-	const firstDayItem = page
-		.locator('.day-column')
-		.nth(0)
-		.getByRole('button', { name: title, exact: true });
-	await expect(firstDayItem).toBeVisible();
-	const beforeResize = await firstDayItem.boundingBox();
-	const secondDay = await page.locator('.day-column').nth(1).boundingBox();
-	expect(beforeResize).not.toBeNull();
-	expect(secondDay).not.toBeNull();
-	const moveStartX = beforeResize!.x + beforeResize!.width / 2;
-	const moveStartY = beforeResize!.y + beforeResize!.height / 2;
-	await page.mouse.move(moveStartX, moveStartY);
-	await page.mouse.down();
-	await page.mouse.move(secondDay!.x + secondDay!.width / 2, moveStartY, {
-		steps: 5
+		const firstDayItem = page
+			.locator('.day-column')
+			.nth(0)
+			.getByRole('button', { name: new RegExp(`^${title}, `) });
+		await expect(firstDayItem).toBeVisible();
+		const beforeResize = await firstDayItem.boundingBox();
+		const secondDay = await page.locator('.day-column').nth(1).boundingBox();
+		expect(beforeResize).not.toBeNull();
+		expect(secondDay).not.toBeNull();
+		const moveStartX = beforeResize!.x + beforeResize!.width / 2;
+		const moveStartY = beforeResize!.y + beforeResize!.height / 2;
+		await page.mouse.move(moveStartX, moveStartY);
+		await page.mouse.down();
+		await page.mouse.move(secondDay!.x + secondDay!.width / 2, moveStartY, {
+			steps: 5
+		});
+		const moveResponse = page.waitForResponse(
+			(response) =>
+				response.request().method() === 'PATCH' &&
+				response.url().includes('/api/items/')
+		);
+		await page.mouse.up();
+		expect((await moveResponse).status()).toBe(200);
+
+		const movedItem = page
+			.locator('.day-column')
+			.nth(1)
+			.getByRole('button', { name: new RegExp(`^${title}, `) });
+		await expect(movedItem).toBeVisible();
+		await movedItem.click();
+		const oldEnd = await page.getByLabel('Ends').inputValue();
+		await page.keyboard.press('Escape');
+
+		const movedBox = await movedItem.boundingBox();
+		expect(movedBox).not.toBeNull();
+		const resizeX = movedBox!.x + movedBox!.width / 2;
+		const resizeY = movedBox!.y + movedBox!.height - 2;
+		await page.mouse.move(resizeX, resizeY);
+		await page.mouse.down();
+		await page.mouse.move(resizeX, resizeY + 15, { steps: 2 });
+		const resizeResponse = page.waitForResponse(
+			(response) =>
+				response.request().method() === 'PATCH' &&
+				response.url().includes('/api/items/')
+		);
+		await page.mouse.up();
+		expect((await resizeResponse).status()).toBe(200);
+		await movedItem.click();
+		const newEnd = await page.getByLabel('Ends').inputValue();
+		expect(new Date(newEnd).getTime()).toBeGreaterThan(
+			new Date(oldEnd).getTime()
+		);
+		await page.getByRole('button', { name: 'Delete entry' }).click();
+		await expect(movedItem).toHaveCount(0);
 	});
-	const moveResponse = page.waitForResponse(
-		(response) =>
-			response.request().method() === 'PATCH' &&
-			response.url().includes('/api/items/')
-	);
-	await page.mouse.up();
-	expect((await moveResponse).status()).toBe(200);
-
-	const movedItem = page
-		.locator('.day-column')
-		.nth(1)
-		.getByRole('button', { name: title, exact: true });
-	await expect(movedItem).toBeVisible();
-	await movedItem.click();
-	const oldEnd = await page.getByLabel('Ends').inputValue();
-	await page.keyboard.press('Escape');
-
-	const movedBox = await movedItem.boundingBox();
-	expect(movedBox).not.toBeNull();
-	const resizeX = movedBox!.x + movedBox!.width / 2;
-	const resizeY = movedBox!.y + movedBox!.height - 2;
-	await page.mouse.move(resizeX, resizeY);
-	await page.mouse.down();
-	await page.mouse.move(resizeX, resizeY + 15, { steps: 2 });
-	const resizeResponse = page.waitForResponse(
-		(response) =>
-			response.request().method() === 'PATCH' &&
-			response.url().includes('/api/items/')
-	);
-	await page.mouse.up();
-	expect((await resizeResponse).status()).toBe(200);
-	await movedItem.click();
-	const newEnd = await page.getByLabel('Ends').inputValue();
-	expect(new Date(newEnd).getTime()).toBeGreaterThan(
-		new Date(oldEnd).getTime()
-	);
-	await page.getByRole('button', { name: 'Delete entry' }).click();
-	await expect(movedItem).toHaveCount(0);
-});
+}
