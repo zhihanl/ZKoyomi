@@ -41,3 +41,25 @@ operations:
         Use recipes in the repository justfile for development, dependency
         installation, validation, testing, and production Docker operations; do
         not invoke Docker Compose, npm, or package managers directly.
+      - >-
+        Update the change's tasks.md immediately after completing and verifying
+        each individual subtask, changing its checkbox from [ ] to [x]. Do not
+        wait until an entire task group or the change is complete; leave
+        incomplete or unverified subtasks unchecked.
+      - >-
+        Use just release patch|minor|major for an explicitly requested real
+        release and just release-resume <version> for a pending release. Do not
+        create real release commits/tags or publish images as part of ordinary
+        implementation verification; use isolated workflow tests instead.
+  archive:
+    guidance:
+      - >-
+        Archive through just archive <change-name>, including when the user
+        invokes /openspec archive; do not invoke the archive CLI directly.
+        Preserve validation and spec synchronization by default; pass true as
+        the second recipe argument only when explicitly skipping specs.
+      - >-
+        Review the proposal's nonempty What Changes bullets before archiving;
+        they become changelog notes. Preserve archive identity comments when
+        editing notes. Confirm both archiving and changelog persistence before
+        reporting success; retry the same Just command for pending note writes.

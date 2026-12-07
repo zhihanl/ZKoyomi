@@ -1,0 +1,65 @@
+# Changelog
+
+## [Unreleased]
+
+<!-- openspec-archive: 2026-12-07-add-changelog-release-workflow -->
+
+### add-changelog-release-workflow
+
+- Add `CHANGELOG.md` with an Unreleased section populated from completed OpenSpec changes.
+- Add `just archive <change-name>` to preserve normal OpenSpec archive/spec synchronization and update the changelog exactly once per archived change. Direct archive CLI calls are outside the supported project workflow.
+- Add `just release patch|minor|major`, using the existing package version as the source of truth and synchronizing the lockfile.
+- Finalize dated release notes, commit only release metadata, create an annotated `vX.Y.Z` Git tag, and push the release commit and tag to `origin`.
+- Build production images locally with Docker Buildx for `linux/amd64` and `linux/arm64`, and publish `zhihanl43/zkoyomi:X.Y.Z` plus `zhihanl43/zkoyomi:latest` pointing to the same verified image digest.
+- Add explicit preflight checks, immutable-version checks, and resumable partial-failure handling without silently bumping again or overwriting an existing release.
+- Document archive, authentication, release, and recovery commands through Just in the README and OpenSpec configuration.
+- Keep existing development and local production commands, runtime credentials, and application behavior unchanged. Do not add a `dev` tag, CI publishing, prerelease channels, or GitHub Release pages.
+
+[Archived proposal](openspec/changes/archive/2026-12-07-add-changelog-release-workflow/proposal.md)
+
+<!-- openspec-archive: 2026-12-07-refactor-calendar-organization -->
+
+### refactor-calendar-organization
+
+- Extract the calendar toolbar, sidebar, and entry panel into focused Svelte components while retaining shared state and gesture coordination in the calendar view.
+- Co-locate components used only by the calendar page with that route; keep reusable calendar code in `src/lib` and provider code in server-only modules.
+- Organize CalDAV and Google server code by provider and separate iCalendar parsing from writing.
+- Unify calendar item creation, updates, and deletion behind a consistent client API/store boundary.
+- Move unit, integration, and browser tests and their fixtures into a dedicated `tests/` directory, updating test tooling and imports.
+- Preserve existing calendar interactions, provider semantics, HTTP contracts, and persisted preferences, with targeted regression tests and Docker validation.
+
+[Archived proposal](openspec/changes/archive/2026-12-07-refactor-calendar-organization/proposal.md)
+
+<!-- openspec-archive: 2026-12-07-add-calendar-week-view -->
+
+### add-calendar-week-view
+
+- Add a custom-built week view (with day / N-day variants) as the main Calendar tab, styled flat and behaving like Mitra's week view.
+- Render timed events and timed CalDAV tasks (VTODO) as blocks side by side in day columns, with overlapping items sharing the column.
+- Add a FullCalendar-style all-day row at the top: multi-day bars spanning columns, stacked rows, and a "+N more" overflow.
+- Support pointer interactions: drag to create, drag to move, drag edges to resize, snap-to step, and dragging between the all-day row and the time grid to toggle all-day.
+- Support Ctrl/Cmd + wheel (and trackpad pinch) zoom that keeps the time under the cursor fixed.
+- Support task completion from the grid (checkbox on task blocks).
+- Support editing a single occurrence of a recurring series (hold Ctrl/Cmd while dropping).
+- Show a current-time line, a calendar list with per-calendar color and show/hide, and an entry panel to open, edit, and delete items.
+- Add core keyboard shortcuts: T (today), Left/Right (navigate), W (week), C (create), Esc (cancel/close), Delete (delete open entry).
+- Apply edits optimistically and roll back when the backing provider (Google Calendar or CalDAV) rejects the write.
+
+Out of scope for this change: month/year/timeline/table views, the Tasks tab, extra time-zone columns, availability shading, dependency/subtask lines, command palette, Alt-drop duplicate, Google Tasks, and the provider account setup flows themselves (OAuth, CalDAV credentials).
+
+[Archived proposal](openspec/changes/archive/2026-12-07-add-calendar-week-view/proposal.md)
+
+<!-- openspec-archive: 2026-12-07-add-calendar-settings -->
+
+### add-calendar-settings
+
+- Add a small cog button at the bottom-right of the left calendar sidebar that opens a popup dialog with two navigation items: General and Sources. Provide an equivalent entry point when the sidebar is hidden on mobile.
+- Add General controls for first day of week, System/Light/Dark theme, display time zone, and time snap interval; persist these per browser and apply them without altering existing calendar items.
+- Add CalDAV and Google Calendar sections under Sources, each supporting multiple connections, connection names, editing, and local removal.
+- Add CalDAV connection configuration and explicit connection testing.
+- Add Sign in with Google through server-managed OAuth, including reconnecting accounts and persisted refresh credentials.
+- Persist source changes server-side, retain existing source configuration compatibility, and refresh calendars and items after changes.
+- Keep secrets out of source-list responses and browser storage. Rely on an authenticated reverse proxy protecting the entire app, as agreed; do not add application sign-in.
+- Preserve existing calendar visibility and zoom preferences, remote calendar data, provider write semantics, and item API contracts.
+
+[Archived proposal](openspec/changes/archive/2026-12-07-add-calendar-settings/proposal.md)

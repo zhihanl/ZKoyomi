@@ -3,7 +3,7 @@ default:
 
 # Start the development app and seeded Radicale server.
 dev:
-	docker compose -f compose.dev.yaml up
+	docker compose -f compose.dev.yaml up --build
 
 # Stop development services and keep their named volumes.
 dev-down:
@@ -15,19 +15,19 @@ dev-reset:
 
 # Run the Svelte/TypeScript checks in Docker.
 check:
-	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm run check'
+	docker compose -f compose.dev.yaml run --build --rm app sh -c 'npm ci && npm run check'
 
 # Run unit and Radicale integration tests in Docker.
 test *args:
-	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm test -- {{args}}'
+	docker compose -f compose.dev.yaml run --build --rm app sh -c 'npm ci && npm test -- {{args}}'
 
 # Format changed files with the project's Prettier configuration.
 format +paths:
-	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm exec -- prettier --write {{paths}}'
+	docker compose -f compose.dev.yaml run --build --rm app sh -c 'npm ci && npm exec -- prettier --write {{paths}}'
 
 # Run lint and formatting checks in Docker.
 lint:
-	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm run lint'
+	docker compose -f compose.dev.yaml run --build --rm app sh -c 'npm ci && npm run lint'
 
 # Run the serial Playwright suite in its Docker image.
 test-e2e:
@@ -35,7 +35,7 @@ test-e2e:
 
 # Run all project checks and test suites.
 validate:
-	docker compose -f compose.dev.yaml run --rm app sh -c 'npm ci && npm run check && npm test && npm run lint'
+	docker compose -f compose.dev.yaml run --build --rm app sh -c 'npm ci && npm run check && npm test && npm run lint'
 	docker compose -f compose.dev.yaml --profile test run --rm e2e
 
 # Build the production Docker image.
@@ -53,3 +53,27 @@ prod-down:
 # Follow production service logs.
 prod-logs:
 	docker compose -f compose.yaml logs -f app
+
+# Initialize Unreleased history once from existing OpenSpec archives.
+changelog-init:
+	bash scripts/workflow.sh changelog-init
+
+# Archive and update release notes; pass true to skip spec synchronization.
+archive change skip_specs="false":
+	bash scripts/workflow.sh archive {{quote(change)}} {{quote(skip_specs)}}
+
+# Authenticate to Docker Hub using Docker's interactive credential handling.
+registry-login:
+	docker login --username zhihanl43
+
+# Select a container-backed builder for multi-platform release images.
+release-builder:
+	docker buildx create --name zkoyomi-release --driver docker-container --use
+
+# Validate, version, tag, and publish a production release and latest.
+release bump:
+	bash scripts/workflow.sh release {{quote(bump)}}
+
+# Finish a pending release without bumping its version again.
+release-resume version:
+	bash scripts/workflow.sh release-resume {{quote(version)}}

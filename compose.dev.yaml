@@ -1,6 +1,8 @@
 services:
   app:
-    image: node:22-bookworm-slim
+    build:
+      context: .
+      dockerfile: docker/development.Dockerfile
     working_dir: /app
     command: ['sh', '-c', 'npm ci && npm run dev -- --host 0.0.0.0']
     ports:
