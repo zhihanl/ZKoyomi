@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-07
+
 <!-- openspec-archive: 2026-12-07-add-changelog-release-workflow -->
 
 ### add-changelog-release-workflow
