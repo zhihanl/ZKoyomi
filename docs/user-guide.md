@@ -29,6 +29,10 @@ crowded blocks prioritize the title; the complete title and range remain
 available on hover and to assistive technology. All-day entries remain
 date-based and do not show clock times.
 
+Recurring events and tasks show a repeat symbol (↻) on timed blocks, all-day
+bars, overflow entries, task rows, and in the editor. The indicator remains
+visible for completed tasks and read-only entries.
+
 ## Tasks
 
 Select Tasks in the sidebar to open the task views. The sidebar then lists
@@ -54,7 +58,9 @@ views.
 
 Tick a row's checkbox to complete or reopen it, or select the row to open it
 in the entry editor. Completing one occurrence of a recurring task completes
-only that occurrence, and each recurring series appears once per list.
+only that occurrence and removes it from the series as an independent completed
+task. It loses the repeat indicator, and reopening it keeps it independent.
+Future occurrences remain open, and each recurring series appears once per list.
 Read-only calendars show their tasks with a disabled checkbox.
 
 Today, Tomorrow, and calendar lists end with a collapsed Completed section.
@@ -95,11 +101,50 @@ Google events expose time-zone, common recurrence, reminder, and participant
 controls where supported. Their time fields use the editor's selected zone;
 CalDAV time fields use the calendar display zone. Editing text preserves the
 scheduled instants. Time-zone changes preserve the represented instant;
-all-day entries remain date-based. Supported recurrence choices cover daily,
-weekly, monthly, and yearly rules; complex provider rules remain read-only and
-are preserved unless explicitly replaced. CalDAV VEVENT/VTODO fields and
+all-day entries remain date-based. The Repeat menu offers every day, weekdays,
+every week, every two weeks, monthly by date or weekday position, and every year.
+Its weekday/date descriptions follow the entry's start date. **Custom...** opens
+a centered popup: choose an interval and unit, weekly days, and **Never**, **On**
+an inclusive end date, or **After** a number of occurrences. **Done** updates
+the editor draft; **Save** persists it. Closing the popup or pressing Escape
+discards only the popup's unsaved changes. Supported imported patterns can be
+edited here; patterns the controls cannot represent stay preserved and show an
+explanation rather than being simplified. Both writable CalDAV events/tasks and
+Google events support these repeat choices. A recurring task needs an explicit
+start schedule; undated tasks cannot repeat. CalDAV VEVENT/VTODO fields and
 VALARM data are preserved, while unsupported controls are omitted or identified
 as provider limitations.
+
+Moving, resizing, or saving changed fields on a recurring entry opens a scope
+dialog: choose **This occurrence**, **All occurrences**, or **Cancel**.
+**This occurrence** removes the selected entry from its series and saves it as
+an independent event or task. It no longer shows the repeat indicator or prompts
+for series actions. Later edits to either it or the original series do not
+affect the other. Other occurrences and completion history stay intact.
+Dragging an all-day entry into the timed grid and choosing **All occurrences**
+converts the series to timed entries at the dropped local time. The selected
+occurrence's relative date position, repeat pattern, exclusions, and linked
+exceptions are preserved.
+Ctrl/Cmd does not skip this choice. Changing the repeat rule or destination
+calendar applies to the series, so the dialog explains why only All occurrences
+is available, except when completing a recurring task. Completion saves an
+independent task without a scope prompt. If you also edit other fields, those
+edits apply only to the completed task, including its destination calendar.
+Repeat is disabled because the completed task will not repeat. Reopening it
+does not rejoin the original series.
+
+Deleting a repeating event or task additionally offers **This and future
+occurrences**. This stops the series at the selected occurrence's original
+recurrence position, even if it was moved, and preserves earlier occurrences
+and completed-task history. **All occurrences** removes the series and its
+linked history. Independent completed tasks survive deletion of the original
+series. Cancel makes no provider change.
+
+Replacing or removing a repeat can invalidate exceptions or completed-task
+history. The app lists the affected data and requires explicit confirmation
+before removing it. Declining keeps your unsaved editor values. If the provider
+reports a concurrent change, reload the entry and confirm the revised impact
+before retrying. If a saved series cannot refresh, use **Retry refresh**.
 
 Participant changes are kept separate from ordinary event edits. Google sends
 no participant notification unless the editor explicitly confirms the change;

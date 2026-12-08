@@ -1,10 +1,16 @@
 <script lang="ts">
-	import { onMount, untrack, tick, type Snippet } from 'svelte';
+	import { onMount, onDestroy, untrack, tick, type Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
 	import CalendarToolbar from './CalendarToolbar.svelte';
 	import EntryPanel from './EntryPanel.svelte';
+	import RecurrenceDialog from './RecurrenceDialog.svelte';
+	import {
+		detachesOccurrence,
+		isRecurring,
+		sameRecurrenceRule
+	} from '#lib/calendar/recurrence.js';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import {
 		defaultPreferences,
@@ -16,6 +22,7 @@
 	} from '#lib/calendar/preferences.js';
 	import {
 		ApiResponseError,
+		RecurrenceChangeError,
 		applyItemPatch,
 		createItemStore,
 		getPrefetchRange,
@@ -60,6 +67,7 @@
 		EventAvailability,
 		EventVisibility,
 		ItemPatch,
+		DeleteScope,
 		RecurrenceRule,
 		Reminder,
 		Participant,
@@ -133,6 +141,14 @@
 	} | null>(null);
 	/** Schedule of the item being edited when it was opened. */
 	let editorOriginalSchedule = $state<string | null>(null);
+	let editorOriginalTimes: { start: string; end: string } | null = null;
+	let historyVersion = $state(0);
+	let scopeDialog = $state<{
+		deleting: boolean;
+		seriesOnly: boolean;
+		affected: string[] | null;
+	} | null>(null);
+	let resolveScope: ((scope: DeleteScope | null) => void) | null = null;
 	let editorAllDay = $state(false);
 	let editorNoDate = $state(false);
 	let editorCalendarId = $state('');
@@ -266,6 +282,9 @@
 		get editingItemId() {
 			return editorOpen ? (selectedItem?.id ?? null) : null;
 		},
+		get historyVersion() {
+			return historyVersion;
+		},
 		reload: () => taskStore.load(),
 		openTask,
 		toggleCompletion: (item) => toggleTaskCompletion(item),
@@ -388,13 +407,14 @@
 		}).format(value.epochMilliseconds);
 	}
 
-	function loadVisibleItems(): Promise<void> {
+	function loadVisibleItems(replace = false): Promise<void> {
 		return itemStore.load(
 			getPrefetchRange(
 				visibleRange.start,
 				visibleRange.end,
 				daysInCalendarView(viewMode)
-			)
+			),
+			replace
 		);
 	}
 
@@ -631,6 +651,20 @@
 		editorOpen = true;
 		updateEditorPreview();
 		editorOriginalSchedule = scheduleKey(editorPreview);
+		editorOriginalTimes = editorPreview
+			? {
+					start: editorAllDay
+						? editorPreview.start
+						: Temporal.PlainDateTime.from(editorPreview.start)
+								.toZonedDateTime(editorTimeZone)
+								.toString(),
+					end: editorAllDay
+						? editorPreview.end
+						: Temporal.PlainDateTime.from(editorPreview.end)
+								.toZonedDateTime(editorTimeZone)
+								.toString()
+				}
+			: null;
 	}
 
 	function openTask(item: CalendarItem, anchor: HTMLElement): void {
@@ -938,7 +972,56 @@
 		}
 	}
 
+	function sameEditorTime(a: string | null, b: string | null): boolean {
+		if (!a || !b) return a === b;
+		const date = /^\d{4}-\d{2}-\d{2}$/.test(a);
+		if (date !== /^\d{4}-\d{2}-\d{2}$/.test(b)) return false;
+		return date
+			? a === b
+			: Temporal.ZonedDateTime.compare(
+					Temporal.ZonedDateTime.from(a),
+					Temporal.ZonedDateTime.from(b)
+				) === 0;
+	}
+
+	function chooseRecurrenceScope(
+		deleting: boolean,
+		seriesOnly = false,
+		affected: string[] | null = null
+	): Promise<DeleteScope | null> {
+		if (resolveScope)
+			throw new Error('A recurrence action is already awaiting confirmation');
+		scopeDialog = { deleting, seriesOnly, affected };
+		return new Promise((resolve) => {
+			resolveScope = resolve;
+		});
+	}
+
+	function finishRecurrenceScope(scope: DeleteScope | null): void {
+		const resolve = resolveScope;
+		resolveScope = null;
+		scopeDialog = null;
+		resolve?.(scope);
+	}
+	onDestroy(() => resolveScope?.(null));
+
+	let recurrenceRefreshError = $state<string | null>(null);
+	async function refreshRecurringViews(
+		failureMessage = 'Saved on the provider, but refreshing occurrences failed'
+	): Promise<void> {
+		const results = await Promise.allSettled([
+			loadVisibleItems(true),
+			taskStore.load()
+		]);
+		const failed = results.filter((result) => result.status === 'rejected');
+		if (results[1].status === 'fulfilled') historyVersion += 1;
+		recurrenceRefreshError = failed.length
+			? `${failureMessage}: ${failed.map((result) => (result.status === 'rejected' && result.reason instanceof Error ? result.reason.message : 'Refresh failed')).join('; ')}`
+			: null;
+	}
+
 	async function saveEntry(): Promise<void> {
+		if (scopeDialog) return;
 		editorError = null;
 		try {
 			updateEditorPreview();
@@ -997,53 +1080,130 @@
 				if (!confirmed) return;
 			}
 			if (selectedItem) {
-				await updateItem(selectedItem, {
+				let original = selectedItem;
+				const completionChanged = Boolean(
+					original.task &&
+					editorCompleted !== (original.task.status === 'COMPLETED')
+				);
+				const completingOccurrence =
+					completionChanged && editorCompleted && isRecurring(original);
+				const patch: ItemPatch = {
 					scope: 'series',
-					etag: selectedItem.etag,
-					title: editorTitle,
-					location: editorLocation || null,
-					description: editorDescription || null,
-					...eventDetails,
-					...(destination.capabilities?.timeZone === 'read-write'
-						? { timeZone: editorTimeZone }
-						: {}),
-					...(destination.capabilities?.recurrence === 'read-write'
-						? { recurrenceRule: editorRecurrence }
-						: {}),
-					...(destination.capabilities?.reminders === 'read-write'
-						? { reminders: editorReminders }
-						: {}),
-					...(editorKind === 'event' &&
-					destination.capabilities?.participants === 'read-write'
-						? {
-								participants: editorParticipants,
-								notifyParticipants: participantsChanged
-							}
-						: {}),
-					...(destination.capabilities?.timeZone === 'read-write'
-						? { timeZone: editorTimeZone }
-						: {}),
-					...(destination.capabilities?.recurrence === 'read-write'
-						? { recurrenceRule: editorRecurrence }
-						: {}),
-					...(destination.capabilities?.reminders === 'read-write'
-						? { reminders: editorReminders }
-						: {}),
-					...(editorKind === 'event' &&
-					destination.capabilities?.participants === 'read-write'
-						? {
-								participants: editorParticipants,
-								notifyParticipants: participantsChanged
-							}
-						: {}),
-					calendarId: editorCalendarId,
-					...(undated ? {} : { allDay: editorAllDay }),
-					start,
-					end,
-					...(selectedItem.task
-						? { status: editorCompleted ? 'COMPLETED' : 'NEEDS-ACTION' }
-						: {})
-				});
+					etag: original.etag,
+					seriesEtag: original.seriesEtag
+				};
+				if (editorTitle !== original.title) patch.title = editorTitle;
+				if (editorLocation !== (original.location ?? ''))
+					patch.location = editorLocation || null;
+				if (editorDescription !== (original.description ?? ''))
+					patch.description = editorDescription || null;
+				if (editorCalendarId !== original.calendarId)
+					patch.calendarId = editorCalendarId;
+				const scheduleChanged =
+					editorAllDay !== original.allDay ||
+					undated !== (original.start === null) ||
+					(!undated &&
+						(!sameEditorTime(start, editorOriginalTimes?.start ?? null) ||
+							!sameEditorTime(end, editorOriginalTimes?.end ?? null)));
+				if (scheduleChanged) {
+					patch.start = start;
+					patch.end = end;
+					if (!undated) patch.allDay = editorAllDay;
+				}
+				if (
+					destination.capabilities?.timeZone === 'read-write' &&
+					editorTimeZone !==
+						(original.timeZone ??
+							(original.start instanceof Temporal.ZonedDateTime
+								? original.start.timeZoneId
+								: displayZone))
+				)
+					patch.timeZone = editorTimeZone;
+				const repeatChanged = !sameRecurrenceRule(
+					editorRecurrence,
+					original.recurrenceRule
+				);
+				if (
+					destination.capabilities?.recurrence === 'read-write' &&
+					repeatChanged &&
+					!completingOccurrence
+				) {
+					if (
+						editorKind === 'task' &&
+						(undated || (!original.task?.start && !scheduleChanged))
+					)
+						throw new Error(
+							'Set an explicit start schedule before repeating this task.'
+						);
+					patch.recurrenceRule = editorRecurrence;
+				}
+				if (
+					destination.capabilities?.reminders === 'read-write' &&
+					JSON.stringify(editorReminders) !==
+						JSON.stringify(original.reminders ?? [])
+				)
+					patch.reminders = editorReminders;
+				if (editorKind === 'event') {
+					if (
+						eventDetails.availability &&
+						eventDetails.availability !== original.availability
+					)
+						patch.availability = eventDetails.availability;
+					if (
+						eventDetails.visibility &&
+						eventDetails.visibility !== original.visibility
+					)
+						patch.visibility = eventDetails.visibility;
+					if (
+						destination.capabilities?.participants === 'read-write' &&
+						participantsChanged
+					) {
+						patch.participants = editorParticipants;
+						patch.notifyParticipants = true;
+					}
+				}
+				const fieldsChanged = Object.keys(patch).some(
+					(key) => !['scope', 'etag', 'seriesEtag'].includes(key)
+				);
+				if (completingOccurrence) {
+					patch.scope = 'occurrence';
+					patch.status = 'COMPLETED';
+				} else if (isRecurring(original) && fieldsChanged) {
+					const scope = await chooseRecurrenceScope(
+						false,
+						repeatChanged || Boolean(patch.calendarId)
+					);
+					if (!scope || scope === 'future') return;
+					patch.scope = scope;
+				}
+				if (completionChanged && !completingOccurrence) {
+					original = await updateItem(original, {
+						scope: isRecurring(original) ? 'occurrence' : 'series',
+						etag: original.etag,
+						status: editorCompleted ? 'COMPLETED' : 'NEEDS-ACTION'
+					});
+					selectedItem = original;
+					patch.etag = original.etag;
+				}
+				if (fieldsChanged || completingOccurrence) {
+					try {
+						await updateItem(original, patch);
+					} catch (error) {
+						if (!(error instanceof RecurrenceChangeError)) throw error;
+						if (
+							!(await chooseRecurrenceScope(
+								false,
+								true,
+								error.affectedOccurrences
+							))
+						)
+							return;
+						await updateItem(original, {
+							...patch,
+							confirmRecurrenceChange: true
+						});
+					}
+				}
 			} else {
 				const created = await itemStore.create({
 					calendarId: editorCalendarId,
@@ -1055,11 +1215,29 @@
 					start,
 					end,
 					kind: editorKind,
-					...(editorKind === 'task' && editorCompleted
-						? { status: 'COMPLETED' }
+					...(destination.capabilities?.recurrence === 'read-write'
+						? { recurrenceRule: editorRecurrence }
+						: {}),
+					...(destination.capabilities?.timeZone === 'read-write'
+						? { timeZone: editorTimeZone }
+						: {}),
+					...(destination.capabilities?.reminders === 'read-write'
+						? { reminders: editorReminders }
+						: {}),
+					...(editorKind === 'event' &&
+					destination.capabilities?.participants === 'read-write' &&
+					participantsChanged
+						? { participants: editorParticipants, notifyParticipants: true }
 						: {})
 				});
 				taskStore.upsertLocal(created);
+				if (isRecurring(created)) await refreshRecurringViews();
+				if (created.task && editorCompleted)
+					await updateItem(created, {
+						scope: isRecurring(created) ? 'occurrence' : 'series',
+						etag: created.etag,
+						status: 'COMPLETED'
+					});
 			}
 			editorOpen = false;
 			selectedItem = null;
@@ -1096,7 +1274,11 @@
 		}
 		const title = item.title || '(No title)';
 		const range = formatTimedRange(item.start, item.end, displayZone);
-		return { title, range, label: `${title}, ${range}` };
+		return {
+			title,
+			range,
+			label: `${title}, ${range}${isRecurring(item) ? ', Repeats' : ''}`
+		};
 	}
 
 	function hiddenAllDayItemsForDay(dayIndex: number): CalendarItem[] {
@@ -1165,6 +1347,7 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent): void {
+		if (scopeDialog) return;
 		if (settingsOpen) return;
 		if (event.key === 'Escape' && pointerState.phase !== 'idle') {
 			event.preventDefault();
@@ -1297,13 +1480,24 @@
 				);
 				itemStore.upsertLocal(saved);
 			}
-			if (tracked || saved.task) taskStore.upsertLocal(saved);
-			if (patch.scope === 'series' && original.recurrence) {
-				void taskStore.load().catch(() => undefined);
+			if (saved.id !== original.id) {
+				itemStore.removeLocal(original.id);
+				taskStore.removeLocal(original.id);
 			}
+			if (tracked || saved.task) taskStore.upsertLocal(saved);
+			if (isRecurring(original) || isRecurring(saved))
+				await refreshRecurringViews();
 			return saved;
 		} catch (error) {
 			if (tracked) taskStore.upsertLocal(original);
+			if (
+				isRecurring(original) &&
+				detachesOccurrence(patch) &&
+				!(error instanceof RecurrenceChangeError)
+			)
+				await refreshRecurringViews(
+					'Refreshing after the failed occurrence edit failed'
+				);
 			if (!itemStore.has(original.id)) {
 				itemState.notice =
 					error instanceof Error ? error.message : 'Could not save entry';
@@ -1318,14 +1512,22 @@
 	async function deleteSelectedItem(): Promise<void> {
 		const item = selectedItem;
 		if (!item) return;
+		if (scopeDialog) return;
+		const scope = isRecurring(item) ? await chooseRecurrenceScope(true) : null;
+		if (isRecurring(item) && !scope) return;
+		const options = {
+			...(scope ? { scope } : {}),
+			etag: item.etag,
+			seriesEtag: item.seriesEtag
+		};
 		const task = taskStore.find(item.id);
 		if (task) taskStore.removeLocal(item.id);
 		try {
-			if (itemStore.has(item.id)) await itemStore.remove(item.id);
-			else await requestItemDelete(fetch, item.id);
+			if (itemStore.has(item.id)) await itemStore.remove(item.id, options);
+			else await requestItemDelete(fetch, item.id, options);
 			editorOpen = false;
 			selectedItem = null;
-			if (item.recurrence) void taskStore.load().catch(() => undefined);
+			if (isRecurring(item)) await refreshRecurringViews();
 		} catch (error) {
 			if (task) taskStore.upsertLocal(task);
 			itemState.notice =
@@ -1765,13 +1967,20 @@
 				}
 				if (values.itemId) {
 					const item = itemById(values.itemId);
-					void updateItem(item, {
-						scope: effect.scope,
-						etag: item.etag,
-						allDay: values.allDay,
-						start: values.start,
-						end: values.end
-					}).catch((error: unknown) => {
+					void (async () => {
+						const scope = isRecurring(item)
+							? await chooseRecurrenceScope(false)
+							: 'series';
+						if (!scope || scope === 'future') return;
+						await updateItem(item, {
+							scope,
+							etag: item.etag,
+							seriesEtag: item.seriesEtag,
+							allDay: values.allDay,
+							start: values.start,
+							end: values.end
+						});
+					})().catch((error: unknown) => {
 						itemState.notice =
 							error instanceof Error
 								? error.message
@@ -2165,6 +2374,14 @@
 	</div>
 
 	<div class="workspace">
+		{#if recurrenceRefreshError}
+			<div class="notice" role="alert">
+				{recurrenceRefreshError}
+				<button type="button" onclick={() => void refreshRecurringViews()}>
+					Retry refresh
+				</button>
+			</div>
+		{/if}
 		<CalendarToolbar
 			{viewMode}
 			{rangeTitle}
@@ -2241,10 +2458,10 @@
 						class:dragging={pointerPreview?.itemId === item.id}
 						style={`--calendar-color:${calendarColor(item.calendarId)}; grid-column:${bar.startDayIndex + 2} / ${bar.endDayIndex + 2}; grid-row:${bar.row + 1};`}
 						onclick={(event) => openItem(item, event)}
-						title={item.title}
+						title={`${item.title}${isRecurring(item) ? ', Repeats' : ''}`}
 						aria-label={[
 							bar.continuesLeft && 'Continues before visible range',
-							item.title || '(No title)',
+							`${item.title || '(No title)'}${isRecurring(item) ? ', Repeats' : ''}`,
 							bar.continuesRight && 'Continues after visible range'
 						]
 							.filter(Boolean)
@@ -2256,6 +2473,13 @@
 								‹
 							</span>{/if}
 						{@render taskCheck(item)}
+						{#if isRecurring(item)}<span
+								class="repeat-indicator"
+								aria-label="Repeats"
+								title="Repeats"
+							>
+								↻
+							</span>{/if}
 						<span class="chip-title">{item.title || '(No title)'}</span>
 						{#if bar.continuesRight}<span
 								aria-label="Continues after visible range"
@@ -2278,6 +2502,12 @@
 						data-draft-preview
 						style={`--calendar-color:${calendarColor(editorPreview?.calendarId ?? editorCalendarId)}; grid-column:${editorPreviewBar.startDayIndex + 2} / ${editorPreviewBar.endDayIndex + 2}; grid-row:1`}
 					>
+						{#if isRecurring( { recurrence: null, recurrenceRule: editorRecurrence } )}<span
+								class="repeat-indicator"
+								aria-label="Repeats"
+							>
+								↻
+							</span>{/if}
 						{editorPreview?.title || 'Draft'}
 					</div>
 				{/if}
@@ -2311,10 +2541,17 @@
 								data-item-id={item.id}
 								class:completed={item.task?.status === 'COMPLETED'}
 								style:--calendar-color={calendarColor(item.calendarId)}
-								aria-label={item.title || '(No title)'}
+								aria-label={`${item.title || '(No title)'}${isRecurring(item) ? ', Repeats' : ''}`}
 								onclick={(event) => openItem(item, event)}
 							>
 								{@render taskCheck(item)}
+								{#if isRecurring(item)}<span
+										class="repeat-indicator"
+										aria-hidden="true"
+										title="Repeats"
+									>
+										↻
+									</span>{/if}
 								<span class="chip-title">{item.title || '(No title)'}</span>
 							</button>
 						{/each}
@@ -2373,6 +2610,13 @@
 										onclick={(event) => openItem(block.item, event)}
 									>
 										{@render taskCheck(block.item)}
+										{#if isRecurring(block.item)}<span
+												class="repeat-indicator"
+												aria-hidden="true"
+												title="Repeats"
+											>
+												↻
+											</span>{/if}
 										<span class="timed-item-content">
 											<span class="timed-title">{label.title}</span>
 											<span class="time-range">{label.range}</span>
@@ -2393,6 +2637,12 @@
 										data-draft-preview
 										style={`--calendar-color:${calendarColor(editorPreview?.calendarId ?? editorCalendarId)}; --top-min:${editorTimePreview.top}; --height-min:${editorTimePreview.height};`}
 									>
+										{#if isRecurring( { recurrence: null, recurrenceRule: editorRecurrence } )}<span
+												class="repeat-indicator"
+												aria-label="Repeats"
+											>
+												↻
+											</span>{/if}
 										{editorPreview?.title || 'Draft'}
 									</div>
 								{/if}
@@ -2409,6 +2659,10 @@
 			</div>
 		</section>
 	</div>
+
+	{#if scopeDialog}
+		<RecurrenceDialog {...scopeDialog} onChoose={finishRecurrenceScope} />
+	{/if}
 
 	<EntryPanel
 		open={editorOpen}
@@ -2468,6 +2722,13 @@
 </main>
 
 <style>
+	.repeat-indicator {
+		flex: 0 0 auto;
+		align-self: flex-start;
+		line-height: 1;
+		font-size: 13px;
+		padding-top: 2px;
+	}
 	.calendar-app {
 		--sidebar-width: 220px;
 		--px-per-min: 1;

@@ -414,11 +414,12 @@
 		margin-top: 0;
 	}
 	h4 {
-		margin: 18px 0 10px;
+		margin: 12px 0 8px;
+		font-size: 13px;
 	}
 	p,
 	small {
-		font-size: 13px;
+		font-size: 12px;
 		color: var(--text-muted);
 	}
 	p[role='alert'] {
@@ -426,10 +427,10 @@
 	}
 	section {
 		border-top: 1px solid var(--border);
-		margin-top: 16px;
+		margin-top: 12px;
 	}
 	.connection {
-		margin-bottom: 14px;
+		margin-bottom: 12px;
 	}
 	small {
 		display: block;
@@ -440,15 +441,25 @@
 	select {
 		color: inherit;
 		font: inherit;
-		background: var(--surface);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-small);
-		padding: 7px 9px;
-		font-size: 13px;
+		background: transparent;
+		border: 0;
+		border-radius: 4px;
+		min-height: 30px;
+		padding: 6px;
+		font-size: 12px;
 	}
 	button {
 		cursor: pointer;
 		margin: 3px 3px 3px 0;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-small);
+		background: var(--surface);
+		padding: 6px 12px;
+	}
+	input:focus,
+	select:focus {
+		background: var(--surface);
+		outline: 2px solid var(--accent);
 	}
 	button:disabled {
 		opacity: 0.6;
@@ -457,23 +468,29 @@
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.actions button {
+		margin: 0;
 	}
 	form,
 	.confirmation {
-		margin-top: 18px;
+		margin-top: 12px;
 		border-top: 1px solid var(--border);
 	}
 	label {
 		display: flex;
 		flex-direction: column;
-		gap: 5px;
-		margin: 10px 0;
-		font-size: 13px;
+		gap: 4px;
+		margin: 12px 0;
+		font-size: 12px;
+		color: var(--text-muted);
 	}
 	input,
 	select {
 		width: 100%;
 		min-width: 0;
 		box-sizing: border-box;
+		color: var(--text);
 	}
 </style>

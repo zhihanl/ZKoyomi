@@ -1,4 +1,62 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
+
+async function expectCompactControl(control: Locator) {
+	await expect(control).toHaveCSS('font-size', '12px');
+	await expect(control).toHaveCSS('padding', '6px');
+	await expect(control).toHaveCSS('border-radius', '4px');
+	await expect(control).toHaveCSS('border-top-width', '0px');
+	const bounds = (await control.boundingBox())!;
+	expect(bounds.height).toBeGreaterThanOrEqual(30);
+	expect(bounds.height).toBeLessThanOrEqual(32);
+}
+
+async function expectSettingsLayout(dialog: Locator, width: number) {
+	const layout = await dialog.evaluate((element) => {
+		const bounds = element.getBoundingClientRect();
+		const section = element.querySelector('section')!;
+		const firstLabel = section.querySelector('label')!;
+		const description =
+			firstLabel.previousElementSibling!.getBoundingClientRect();
+		const firstField = firstLabel.getBoundingClientRect();
+		return {
+			width: bounds.width,
+			height: bounds.height,
+			viewportHeight: innerHeight,
+			overflow: element.scrollWidth > element.clientWidth,
+			centerX: bounds.x + bounds.width / 2 - innerWidth / 2,
+			centerY: bounds.y + bounds.height / 2 - innerHeight / 2,
+			descriptionGap: firstField.top - description.bottom,
+			padding: [...element.querySelectorAll('header, nav, section')].map(
+				(part) => {
+					const style = getComputedStyle(part);
+					return [
+						style.paddingTop,
+						style.paddingRight,
+						style.paddingBottom,
+						style.paddingLeft
+					];
+				}
+			)
+		};
+	});
+	expect(layout.width).toBeCloseTo(width, 0);
+	expect(layout.centerX).toBeCloseTo(0, 0);
+	expect(layout.centerY).toBeCloseTo(0, 0);
+	expect(layout.height).toBeLessThanOrEqual(layout.viewportHeight - 24);
+	if (width === 480) expect(layout.height).toBeLessThanOrEqual(480);
+	expect(layout.overflow).toBe(false);
+	expect(layout.descriptionGap).toBe(12);
+	for (const padding of layout.padding)
+		expect(padding).toEqual(['12px', '12px', '12px', '12px']);
+	await expect(dialog).toHaveCSS('font-size', '13px');
+	await expect(dialog).toHaveCSS('border-radius', '10px');
+	await expectCompactControl(dialog.getByLabel('First day of week'));
+	const close = (await dialog
+		.getByRole('button', { name: 'Close settings' })
+		.boundingBox())!;
+	expect(close.width).toBe(28);
+	expect(close.height).toBe(28);
+}
 
 test('reports a pending connection-save failure even after settings closes', async ({
 	page
@@ -226,6 +284,7 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await cog.click();
 	const dialog = page.getByRole('dialog', { name: 'Settings' });
 	await expect(dialog).toBeVisible();
+	await expectSettingsLayout(dialog, 480);
 	await page.getByLabel('First day of week').selectOption('7');
 	await page.getByLabel('Theme', { exact: true }).selectOption('light');
 	await page.getByLabel('Display time zone').selectOption('UTC');
@@ -297,7 +356,9 @@ test('settings remains usable on mobile and reports invalid saved preferences', 
 	await page.goto('/');
 	await expect(page.getByRole('alert')).toContainText('time zone');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await expect(page.getByRole('dialog')).toBeVisible();
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await expect(dialog).toBeVisible();
+	await expectSettingsLayout(dialog, 351);
 	expect(
 		await page.evaluate(() => document.documentElement.scrollWidth)
 	).toBeLessThanOrEqual(375);
@@ -308,6 +369,22 @@ test('settings remains usable on mobile and reports invalid saved preferences', 
 	await expect(
 		page.getByRole('button', { name: 'Sign in with Google', exact: true })
 	).toBeVisible();
+	await page.getByRole('button', { name: 'Add CalDAV connection' }).click();
+	await expectCompactControl(page.getByLabel('Connection name'));
+	await expectCompactControl(page.getByLabel('Authentication'));
+	await page
+		.getByRole('button', { name: 'Save connection' })
+		.scrollIntoViewIfNeeded();
+	await expect(
+		page.getByRole('button', { name: 'Save connection' })
+	).toBeInViewport();
+	expect(
+		await dialog.evaluate(
+			(element) => element.scrollWidth <= element.clientWidth
+		)
+	).toBe(true);
+	await page.getByRole('button', { name: 'Close settings' }).click();
+	await expect(dialog).toHaveCount(0);
 });
 
 test('changes display zone across DST without writing timed instants or all-day dates', async ({

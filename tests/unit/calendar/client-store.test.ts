@@ -5,7 +5,9 @@ import {
 	applyItemPatch,
 	createItemStore,
 	getPrefetchRange,
-	mergeItemsById
+	mergeItemsById,
+	requestItemPatch,
+	RecurrenceChangeError
 } from '#lib/calendar/client-store.js';
 import type { CalendarItem } from '#lib/calendar/types.js';
 
@@ -26,6 +28,57 @@ function item(id: string, title = id): CalendarItem {
 }
 
 describe('client item store helpers', () => {
+	it('ignores a pre-mutation load that finishes after a replacement snapshot', async () => {
+		let finish!: (response: Response) => void;
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						finish = resolve;
+					})
+			)
+			.mockResolvedValueOnce(Response.json([item('retained')]));
+		const store = createItemStore(fetcher);
+		const pending = store.load({ from: 'from', to: 'to' });
+		await store.load({ from: 'from', to: 'to' }, true);
+		finish(Response.json([item('deleted')]));
+		await pending;
+		expect(get(store.state).items.map((entry) => entry.id)).toEqual([
+			'retained'
+		]);
+	});
+	it('replaces occurrence snapshots after a series mutation instead of retaining stale IDs', async () => {
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(Response.json([item('old'), item('retained')]))
+			.mockResolvedValueOnce(Response.json([item('retained')]));
+		const store = createItemStore(fetcher);
+		await store.load({ from: 'from', to: 'to' });
+		await store.load({ from: 'from', to: 'to' }, true);
+		expect(get(store.state).items.map((entry) => entry.id)).toEqual([
+			'retained'
+		]);
+	});
+
+	it('exposes affected recurrence data for explicit confirmation without treating it as a conflict', async () => {
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(
+				Response.json(
+					{ error: 'Confirm removal', affectedOccurrences: ['2026-12-08'] },
+					{ status: 409 }
+				)
+			);
+		await expect(
+			requestItemPatch(
+				fetcher,
+				'item',
+				{ scope: 'series', etag: '"v1"', recurrenceRule: null },
+				'"v1"'
+			)
+		).rejects.toBeInstanceOf(RecurrenceChangeError);
+	});
 	it('prunes changed calendars and ignores late loads without losing unrelated items', async () => {
 		let resolve!: (response: Response) => void;
 		const other = { ...item('other'), calendarId: 'calendar-2' };

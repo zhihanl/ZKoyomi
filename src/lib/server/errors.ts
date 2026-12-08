@@ -8,6 +8,15 @@ export class HttpError extends Error {
 	}
 }
 
+export class RecurrenceConfirmationError extends HttpError {
+	constructor(public readonly affectedOccurrences: string[]) {
+		super(
+			409,
+			'Changing this repeat will remove occurrence exceptions or completion history. Confirm the affected dates before saving.'
+		);
+	}
+}
+
 export function providerHttpError(
 	status: number,
 	message = 'Provider request failed'
@@ -22,7 +31,13 @@ export function errorResponse(error: unknown): Response {
 	const status = known?.status ?? 502;
 	const message = known?.message ?? 'Calendar provider request failed';
 	return Response.json(
-		known?.conflict ? { error: message, conflict: true } : { error: message },
+		{
+			error: message,
+			...(known?.conflict ? { conflict: true } : {}),
+			...(error instanceof RecurrenceConfirmationError
+				? { affectedOccurrences: error.affectedOccurrences }
+				: {})
+		},
 		{ status }
 	);
 }

@@ -38,5 +38,68 @@ Errors use a non-2xx status and JSON
 `{ "error": string, "conflict"?: true }`; provider precondition failures use
 HTTP 409 and set `conflict: true`.
 
+## Recurrence and action scope
+
+Writable CalDAV events/tasks and Google events accept `recurrenceRule` on
+creation or series patches: `{ "frequency": "daily" | "weekly" | "monthly" |
+"yearly", "interval"?: positiveInteger }`. Optional `byDay` contains distinct
+weekday codes (`SU`, `MO`, `TU`, `WE`, `TH`, `FR`, `SA`) for weekly repeats.
+Monthly weekday repeats use one `byDay` plus `bySetPos` (1–5 or -1 for last).
+Choose either `count` (a positive integer) or `until` (an inclusive local
+`YYYY-MM-DD` date), or omit both for no ending. Timed `until` values are written
+as UTC DATE-TIME at the end of that local day; all-day endings remain DATE.
+For example, `{ "frequency": "weekly", "interval": 2,
+"byDay": ["MO", "WE", "FR"], "count": 10 }` repeats ten times.
+Omit the rule to preserve existing
+recurrence; send `null` or `{ "frequency": "none" }` to remove it.
+`recurrence` is a compatibility alias; `recurrenceRule` takes precedence.
+Raw `custom` rule strings can be preserved, not newly authored; the editor's
+Custom dialog authors the validated structured fields above. Recurring tasks
+require an explicit start schedule; due-only tasks must be scheduled before
+adding a repeat.
+
+Occurrence patches use `scope: "occurrence"`; series patches use
+`scope: "series"`. Repeat-rule changes cannot be occurrence-scoped.
+An occurrence edit creates a standalone entry with a new ID and excludes its
+original recurrence position from the series. The returned item has no recurrence
+metadata or repeat rule; subsequent edits and deletes affect only that entry,
+and later series changes do not affect it. Occurrence-scoped task completion
+(`status: "COMPLETED"`) also detaches the completed task, including any other
+fields in that request. Reopening the independent task keeps it independent;
+status-only reopening of an imported linked override retains that link.
+Clients must replace the old ID
+with the returned ID and refresh the series snapshot. Detachment requires the
+loaded occurrence ETag (and Google master `seriesEtag` when available).
+Both providers create the independent copy before conditionally excluding the
+original occurrence. A rejected exclusion removes the copy where possible;
+uncertain writes or failed cleanup are reported explicitly. Refresh before
+retrying a partial failure. CalDAV can create the copy in a writable,
+item-compatible destination calendar within the same source while excluding
+it from the original collection.
+Google expanded instances include `seriesEtag`, the loaded master version.
+Pass it alongside the instance `etag` for series edits/deletions; the server
+checks both loaded versions and sends the target's ETag to Google.
+
+An incompatible recurrence replacement returns HTTP 409 with
+`{ "error": string, "affectedOccurrences": string[] }` without changing provider
+data. After explicit user confirmation, retry with
+`confirmRecurrenceChange: true` and the same ETag. A stale ETag is a conflict,
+not permission to discard data; reload and obtain renewed consent.
+
+Deletion accepts an optional JSON body
+`{ "scope": "occurrence" | "series" | "future", "etag": string,
+"seriesEtag"?: string }`; an `If-Match` header takes precedence over body `etag`.
+`future` removes the selected and later open occurrences by original recurrence
+position, retaining earlier occurrences and completed-task history.
+`series` deletes the entire series including history. Omitted scope retains
+legacy behavior: delete an identified occurrence, otherwise the whole item.
+Invalid scope returns 400. Scoped recurring deletion requires an occurrence for
+`occurrence` and `future`; Google series/future operations require the loaded
+master version.
+
+Google future deletion may require multiple conditional requests. If cleanup
+fails after the master changes, the API reports the partial failure explicitly;
+refresh provider state before retrying.
+
 Protect these routes with the same authenticated HTTPS reverse proxy as the
 rest of the app. See [self-hosting](./self-hosting.md).

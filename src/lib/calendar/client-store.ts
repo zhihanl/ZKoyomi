@@ -8,6 +8,7 @@ import {
 import type {
 	CalendarItem,
 	ItemPatch,
+	ItemDelete,
 	ScheduledItem,
 	TaskInfo,
 	ZonedDateTime
@@ -53,6 +54,15 @@ export class ApiResponseError extends Error {
 	constructor(
 		message: string,
 		readonly conflict = false
+	) {
+		super(message);
+	}
+}
+
+export class RecurrenceChangeError extends ApiResponseError {
+	constructor(
+		message: string,
+		readonly affectedOccurrences: string[]
 	) {
 		super(message);
 	}
@@ -172,6 +182,17 @@ export async function requestItemPatch(
 		});
 	}
 	if (!response.ok) {
+		if (
+			typeof payload === 'object' &&
+			payload !== null &&
+			'affectedOccurrences' in payload &&
+			Array.isArray(payload.affectedOccurrences) &&
+			payload.affectedOccurrences.every((value) => typeof value === 'string')
+		)
+			throw new RecurrenceChangeError(
+				responseErrorMessage(payload, response.status),
+				payload.affectedOccurrences
+			);
 		const conflict =
 			typeof payload === 'object' &&
 			payload !== null &&
@@ -188,10 +209,13 @@ export async function requestItemPatch(
 /** Sends an item deletion without touching any local store. */
 export async function requestItemDelete(
 	fetcher: FetchLike,
-	itemId: string
+	itemId: string,
+	options: ItemDelete = {}
 ): Promise<void> {
 	const response = await fetcher(`/api/items/${encodeURIComponent(itemId)}`, {
-		method: 'DELETE'
+		method: 'DELETE',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(options)
 	});
 	let payload: unknown;
 	try {
@@ -330,7 +354,8 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		return (invalidatedAt.get(calendarId) ?? 0) <= startedAt;
 	}
 
-	async function load(range: ItemFetchRange): Promise<void> {
+	async function load(range: ItemFetchRange, replace = false): Promise<void> {
+		if (replace) generation += 1;
 		const startedAt = generation;
 		lastRange = range;
 		state.update((current) => ({ ...current, loading: true, error: null }));
@@ -350,7 +375,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 			const items = parseItems(payload).filter(isScheduledItem);
 			if (startedAt !== generation) return;
 			state.update((current) => ({
-				items: mergeItemsById(current.items, items),
+				items: replace ? items : mergeItemsById(current.items, items),
 				loading: false,
 				error: null,
 				notice: current.notice
@@ -454,7 +479,10 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		return item;
 	}
 
-	async function remove(itemId: string): Promise<void> {
+	async function remove(
+		itemId: string,
+		options: ItemDelete = {}
+	): Promise<void> {
 		const startedAt = generation;
 		let original: ScheduledItem | undefined;
 		state.update((current) => {
@@ -471,7 +499,11 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		const itemToRestore = original;
 
 		try {
-			await requestItemDelete(fetcher, itemId);
+			await requestItemDelete(fetcher, itemId, {
+				etag: itemToRestore.etag,
+				seriesEtag: itemToRestore.seriesEtag,
+				...options
+			});
 			state.update((current) => ({ ...current, error: null, notice: null }));
 		} catch (error) {
 			const message =

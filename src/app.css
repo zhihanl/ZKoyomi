@@ -1,5 +1,13 @@
 @import 'tailwindcss';
 
+@font-face {
+	font-family: 'Varela Round';
+	src: url('./lib/assets/fonts/VarelaRound-Regular.ttf') format('truetype');
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
 @theme inline {
 	--color-canvas: var(--surface-canvas);
 	--color-surface: var(--surface);
@@ -10,7 +18,7 @@
 :root {
 	color-scheme: light;
 	font-family:
-		Inter,
+		'Varela Round',
 		ui-sans-serif,
 		system-ui,
 		-apple-system,

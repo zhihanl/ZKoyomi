@@ -1,5 +1,10 @@
 import { Temporal } from 'temporal-polyfill';
-import type { Calendar, CalendarItem, Source } from '../calendar/types.js';
+import type {
+	Calendar,
+	CalendarItem,
+	Source,
+	ItemDelete
+} from '../calendar/types.js';
 import {
 	createCaldavItem,
 	deleteCaldavItem,
@@ -315,22 +320,28 @@ export async function patchItem(
 		}
 		targetCalendar = target.calendar;
 	}
-	const result =
-		source.provider === 'caldav'
+	try {
+		return source.provider === 'caldav'
 			? await patchCaldavItem(source, id, patch, targetCalendar)
 			: await patchGoogleItem(source, id, patch, targetCalendar);
-	providerCache.invalidate();
-	return result;
+	} finally {
+		providerCache.invalidate();
+	}
 }
 
 export async function deleteItem(
 	id: string,
-	etag?: string | null
+	etag?: string | null,
+	options: ItemDelete = {}
 ): Promise<void> {
 	const source = await sourceForItem(id);
-	if (source.provider === 'caldav') await deleteCaldavItem(source, id, etag);
-	else await deleteGoogleItem(source, id, etag);
-	providerCache.invalidate();
+	try {
+		if (source.provider === 'caldav')
+			await deleteCaldavItem(source, id, etag, options);
+		else await deleteGoogleItem(source, id, etag, options);
+	} finally {
+		providerCache.invalidate();
+	}
 }
 
 export async function createItem(

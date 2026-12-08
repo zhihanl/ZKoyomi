@@ -15,6 +15,10 @@ type Wire = {
 		recurrenceId: string;
 		isException: boolean;
 	} | null;
+	recurrenceRule?: {
+		frequency: 'daily' | 'weekly' | 'none';
+		custom?: string;
+	} | null;
 	task: {
 		status: 'NEEDS-ACTION' | 'COMPLETED';
 		completedAt: string | null;
@@ -39,7 +43,8 @@ function calendar(
 		color: options.color ?? '#3a7bd5',
 		readOnly: options.readOnly ?? false,
 		supports: { events: true, tasks: options.tasks ?? true },
-		visible: true
+		visible: true,
+		capabilities: { recurrence: 'read-write' }
 	};
 }
 
@@ -84,7 +89,8 @@ function task(
 					recurrenceId: id.split('@')[1]!,
 					isException: false
 				}
-			: null
+			: null,
+		recurrenceRule: options.series ? { frequency: 'daily' as const } : null
 	};
 	const status = {
 		status: options.completedAt
@@ -172,6 +178,7 @@ interface Backend {
 	failCreate: boolean;
 	failTasks: number;
 	completedPages: (Wire[] | 'error')[];
+	confirmRepeat: boolean;
 }
 
 async function mockBackend(
@@ -183,7 +190,8 @@ async function mockBackend(
 		requests: [],
 		failCreate: false,
 		failTasks: 0,
-		completedPages: []
+		completedPages: [],
+		confirmRepeat: false
 	};
 	const record = (route: Route) => {
 		const request = route.request();
@@ -252,10 +260,35 @@ async function mockBackend(
 			return route.fulfill({ status: 404, json: { error: 'Not found' } });
 		}
 		if (method === 'DELETE') {
-			backend.tasks.splice(index, 1);
+			const selected = backend.tasks[index]!;
+			const series = selected.recurrence?.seriesId;
+			backend.tasks = backend.tasks.filter((item) => {
+				if (!series || item.recurrence?.seriesId !== series)
+					return item.id !== id;
+				if (body.scope === 'series') return false;
+				if (body.scope === 'future')
+					return (
+						item.task?.status === 'COMPLETED' ||
+						String(item.recurrence.recurrenceId) <
+							String(selected.recurrence?.recurrenceId)
+					);
+				return item.id !== id;
+			});
 			return route.fulfill({ status: 204 });
 		}
 		const current = backend.tasks[index]!;
+		if (
+			backend.confirmRepeat &&
+			'recurrenceRule' in body &&
+			!body.confirmRecurrenceChange
+		)
+			return route.fulfill({
+				status: 409,
+				json: {
+					error: 'Confirm removal of history',
+					affectedOccurrences: ['2026-12-06 (completed)']
+				}
+			});
 		let next: Wire = {
 			...current,
 			title: typeof body.title === 'string' ? body.title : current.title
@@ -283,6 +316,33 @@ async function mockBackend(
 					completedAt: body.status === 'COMPLETED' ? NOW : null
 				}
 			};
+		}
+		if ('recurrenceRule' in body)
+			next.recurrenceRule = body.recurrenceRule as Wire['recurrenceRule'];
+		if (typeof body.calendarId === 'string') next.calendarId = body.calendarId;
+		if (
+			body.scope === 'occurrence' &&
+			current.recurrence &&
+			(body.status === 'COMPLETED' ||
+				Object.keys(body).some(
+					(key) => !['scope', 'etag', 'seriesEtag', 'status'].includes(key)
+				))
+		)
+			next = {
+				...next,
+				id: `${id}-independent`,
+				recurrence: null,
+				recurrenceRule: null
+			};
+		if (body.scope === 'series' && current.recurrence) {
+			backend.tasks = backend.tasks.map((item) =>
+				item.recurrence?.seriesId === current.recurrence?.seriesId
+					? {
+							...item,
+							...(typeof body.title === 'string' ? { title: body.title } : {})
+						}
+					: item
+			);
 		}
 		backend.tasks[index] = next;
 		return route.fulfill({ json: next });
@@ -547,6 +607,14 @@ test('completes one recurring occurrence and lists each series once', async ({
 		status: 'COMPLETED',
 		scope: 'occurrence'
 	});
+	const independent = backend.tasks.find(
+		(item) => item.id === 'daily@20261207-independent'
+	)!;
+	expect(independent.recurrence).toBeNull();
+	expect(independent.recurrenceRule).toBeNull();
+	await expect(
+		page.locator('.completed-section').getByLabel('Repeats')
+	).toHaveCount(0);
 
 	await taskSidebar(page)
 		.getByRole('link', { name: /^Tomorrow/ })
@@ -559,9 +627,314 @@ test('completes one recurring occurrence and lists each series once', async ({
 		.getByRole('link', { name: 'Work', exact: true })
 		.click();
 	await expect(page.locator('.toolbar h1')).toHaveText('Work');
-	await expect(page.getByRole('button', { name: /^Daily review/ })).toHaveCount(
-		1
+	await expect(
+		page
+			.locator('.task-section:not(.completed-section)')
+			.getByRole('button', { name: /^Daily review/ })
+	).toHaveCount(1);
+	await page.getByRole('button', { name: /^Completed/ }).click();
+	await expect(
+		page
+			.locator('.completed-section')
+			.getByRole('button', { name: /^Daily review/ })
+	).toHaveCount(1);
+	await page
+		.getByRole('checkbox', { name: 'Mark Daily review as not completed' })
+		.click();
+	await expect(
+		page.getByRole('checkbox', { name: 'Complete Daily review' })
+	).toHaveCount(2);
+	const reopened = backend.tasks.find((item) => item.id === independent.id)!;
+	expect(reopened.recurrence).toBeNull();
+	expect(reopened.recurrenceRule).toBeNull();
+	expect(reopened.task?.status).toBe('NEEDS-ACTION');
+	const reopening = backend.requests
+		.filter((request) => request.method === 'PATCH')
+		.at(-1)!;
+	expect(decodeURIComponent(reopening.url.pathname)).toMatch(
+		/\/daily@20261207-independent$/
 	);
+	expect(reopening.body).toMatchObject({
+		status: 'NEEDS-ACTION',
+		scope: 'series'
+	});
+});
+
+test('combines editor completion and other edits into one independent save without a series prompt', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const backend = await mockBackend(page);
+	await page.goto('/tasks/today');
+	await page.getByRole('button', { name: /^Daily review/ }).click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	await editor.getByLabel('Title').fill('Completed review');
+	await editor.getByLabel('Starts').fill('2026-12-07');
+	await editor
+		.getByLabel('Ends (exclusive)', { exact: true })
+		.fill('2026-12-09');
+	await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
+	await page.getByRole('menuitemradio', { name: /^Every week on / }).click();
+	await editor
+		.getByLabel('Calendar Work', { exact: true })
+		.selectOption('errands');
+	await editor
+		.getByRole('checkbox', { name: 'Completed', exact: true })
+		.check();
+	await expect(
+		editor.getByRole('button', { name: 'Repeat', exact: true })
+	).toBeDisabled();
+	await expect(
+		editor.getByRole('button', { name: 'Repeat', exact: true })
+	).toContainText('Does not repeat');
+	await expect(editor).toContainText(
+		'Other edits apply only to this task, not the series.'
+	);
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(editor).toHaveCount(0);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	const writes = backend.requests.filter(
+		(request) => request.method === 'PATCH'
+	);
+	expect(writes).toHaveLength(1);
+	expect(writes[0].body).toMatchObject({
+		scope: 'occurrence',
+		status: 'COMPLETED',
+		title: 'Completed review',
+		start: '2026-12-07',
+		end: '2026-12-09',
+		calendarId: 'errands'
+	});
+	expect(writes[0].body).not.toHaveProperty('recurrenceRule');
+	const independent = backend.tasks.find(
+		(item) => item.title === 'Completed review'
+	)!;
+	expect(independent.id).toBe('daily@20261207-independent');
+	expect(independent.recurrence).toBeNull();
+	expect(independent.recurrenceRule).toBeNull();
+	expect(independent.calendarId).toBe('errands');
+	expect(independent.task?.status).toBe('COMPLETED');
+	expect(independent.task?.completedAt).toBe(NOW);
+	expect(
+		backend.tasks.filter((item) => item.recurrence?.seriesId === 'daily')
+	).toMatchObject([
+		{
+			id: 'daily@20261208',
+			title: 'Daily review',
+			start: '2026-12-08',
+			end: '2026-12-09',
+			recurrenceRule: { frequency: 'daily' },
+			task: { status: 'NEEDS-ACTION' }
+		}
+	]);
+});
+
+for (const width of [1200, 390]) {
+	test(`uses a date-based repeat menu and validates custom repeats at ${width}px`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width, height: 850 });
+		await useFixedClock(page);
+		const backend = await mockBackend(page);
+		await page.goto('/tasks/today');
+		await page.getByRole('button', { name: /^Daily review/ }).click();
+		const editor = page.getByRole('complementary', { name: 'Entry editor' });
+		const repeat = editor.getByRole('button', { name: 'Repeat', exact: true });
+		await repeat.click();
+		const menu = page.getByRole('menu', { name: 'Repeat options' });
+		await expect(menu.getByRole('menuitemradio')).toHaveCount(9);
+		const menuGeometry = await menu.evaluate((element) => {
+			const bounds = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			return {
+				width: bounds.width,
+				height: bounds.height,
+				padding: [
+					style.paddingTop,
+					style.paddingRight,
+					style.paddingBottom,
+					style.paddingLeft
+				],
+				fontSize: style.fontSize,
+				rows: Array.from(element.querySelectorAll('button')).map((button) => {
+					const style = getComputedStyle(button);
+					return {
+						height: button.getBoundingClientRect().height,
+						padding: [
+							style.paddingTop,
+							style.paddingRight,
+							style.paddingBottom,
+							style.paddingLeft
+						]
+					};
+				})
+			};
+		});
+		expect(menuGeometry.width).toBeLessThanOrEqual(280);
+		expect(menuGeometry.height).toBeLessThanOrEqual(300);
+		expect(menuGeometry.padding).toEqual(['6px', '6px', '6px', '6px']);
+		expect(menuGeometry.fontSize).toBe(
+			await editor
+				.getByLabel('Starts', { exact: true })
+				.evaluate((element) => getComputedStyle(element).fontSize)
+		);
+		for (const row of menuGeometry.rows) {
+			expect(row.height).toBeLessThanOrEqual(32);
+			expect(row.padding).toEqual(['6px', '8px', '6px', '8px']);
+		}
+		await expect(
+			menu.getByRole('menuitemradio', { name: 'Every day', exact: true })
+		).toHaveAttribute('aria-checked', 'true');
+		for (const name of [
+			'Every weekday Mon - Fri',
+			'Every week on Mon',
+			'Every 2 weeks on Mon',
+			'Every month on the 7th',
+			'Every month on the 1st Mon',
+			'Every year on Dec 7'
+		])
+			await expect(
+				menu.getByRole('menuitemradio', { name, exact: true })
+			).toBeVisible();
+		await page.keyboard.press('ArrowDown');
+		await page.keyboard.press('Escape');
+		await expect(editor).toBeVisible();
+		await expect(repeat).toBeFocused();
+		await repeat.click();
+		await menu
+			.getByRole('menuitemradio', { name: 'Custom...', exact: true })
+			.click();
+		const popup = page.getByRole('dialog', { name: 'Repeat', exact: true });
+		await expect(popup.getByLabel('Repeat interval')).toBeFocused();
+		await popup.getByLabel('Repeat unit').selectOption('weekly');
+		const geometry = await popup.evaluate((element) => {
+			const bounds = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			return {
+				x: bounds.x,
+				y: bounds.y,
+				width: bounds.width,
+				height: bounds.height,
+				windowWidth: window.innerWidth,
+				windowHeight: window.innerHeight,
+				scrollWidth: element.scrollWidth,
+				clientWidth: element.clientWidth,
+				padding: [
+					style.paddingTop,
+					style.paddingRight,
+					style.paddingBottom,
+					style.paddingLeft
+				],
+				fontSize: style.fontSize
+			};
+		});
+		expect(
+			Math.abs(geometry.x + geometry.width / 2 - geometry.windowWidth / 2)
+		).toBeLessThanOrEqual(1);
+		expect(
+			Math.abs(geometry.y + geometry.height / 2 - geometry.windowHeight / 2)
+		).toBeLessThanOrEqual(1);
+		expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth);
+		expect(geometry.width).toBeLessThanOrEqual(320);
+		expect(geometry.height).toBeLessThanOrEqual(350);
+		expect(geometry.padding).toEqual(['12px', '12px', '12px', '12px']);
+		expect(geometry.fontSize).toBe(
+			await editor.evaluate((element) => getComputedStyle(element).fontSize)
+		);
+		const controlStyle = (element: Element) => {
+			const style = getComputedStyle(element);
+			return {
+				fontSize: style.fontSize,
+				padding: style.padding,
+				borderRadius: style.borderRadius
+			};
+		};
+		expect(
+			await popup.getByLabel('Repeat interval').evaluate(controlStyle)
+		).toEqual(
+			await editor.getByLabel('Starts', { exact: true }).evaluate(controlStyle)
+		);
+		await popup.getByLabel('Repeat interval').fill('0');
+		await popup.getByRole('button', { name: 'Done' }).click();
+		await expect(popup.getByRole('alert')).toContainText('positive integer');
+		await popup.getByLabel('Repeat interval').fill('2');
+		await popup.getByLabel('Repeat unit').selectOption('weekly');
+		await popup.getByRole('button', { name: 'Monday', exact: true }).click();
+		await popup.getByRole('button', { name: 'Done' }).click();
+		await expect(popup.getByRole('alert')).toContainText('weekdays');
+		for (const day of ['Monday', 'Wednesday', 'Friday'])
+			await popup.getByRole('button', { name: day, exact: true }).click();
+		await popup.getByRole('radio', { name: 'On', exact: true }).check();
+		await popup.getByLabel('Repeat end date').fill('2026-12-06');
+		await popup.getByRole('button', { name: 'Done' }).click();
+		await expect(popup.getByRole('alert')).toContainText('before the start');
+		await popup.getByRole('radio', { name: 'After', exact: true }).check();
+		await popup.getByLabel('Occurrence count').fill('10');
+		await popup.getByRole('button', { name: 'Done' }).click();
+		await expect(popup).toHaveCount(0);
+		expect(
+			backend.requests.filter((request) => request.method === 'PATCH')
+		).toHaveLength(0);
+		await repeat.click();
+		await menu
+			.getByRole('menuitemradio', { name: 'Custom...', exact: true })
+			.click();
+		await expect(popup.getByLabel('Repeat interval')).toHaveValue('2');
+		await expect(
+			popup.getByRole('button', { name: 'Wednesday', exact: true })
+		).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('Escape');
+		await expect(editor).toBeVisible();
+		await expect(repeat).toBeFocused();
+		await editor.getByRole('button', { name: 'Save' }).click();
+		const scope = page.getByRole('dialog', { name: 'Edit recurring entry' });
+		await expect(
+			scope.getByRole('button', { name: 'This occurrence' })
+		).toBeDisabled();
+		await scope.getByRole('button', { name: 'All occurrences' }).click();
+		await expect(editor).toHaveCount(0);
+		expect(
+			backend.requests.filter((request) => request.method === 'PATCH').at(-1)
+				?.body
+		).toMatchObject({
+			scope: 'series',
+			recurrenceRule: {
+				frequency: 'weekly',
+				interval: 2,
+				byDay: ['MO', 'WE', 'FR'],
+				count: 10
+			}
+		});
+	});
+}
+
+test('preserves imported recurrence the custom popup cannot represent', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const backend = await mockBackend(page);
+	const item = backend.tasks.find((task) => task.id === 'daily@20261207')!;
+	item.recurrenceRule = {
+		frequency: 'weekly',
+		custom: 'RRULE:FREQ=WEEKLY;BYHOUR=9'
+	};
+	await page.goto('/tasks/today');
+	await page.getByRole('button', { name: /^Daily review/ }).click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
+	await page
+		.getByRole('menuitemradio', { name: 'Custom...', exact: true })
+		.click();
+	const popup = page.getByRole('dialog', { name: 'Repeat', exact: true });
+	await expect(popup.getByRole('status')).toContainText('It will be preserved');
+	await expect(popup.getByLabel('Repeat interval')).toBeDisabled();
+	await popup.getByRole('button', { name: 'Done' }).click();
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(editor).toHaveCount(0);
+	expect(
+		backend.requests.filter((request) => request.method === 'PATCH')
+	).toHaveLength(0);
+	expect(item.recurrenceRule.custom).toBe('RRULE:FREQ=WEEKLY;BYHOUR=9');
 });
 
 test('groups a calendar list and pages older completed history', async ({
@@ -850,4 +1223,274 @@ test('closes the narrow-screen drawer after choosing a task view', async ({
 	expect(
 		await page.evaluate(() => document.documentElement.scrollWidth)
 	).toBeLessThanOrEqual(375);
+});
+
+test('prompts for recurring editor scope and keeps completion occurrence-only', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const backend = await mockBackend(page);
+	await page.goto('/tasks/today');
+	await page.getByRole('button', { name: /^Daily review/ }).click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	await expect(editor).toContainText('Daily');
+	await editor.getByLabel('Title').fill('Renamed review');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Edit recurring entry' });
+	await expect(dialog).toBeVisible();
+	expect(
+		backend.requests.filter((request) => request.method === 'PATCH')
+	).toHaveLength(0);
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(editor.getByLabel('Title')).toHaveValue('Renamed review');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await dialog.getByRole('button', { name: 'This occurrence' }).click();
+	await expect(editor).toHaveCount(0);
+	expect(
+		backend.requests.find((request) => request.method === 'PATCH')?.body
+	).toMatchObject({ scope: 'occurrence', title: 'Renamed review' });
+	const independent = page.getByRole('button', { name: /^Renamed review/ });
+	await expect(independent).not.toContainText('↻');
+	await independent.click();
+	await expect(
+		editor.getByRole('button', { name: 'Repeat', exact: true })
+	).toContainText('Does not repeat');
+	await editor.getByLabel('Title').fill('Independent review');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(editor).toHaveCount(0);
+	await expect(dialog).toHaveCount(0);
+	expect(
+		backend.requests.filter((request) => request.method === 'PATCH').at(-1)
+			?.body
+	).toMatchObject({ scope: 'series', title: 'Independent review' });
+	expect(
+		backend.tasks.find((item) => item.title === 'Independent review')
+			?.recurrence
+	).toBeNull();
+	await taskSidebar(page)
+		.getByRole('link', { name: /^Tomorrow/ })
+		.click();
+	await expect(
+		page.getByRole('button', { name: /^Daily review/ })
+	).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Complete Daily review' }).click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(
+		backend.requests.filter((request) => request.method === 'PATCH').at(-1)
+			?.body
+	).toMatchObject({ scope: 'occurrence', status: 'COMPLETED' });
+});
+
+for (const scope of ['occurrence', 'series', 'future'] as const) {
+	test(`deletes ${scope} from the recurring editor with appropriate history preservation`, async ({
+		page
+	}) => {
+		await useFixedClock(page);
+		const historical = task(
+			'daily@20261206',
+			'Daily review',
+			{ date: '2026-12-06' },
+			{ series: 'daily', completedAt: '2026-12-06T12:00:00Z' }
+		);
+		const backend = await mockBackend(page, {
+			tasks: [...seedTasks(), historical]
+		});
+		await page.goto('/tasks/today');
+		await page.getByRole('button', { name: /^Daily review/ }).click();
+		const editor = page.getByRole('complementary', { name: 'Entry editor' });
+		await editor.getByRole('button', { name: 'Delete entry' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Delete recurring entry' });
+		await expect(dialog).toContainText('completed-task history');
+		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		expect(
+			backend.requests.some((request) => request.method === 'DELETE')
+		).toBe(false);
+		await editor.getByRole('button', { name: 'Delete entry' }).click();
+		await dialog
+			.getByRole('button', {
+				name:
+					scope === 'future'
+						? 'This and future occurrences'
+						: scope === 'series'
+							? 'All occurrences'
+							: 'This occurrence',
+				exact: true
+			})
+			.click();
+		await expect(editor).toHaveCount(0);
+		expect(
+			backend.requests.find((request) => request.method === 'DELETE')?.body
+				.scope
+		).toBe(scope);
+		if (scope !== 'series')
+			expect(backend.tasks.some((item) => item.id === historical.id)).toBe(
+				true
+			);
+		await taskSidebar(page)
+			.getByRole('link', { name: /^Tomorrow/ })
+			.click();
+		await expect(
+			page.getByRole('button', { name: /^Daily review/ })
+		).toHaveCount(scope === 'occurrence' ? 1 : 0);
+	});
+}
+
+test('requires explicit confirmation before an incompatible repeat change', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const tasks = seedTasks().map((item) => ({ ...item, etag: '"v1"' }));
+	const backend = await mockBackend(page, { tasks });
+	backend.confirmRepeat = true;
+	await page.goto('/tasks/today');
+	await page.getByRole('button', { name: /^Daily review/ }).click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
+	await page.getByRole('menuitemradio', { name: /^Every week on / }).click();
+	await editor.getByRole('button', { name: 'Save' }).click();
+	const scope = page.getByRole('dialog', { name: 'Edit recurring entry' });
+	await expect(
+		scope.getByRole('button', { name: 'This occurrence' })
+	).toBeDisabled();
+	await scope.getByRole('button', { name: 'All occurrences' }).click();
+	const impact = page.getByRole('dialog', {
+		name: 'Confirm recurrence change'
+	});
+	await expect(impact).toContainText('2026-12-06 (completed)');
+	await impact.getByRole('button', { name: 'Cancel' }).click();
+	await expect(
+		editor.getByRole('button', { name: 'Repeat', exact: true })
+	).toContainText('Every week');
+	expect(
+		backend.requests.some((request) => request.body.confirmRecurrenceChange)
+	).toBe(false);
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await scope.getByRole('button', { name: 'All occurrences' }).click();
+	await impact.getByRole('button', { name: 'Confirm change' }).click();
+	await expect(editor).toHaveCount(0);
+	expect(
+		backend.requests.filter((request) => request.method === 'PATCH').at(-1)
+			?.body
+	).toMatchObject({
+		confirmRecurrenceChange: true,
+		recurrenceRule: { frequency: 'weekly' },
+		etag: '"v1"'
+	});
+});
+
+test('saves all occurrences, reconciles failed refreshes and keeps editor completion prompt-free', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const backend = await mockBackend(page);
+	await page.goto('/tasks/today');
+	await page.getByRole('button', { name: /^Daily review/ }).click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	await editor.getByLabel('Title').fill('Shared review');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	backend.failTasks = 1;
+	await page
+		.getByRole('dialog')
+		.getByRole('button', { name: 'All occurrences' })
+		.click();
+	await expect(editor).toHaveCount(0);
+	await expect(
+		page.getByText(/Saved on the provider, but refreshing occurrences failed/)
+	).toBeVisible();
+	await page.getByRole('button', { name: 'Retry refresh' }).click();
+	await expect(
+		page.getByText(/Saved on the provider, but refreshing occurrences failed/)
+	).toHaveCount(0);
+	await taskSidebar(page)
+		.getByRole('link', { name: /^Tomorrow/ })
+		.click();
+	await page.getByRole('button', { name: /^Shared review/ }).click();
+	await editor
+		.getByRole('checkbox', { name: 'Completed', exact: true })
+		.check();
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(editor).toHaveCount(0);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(
+		backend.requests.filter((request) => request.method === 'PATCH').at(-1)
+			?.body
+	).toMatchObject({ scope: 'occurrence', status: 'COMPLETED' });
+});
+
+test('shows repeat context in overdue, completed, read-only and older history rows', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const old = task(
+		'old@20260101',
+		'Historical repeat',
+		{ date: '2026-01-01' },
+		{ series: 'old', completedAt: '2026-01-01T12:00:00Z' }
+	);
+	const backend = await mockBackend(page, {
+		tasks: [
+			...seedTasks(),
+			task(
+				'overdue@20261201',
+				'Overdue repeat',
+				{ date: '2026-12-01' },
+				{ series: 'overdue' }
+			),
+			task(
+				'done@20261207',
+				'Completed repeat',
+				{ date: '2026-12-07' },
+				{ series: 'done', completedAt: NOW }
+			),
+			task(
+				'shared@20261207',
+				'Read-only repeat',
+				{ date: '2026-12-07' },
+				{ series: 'shared', readOnly: true, calendarId: 'shared' }
+			)
+		]
+	});
+	backend.completedPages = [[old], []];
+	await page.goto('/tasks/today');
+	for (const title of ['Overdue repeat', 'Read-only repeat', 'Daily review']) {
+		await expect(
+			page.getByRole('button', { name: new RegExp(`^${title}`) })
+		).toContainText('↻');
+	}
+	await page.locator('[aria-controls="completed-tasks"]').click();
+	await expect(
+		page.getByRole('button', { name: /^Completed repeat/ })
+	).toContainText('↻');
+	await taskSidebar(page)
+		.getByRole('link', { name: 'Work', exact: true })
+		.click();
+	await expect(
+		page.getByRole('region', { name: 'Work tasks', exact: true })
+	).toBeVisible();
+	const completedToggle = page.locator('[aria-controls="completed-tasks"]');
+	if ((await completedToggle.getAttribute('aria-expanded')) === 'false')
+		await completedToggle.click();
+	await page.locator('.completed-section').scrollIntoViewIfNeeded();
+	await expect(
+		page.getByRole('button', { name: /^Historical repeat/ })
+	).toContainText('↻');
+	await page.getByRole('button', { name: /^Historical repeat/ }).click();
+	await expect(
+		page.getByRole('complementary', { name: 'Entry editor' })
+	).toContainText('Daily');
+	await page.getByRole('button', { name: 'Close entry editor' }).click();
+	backend.completedPages = [[old], []];
+	await page.getByRole('button', { name: /^Daily review/ }).click();
+	await page.getByRole('button', { name: 'Delete entry' }).click();
+	await page
+		.getByRole('dialog', { name: 'Delete recurring entry' })
+		.getByRole('button', { name: 'This and future occurrences' })
+		.click();
+	await expect(page.getByRole('button', { name: /^Daily review/ })).toHaveCount(
+		0
+	);
+	await page.locator('.completed-section').scrollIntoViewIfNeeded();
+	await expect(
+		page.getByRole('button', { name: /^Historical repeat/ })
+	).toHaveCount(1);
 });

@@ -360,6 +360,7 @@ export function parseCalendarItem(json: string): CalendarItem {
 				: dateFromString(requiredString(parsed, 'end')),
 		readOnly: parsed.readOnly,
 		etag: parsed.etag,
+		seriesEtag: optionalNullableString(parsed, 'seriesEtag'),
 		recurrence: parseRecurrence(parsed.recurrence),
 		task: parseTask(parsed.task),
 		location: optionalNullableString(parsed, 'location'),

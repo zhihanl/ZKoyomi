@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { google } from 'googleapis';
+import { google, type calendar_v3 } from 'googleapis';
 import { Temporal } from 'temporal-polyfill';
 import { encodeItemId } from '#lib/calendar/identity.js';
 import {
@@ -9,7 +9,8 @@ import {
 	listGoogleCalendars,
 	fetchGoogleItems,
 	resetGoogleForTests,
-	invalidateGoogle
+	invalidateGoogle,
+	deleteGoogleItem
 } from '#lib/server/providers/google.js';
 import type { ServerSource } from '#lib/server/sources.js';
 
@@ -23,6 +24,529 @@ const source: ServerSource = {
 afterEach(() => resetGoogleForTests());
 
 describe('Google Calendar adapter', () => {
+	it('serializes custom recurrence on Google creation and series edits', async () => {
+		const backend = recurringGoogle();
+		const calendar = (await listGoogleCalendars(source))[0];
+		const start = Temporal.ZonedDateTime.from(
+			'2026-03-07T09:00:00-05:00[America/New_York]'
+		);
+		await createGoogleItem(source, calendar.id, {
+			kind: 'event',
+			title: 'Custom Google',
+			start,
+			end: start.add({ hours: 1 }),
+			recurrenceRule: { frequency: 'daily', until: '2026-03-09' }
+		});
+		expect(backend.insert.mock.calls[0][0].requestBody.recurrence[0]).toContain(
+			'UNTIL=20260310T035959Z'
+		);
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-12-09'
+		});
+		await patchGoogleItem(source, id, {
+			scope: 'series',
+			etag: '"instance-v1"',
+			seriesEtag: '"master-v1"',
+			confirmRecurrenceChange: true,
+			recurrenceRule: {
+				frequency: 'weekly',
+				interval: 2,
+				byDay: ['MO', 'WE', 'FR'],
+				count: 10
+			}
+		});
+		const recurrence = backend.patch.mock.calls[0][0].requestBody.recurrence[0];
+		expect(recurrence).toContain('FREQ=WEEKLY');
+		expect(recurrence).toContain('BYDAY=MO,WE,FR');
+		expect(recurrence).toContain('INTERVAL=2');
+		expect(recurrence).toContain('COUNT=10');
+	});
+	function recurringGoogle() {
+		const master: calendar_v3.Schema$Event = {
+			id: 'series',
+			etag: '"master-v1"',
+			recurrence: ['RRULE:FREQ=DAILY;COUNT=5', 'EXDATE;VALUE=DATE:20261208'],
+			start: { date: '2026-12-07' },
+			end: { date: '2026-12-08' },
+			organizer: { self: true }
+		};
+		const instance: calendar_v3.Schema$Event = {
+			id: 'instance',
+			recurringEventId: 'series',
+			etag: '"instance-v1"',
+			originalStartTime: { date: '2026-12-09' },
+			start: { date: '2026-12-09' },
+			end: { date: '2026-12-10' },
+			organizer: { self: true }
+		};
+		const get = vi
+			.fn()
+			.mockImplementation(async (params: { eventId: string }) => ({
+				data: params.eventId === 'series' ? master : instance
+			}));
+		const list = vi.fn().mockResolvedValue({ data: { items: [instance] } });
+		const patch = vi
+			.fn()
+			.mockImplementation(
+				async (params: { requestBody: Record<string, unknown> }) => ({
+					data: { ...master, ...params.requestBody }
+				})
+			);
+		const remove = vi.fn().mockResolvedValue({ data: {} });
+		const insert = vi
+			.fn()
+			.mockImplementation(
+				async (params: { requestBody: calendar_v3.Schema$Event }) => ({
+					data: { ...params.requestBody, etag: '"copy-v1"' }
+				})
+			);
+		const api = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [{ id: 'primary', accessRole: 'writer' }] }
+				})
+			},
+			events: {
+				get,
+				list,
+				patch,
+				insert,
+				delete: remove,
+				instances: vi.fn().mockResolvedValue({ data: { items: [instance] } })
+			}
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => api);
+		return { master, instance, get, list, patch, remove, insert };
+	}
+
+	it('converts an all-day series to timed events from a later occurrence without shifting its first date', async () => {
+		const backend = recurringGoogle();
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-12-09'
+		});
+		await patchGoogleItem(source, id, {
+			scope: 'series',
+			etag: '"instance-v1"',
+			seriesEtag: '"master-v1"',
+			start: '2026-12-09T09:00:00-05:00[America/New_York]',
+			end: '2026-12-09T09:30:00-05:00[America/New_York]'
+		});
+		expect(backend.patch.mock.calls[0][0].requestBody).toMatchObject({
+			start: { dateTime: '2026-12-07T14:00:00Z', timeZone: 'America/New_York' },
+			end: { dateTime: '2026-12-07T14:30:00Z', timeZone: 'America/New_York' },
+			recurrence: [
+				'RRULE:FREQ=DAILY;COUNT=5',
+				'EXDATE;TZID=America/New_York:20261208T090000'
+			]
+		});
+		expect(backend.insert).not.toHaveBeenCalled();
+	});
+
+	it('detaches a moved occurrence with its properties and later edits only the independent event', async () => {
+		const backend = recurringGoogle();
+		Object.assign(backend.instance, {
+			summary: 'Original',
+			description: 'Keep details',
+			start: { date: '2026-12-10' },
+			end: { date: '2026-12-11' },
+			attendees: [{ email: 'guest@example.test' }],
+			extendedProperties: { private: { preserved: 'yes' } }
+		});
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-12-09'
+		});
+		const detached = await patchGoogleItem(source, id, {
+			scope: 'occurrence',
+			etag: '"instance-v1"',
+			seriesEtag: '"master-v1"',
+			title: 'Independent'
+		});
+		expect(detached.recurrence).toBeNull();
+		expect(detached.recurrenceRule).toBeNull();
+		expect(detached.start?.toString()).toBe('2026-12-10');
+		const body = backend.insert.mock.calls[0][0].requestBody;
+		expect(body).toMatchObject({
+			summary: 'Independent',
+			description: 'Keep details',
+			attendees: backend.instance.attendees,
+			extendedProperties: backend.instance.extendedProperties
+		});
+		expect(body).not.toHaveProperty('recurringEventId');
+		expect(body).not.toHaveProperty('originalStartTime');
+		expect(body).not.toHaveProperty('recurrence');
+		expect(backend.remove).toHaveBeenCalledWith(
+			expect.objectContaining({ eventId: 'instance' }),
+			{ headers: { 'If-Match': '"instance-v1"' } }
+		);
+		expect(backend.patch).not.toHaveBeenCalled();
+		backend.get.mockResolvedValue({
+			data: { ...body, etag: '"copy-v1"', organizer: { self: true } }
+		});
+		await patchGoogleItem(source, detached.id, {
+			scope: 'series',
+			etag: '"copy-v1"',
+			title: 'Second independent edit'
+		});
+		expect(backend.patch.mock.calls[0][0]).toMatchObject({
+			eventId: body.id,
+			requestBody: { summary: 'Second independent edit' }
+		});
+		expect(backend.insert).toHaveBeenCalledTimes(1);
+	});
+
+	it('rejects stale detachment before copying and cleans up a copy if instance exclusion conflicts', async () => {
+		const backend = recurringGoogle();
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-12-09'
+		});
+		await expect(
+			patchGoogleItem(source, id, {
+				scope: 'occurrence',
+				etag: '"instance-v1"',
+				seriesEtag: '"old-master"',
+				title: 'Independent'
+			})
+		).rejects.toMatchObject({ status: 409 });
+		expect(backend.insert).not.toHaveBeenCalled();
+		backend.remove.mockRejectedValueOnce({ code: 412 });
+		await expect(
+			patchGoogleItem(source, id, {
+				scope: 'occurrence',
+				etag: '"instance-v1"',
+				seriesEtag: '"master-v1"',
+				title: 'Independent'
+			})
+		).rejects.toMatchObject({ status: 409 });
+		expect(backend.remove.mock.calls[1]).toEqual([
+			expect.objectContaining({
+				eventId: backend.insert.mock.calls[0][0].requestBody.id
+			}),
+			{ headers: { 'If-Match': '"copy-v1"' } }
+		]);
+		backend.remove
+			.mockRejectedValueOnce({ code: 412 })
+			.mockRejectedValueOnce({ code: 500 });
+		await expect(
+			patchGoogleItem(source, id, {
+				scope: 'occurrence',
+				etag: '"instance-v1"',
+				seriesEtag: '"master-v1"',
+				title: 'Independent'
+			})
+		).rejects.toThrow('independent copy could not be removed');
+		const cleanupCount = backend.remove.mock.calls.length;
+		backend.insert.mockRejectedValueOnce(new Error('Connection interrupted'));
+		await expect(
+			patchGoogleItem(source, id, {
+				scope: 'occurrence',
+				etag: '"instance-v1"',
+				seriesEtag: '"master-v1"',
+				title: 'Independent'
+			})
+		).rejects.toThrow('Creating the independent copy could not be confirmed');
+		expect(backend.remove).toHaveBeenCalledTimes(cleanupCount);
+	});
+
+	it('moves a timed moved exception relative to the master across DST and resizes duration', async () => {
+		const backend = recurringGoogle();
+		Object.assign(backend.master, {
+			recurrence: ['RRULE:FREQ=DAILY;COUNT=5'],
+			start: {
+				dateTime: '2026-03-07T09:00:00-05:00',
+				timeZone: 'America/New_York'
+			},
+			end: {
+				dateTime: '2026-03-07T10:00:00-05:00',
+				timeZone: 'America/New_York'
+			}
+		});
+		Object.assign(backend.instance, {
+			originalStartTime: { dateTime: '2026-03-09T09:00:00-04:00' },
+			start: {
+				dateTime: '2026-03-10T11:00:00-04:00',
+				timeZone: 'America/New_York'
+			},
+			end: {
+				dateTime: '2026-03-10T12:00:00-04:00',
+				timeZone: 'America/New_York'
+			}
+		});
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-03-09T09:00:00-04:00'
+		});
+		await patchGoogleItem(source, id, {
+			scope: 'series',
+			etag: '"instance-v1"',
+			seriesEtag: '"master-v1"',
+			start: '2026-03-10T12:00:00-04:00[America/New_York]',
+			end: '2026-03-10T14:00:00-04:00[America/New_York]'
+		});
+		expect(backend.patch.mock.calls[0][0].requestBody).toMatchObject({
+			start: { dateTime: '2026-03-07T15:00:00Z', timeZone: 'America/New_York' },
+			end: { dateTime: '2026-03-07T17:00:00Z', timeZone: 'America/New_York' }
+		});
+	});
+
+	it('truncates a timed series at its original position and reconciles paginated moved exceptions', async () => {
+		const backend = recurringGoogle();
+		Object.assign(backend.master, {
+			recurrence: ['RRULE:FREQ=DAILY;COUNT=5'],
+			start: {
+				dateTime: '2026-03-07T09:00:00-05:00',
+				timeZone: 'America/New_York'
+			},
+			end: {
+				dateTime: '2026-03-07T10:00:00-05:00',
+				timeZone: 'America/New_York'
+			}
+		});
+		Object.assign(backend.instance, {
+			originalStartTime: { dateTime: '2026-03-09T09:00:00-04:00' },
+			start: {
+				dateTime: '2026-03-06T11:00:00-05:00',
+				timeZone: 'America/New_York'
+			},
+			end: {
+				dateTime: '2026-03-06T12:00:00-05:00',
+				timeZone: 'America/New_York'
+			}
+		});
+		const earlier = {
+			...backend.instance,
+			id: 'earlier',
+			originalStartTime: { dateTime: '2026-03-08T09:00:00-04:00' }
+		};
+		backend.list
+			.mockResolvedValueOnce({
+				data: { items: [earlier], nextPageToken: 'next' }
+			})
+			.mockResolvedValueOnce({ data: { items: [backend.instance] } });
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-03-09T09:00:00-04:00'
+		});
+		await deleteGoogleItem(source, id, '"instance-v1"', {
+			scope: 'future',
+			seriesEtag: '"master-v1"'
+		});
+		expect(backend.patch.mock.calls[0][0].requestBody).toEqual({
+			recurrence: ['RRULE:FREQ=DAILY;COUNT=2']
+		});
+		expect(backend.list.mock.calls[1][0]).toMatchObject({ pageToken: 'next' });
+		expect(backend.remove).toHaveBeenCalledTimes(1);
+		expect(backend.remove).toHaveBeenCalledWith(
+			expect.objectContaining({ eventId: 'instance' }),
+			{ headers: { 'If-Match': '"instance-v1"' } }
+		);
+	});
+
+	it.each(['occurrence', 'series', 'future'] as const)(
+		'rejects stale %s deletion without writing',
+		async (scope) => {
+			const backend = recurringGoogle();
+			const calendar = (await listGoogleCalendars(source))[0];
+			const id = encodeItemId({
+				calendarId: calendar.id,
+				objectRef: 'series',
+				recurrenceId: '2026-12-09'
+			});
+			await expect(
+				deleteGoogleItem(
+					source,
+					id,
+					scope === 'occurrence' ? '"stale"' : '"instance-v1"',
+					{ scope, seriesEtag: '"stale"' }
+				)
+			).rejects.toMatchObject({ conflict: true });
+			expect(backend.patch).not.toHaveBeenCalled();
+			expect(backend.remove).not.toHaveBeenCalled();
+		}
+	);
+
+	it('binds destructive consent to the loaded master and reports a later 412', async () => {
+		const backend = recurringGoogle();
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-12-09'
+		});
+		const patch = {
+			scope: 'series' as const,
+			etag: '"instance-v1"',
+			seriesEtag: '"master-v1"',
+			recurrenceRule: null
+		};
+		await expect(patchGoogleItem(source, id, patch)).rejects.toMatchObject({
+			affectedOccurrences: expect.arrayContaining(['2026-12-09'])
+		});
+		expect(backend.patch).not.toHaveBeenCalled();
+		backend.master.etag = '"master-v2"';
+		await expect(
+			patchGoogleItem(source, id, { ...patch, confirmRecurrenceChange: true })
+		).rejects.toMatchObject({ conflict: true });
+		await expect(
+			patchGoogleItem(source, id, { ...patch, seriesEtag: '"master-v2"' })
+		).rejects.toMatchObject({ affectedOccurrences: expect.any(Array) });
+		backend.patch.mockRejectedValueOnce({ code: 412 });
+		await expect(
+			patchGoogleItem(source, id, {
+				...patch,
+				seriesEtag: '"master-v2"',
+				confirmRecurrenceChange: true
+			})
+		).rejects.toMatchObject({ conflict: true });
+		expect(backend.remove).not.toHaveBeenCalled();
+	});
+
+	it('reports partial future cleanup failure and allows retry using fresh provider versions', async () => {
+		const backend = recurringGoogle();
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-12-09'
+		});
+		backend.remove.mockRejectedValueOnce({ code: 412 });
+		await expect(
+			deleteGoogleItem(source, id, '"instance-v1"', {
+				scope: 'future',
+				seriesEtag: '"master-v1"'
+			})
+		).rejects.toThrow('series was changed');
+		backend.master.etag = '"master-v2"';
+		backend.master.recurrence = ['RRULE:FREQ=DAILY;COUNT=2'];
+		await deleteGoogleItem(source, id, '"instance-v1"', {
+			scope: 'future',
+			seriesEtag: '"master-v2"'
+		});
+		expect(backend.remove).toHaveBeenCalledTimes(2);
+		expect(backend.patch.mock.calls[1][1]).toEqual({
+			headers: { 'If-Match': '"master-v2"' }
+		});
+	});
+
+	it('loads master recurrence and versions for expanded instances without clearing custom data', async () => {
+		const backend = recurringGoogle();
+		const calendar = (await listGoogleCalendars(source))[0];
+		const [item] = await fetchGoogleItems(
+			source,
+			calendar,
+			'2026-12-07T00:00:00Z',
+			'2026-12-12T00:00:00Z'
+		);
+		expect(item.seriesEtag).toBe('"master-v1"');
+		expect(item.recurrenceRule?.custom).toContain('EXDATE');
+		await patchGoogleItem(source, item.id, {
+			scope: 'series',
+			etag: item.etag,
+			seriesEtag: item.seriesEtag,
+			title: 'Changed'
+		});
+		expect(backend.patch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				eventId: 'series',
+				requestBody: { summary: 'Changed' }
+			}),
+			{ headers: { 'If-Match': '"master-v1"' } }
+		);
+	});
+
+	it('moves/resizes a later Google occurrence relative to the master and rejects stale master edits', async () => {
+		const backend = recurringGoogle();
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'series',
+			recurrenceId: '2026-12-09'
+		});
+		await patchGoogleItem(source, id, {
+			scope: 'series',
+			etag: '"instance-v1"',
+			seriesEtag: '"master-v1"',
+			start: '2026-12-10',
+			end: '2026-12-12'
+		});
+		expect(backend.patch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				requestBody: {
+					start: { date: '2026-12-08' },
+					end: { date: '2026-12-10' },
+					recurrence: ['RRULE:FREQ=DAILY;COUNT=5', 'EXDATE;VALUE=DATE:20261209']
+				}
+			}),
+			expect.anything()
+		);
+		backend.master.etag = '"master-v2"';
+		await expect(
+			patchGoogleItem(source, id, {
+				scope: 'series',
+				etag: '"instance-v1"',
+				seriesEtag: '"master-v1"',
+				title: 'Stale'
+			})
+		).rejects.toMatchObject({ conflict: true });
+		expect(backend.patch).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(['occurrence', 'series', 'future'] as const)(
+		'deletes Google %s with the correct target and version',
+		async (scope) => {
+			const backend = recurringGoogle();
+			const calendar = (await listGoogleCalendars(source))[0];
+			const id = encodeItemId({
+				calendarId: calendar.id,
+				objectRef: 'series',
+				recurrenceId: '2026-12-09'
+			});
+			backend.list.mockResolvedValue({ data: { items: [] } });
+			await deleteGoogleItem(source, id, '"instance-v1"', {
+				scope,
+				seriesEtag: '"master-v1"'
+			});
+			if (scope === 'future') {
+				expect(backend.patch).toHaveBeenCalledWith(
+					expect.objectContaining({
+						eventId: 'series',
+						requestBody: {
+							recurrence: [
+								'RRULE:FREQ=DAILY;COUNT=2',
+								'EXDATE;VALUE=DATE:20261208'
+							]
+						}
+					}),
+					{ headers: { 'If-Match': '"master-v1"' } }
+				);
+				expect(backend.remove).not.toHaveBeenCalled();
+			} else
+				expect(backend.remove).toHaveBeenCalledWith(
+					expect.objectContaining({
+						eventId: scope === 'series' ? 'series' : 'instance'
+					}),
+					{
+						headers: {
+							'If-Match': scope === 'series' ? '"master-v1"' : '"instance-v1"'
+						}
+					}
+				);
+		}
+	);
 	it('does not restore calendar references from an invalidated in-flight discovery', async () => {
 		let resolve!: (value: {
 			data: { items: { id: string; summary: string; accessRole: string }[] };
@@ -223,7 +747,7 @@ describe('Google Calendar adapter', () => {
 		);
 	});
 
-	it('patches a single recurring occurrence by provider instance id', async () => {
+	it('detaches a timed recurring occurrence by provider instance id', async () => {
 		const recurrenceId = '2026-12-07T09:00:00-07:00';
 		const current = {
 			id: 'instance',
@@ -237,6 +761,18 @@ describe('Google Calendar adapter', () => {
 		const patch = vi.fn().mockResolvedValue({
 			data: { ...current, summary: 'Occurrence changed' }
 		});
+		const insert = vi
+			.fn()
+			.mockImplementation(
+				async (params: { requestBody: calendar_v3.Schema$Event }) => ({
+					data: {
+						...params.requestBody,
+						etag: '"copy-v1"',
+						organizer: { self: true }
+					}
+				})
+			);
+		const remove = vi.fn().mockResolvedValue({ data: {} });
 		const mockedApi = {
 			calendarList: {
 				list: vi.fn().mockResolvedValue({
@@ -246,7 +782,9 @@ describe('Google Calendar adapter', () => {
 			events: {
 				instances: vi.fn().mockResolvedValue({ data: { items: [current] } }),
 				get: vi.fn().mockResolvedValue({ data: current }),
-				patch
+				patch,
+				insert,
+				delete: remove
 			}
 		} as unknown as ReturnType<typeof google.calendar>;
 		setGoogleClientFactoryForTests(() => mockedApi);
@@ -259,9 +797,16 @@ describe('Google Calendar adapter', () => {
 		await patchGoogleItem(source, id, {
 			scope: 'occurrence',
 			etag: '"v2"',
+			seriesEtag: '"v2"',
 			title: 'Occurrence changed'
 		});
-		expect(patch).toHaveBeenCalledWith(
+		expect(patch).not.toHaveBeenCalled();
+		expect(insert.mock.calls[0][0].requestBody).toMatchObject({
+			summary: 'Occurrence changed',
+			start: current.start,
+			end: current.end
+		});
+		expect(remove).toHaveBeenCalledWith(
 			expect.objectContaining({ eventId: 'instance' }),
 			{ headers: { 'If-Match': '"v2"' } }
 		);

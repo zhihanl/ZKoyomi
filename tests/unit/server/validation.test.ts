@@ -1,8 +1,71 @@
 import { describe, expect, it } from 'vitest';
 import { errorResponse, providerHttpError } from '#lib/server/errors.js';
-import { validateDraft, validatePatch } from '#lib/server/validation.js';
+import {
+	validateDraft,
+	validatePatch,
+	validateDelete
+} from '#lib/server/validation.js';
 
 describe('write request validation and provider errors', () => {
+	it('accepts structured recurrence and rejects invalid weekdays, positions and end conditions', () => {
+		const recurrenceRule = {
+			frequency: 'weekly',
+			interval: 2,
+			byDay: ['MO', 'WE', 'FR'],
+			count: 10
+		};
+		expect(
+			validatePatch({ scope: 'series', etag: null, recurrenceRule })
+				.recurrenceRule
+		).toEqual(recurrenceRule);
+		for (const rule of [
+			{ frequency: 'weekly', byDay: [] },
+			{ frequency: 'weekly', byDay: ['MO', 'MO'] },
+			{ frequency: 'weekly', byDay: ['MON'] },
+			{ frequency: 'monthly', byDay: ['MO'], bySetPos: 0 },
+			{ frequency: 'weekly', count: 0 },
+			{ frequency: 'weekly', count: 3, until: '2026-12-31' },
+			{ frequency: 'weekly', until: '2026-02-30' }
+		])
+			expect(() =>
+				validatePatch({ scope: 'series', etag: null, recurrenceRule: rule })
+			).toThrow();
+	});
+	it('validates recurrence scope, confirmation versions, and deletion scopes', () => {
+		expect(() =>
+			validatePatch({
+				scope: 'occurrence',
+				etag: '"v1"',
+				recurrenceRule: { frequency: 'weekly' }
+			})
+		).toThrow('series');
+		expect(() =>
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				confirmRecurrenceChange: true
+			})
+		).toThrow('etag');
+		expect(() =>
+			validatePatch({
+				scope: 'series',
+				etag: '"v1"',
+				recurrenceRule: { frequency: 'daily', interval: 0 }
+			})
+		).toThrow('positive integer');
+		expect(() =>
+			validateDraft({
+				calendarId: 'cal',
+				title: 'Repeat',
+				kind: 'task',
+				recurrenceRule: { frequency: 'daily' }
+			})
+		).toThrow('start schedule');
+		expect(
+			validateDelete({ scope: 'future', etag: '"v1"', seriesEtag: '"master"' })
+		).toEqual({ scope: 'future', etag: '"v1"', seriesEtag: '"master"' });
+		expect(() => validateDelete({ scope: 'unknown' })).toThrow('scope');
+	});
 	it('rejects invalid patches and accepts a valid Temporal range', () => {
 		expect(() =>
 			validatePatch({ scope: 'series', etag: null, start: 'not-a-date' })

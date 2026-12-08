@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-07-add-caldav-recurrence-and-indicators -->
+
+### add-caldav-recurrence-and-indicators
+
+- Show a consistent, accessible recurring indicator for events and tasks in timed grid blocks, all-day bars, overflow entries, task rows, and the entry editor, including read-only and completed entries.
+- Enable daily, weekly, monthly, and yearly repeat creation and editing for writable CalDAV VEVENT and VTODO entries, plus an explicit non-repeating choice.
+- Round-trip recurrence through CalDAV writes and subsequent reads, retaining date-only and timed scheduling semantics and existing occurrence identities.
+- Preserve custom recurrence patterns, exceptions, exclusions, and unrelated provider data when recurrence is unchanged; disclose and confirm destructive explicit replacements.
+- Ask whether recurring moves, resizes, and editor saves affect this occurrence or all occurrences; require an explicit scope choice instead of a modifier-based default.
+- Offer recurring deletion scopes of this occurrence, all occurrences, or this and future occurrences for both events and tasks. The future-deletion option preserves earlier occurrences and completed-task history.
+- Preserve prompt-free occurrence-only task completion, task-list grouping, optimistic rollback, and ETag conflict protection.
+- Out of scope: an arbitrary RRULE builder, new interval/end-date controls, "this and following" editing or series splitting, completion-relative repeats, Google Tasks, and unrelated CalDAV capabilities.
+
+[Archived proposal](openspec/changes/archive/2026-12-07-add-caldav-recurrence-and-indicators/proposal.md)
+
 <!-- openspec-archive: 2026-12-07-add-task-views -->
 
 ### add-task-views

@@ -10,6 +10,7 @@ import type {
 } from '../../calendar/types.js';
 import type { ServerSource } from '../sources.js';
 import { getProperty, getValue, isTime } from './shared.js';
+import { readRecurrenceRule as recurrenceRule } from './recurrence.js';
 
 const DEFAULT_TASK_MINUTES = 30;
 
@@ -70,31 +71,6 @@ function valuesAsStrings(value: unknown): string {
 function textProperty(component: ICAL.Component, name: string): string | null {
 	const value = getValue(component, name);
 	return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
-function recurrenceRule(
-	component: ICAL.Component
-): CalendarItem['recurrenceRule'] {
-	const property = component.getFirstProperty('rrule');
-	const value = property?.getFirstValue();
-	if (!(value instanceof ICAL.Recur)) return null;
-	const frequency = String(value.freq).toLowerCase();
-	if (!['daily', 'weekly', 'monthly', 'yearly'].includes(frequency)) {
-		return { frequency: 'none', custom: value.toString() };
-	}
-	const interval =
-		typeof value.interval === 'number' && value.interval > 0
-			? value.interval
-			: 1;
-	const complex =
-		value.count ||
-		value.until ||
-		(value.parts && Object.keys(value.parts).length > 0);
-	return {
-		frequency: frequency as 'daily' | 'weekly' | 'monthly' | 'yearly',
-		interval,
-		...(complex ? { custom: value.toString() } : {})
-	};
 }
 
 function reminders(component: ICAL.Component): CalendarItem['reminders'] {
@@ -349,6 +325,18 @@ type OccurrenceDetails = ReturnType<
 	InstanceType<typeof ICAL.Event>['getOccurrenceDetails']
 >;
 
+function occurrenceDetails(
+	event: ICAL.Event,
+	occurrence: ICAL.Time | ICAL.Period
+): OccurrenceDetails {
+	if (occurrence instanceof ICAL.Period) {
+		const details = event.getOccurrenceDetails(occurrence.start);
+		if (details.item === event) details.endDate = occurrence.getEnd();
+		return details;
+	}
+	return event.getOccurrenceDetails(occurrence);
+}
+
 const MAX_OCCURRENCE_ITERATIONS = 10_000;
 
 /** Copies a series master and moves its dates to one occurrence. */
@@ -404,20 +392,23 @@ function occurrenceItem(
 	etag: string | null
 ): CalendarItem | null {
 	const isException = details.item !== event;
-	return componentForItem(
-		isException
-			? details.item.component
-			: occurrenceComponent(master, details.startDate),
-		calendar,
-		source,
-		href,
-		etag,
-		{
-			recurrenceId: details.recurrenceId.toString(),
-			isException,
-			seriesId: ''
-		}
-	);
+	const component = isException
+		? details.item.component
+		: occurrenceComponent(master, details.startDate);
+	if (!isException && master.name === 'vevent') {
+		if (component.hasProperty('duration'))
+			component.updatePropertyWithValue(
+				'duration',
+				details.endDate.subtractDate(details.startDate)
+			);
+		else component.updatePropertyWithValue('dtend', details.endDate);
+	}
+	const item = componentForItem(component, calendar, source, href, etag, {
+		recurrenceId: details.recurrenceId.toString(),
+		isException,
+		seriesId: ''
+	});
+	return item ? { ...item, recurrenceRule: recurrenceRule(master) } : null;
 }
 
 function occurrenceStatus(details: OccurrenceDetails): string {
@@ -462,7 +453,7 @@ export function parseCalendarObject(
 			for (let count = 0; count < MAX_OCCURRENCE_ITERATIONS; count++) {
 				const occurrence = iterator.next();
 				if (!occurrence) break;
-				const details = event.getOccurrenceDetails(occurrence);
+				const details = occurrenceDetails(event, occurrence);
 				if (details.startDate.toJSDate().getTime() >= endRange) break;
 				const occurrenceEnd = Math.max(
 					details.endDate.toJSDate().getTime(),
@@ -479,6 +470,22 @@ export function parseCalendarObject(
 					etag
 				);
 				if (item && overlapsRange(item, from, to)) items.push(item);
+			}
+		}
+		for (const exception of exceptions) {
+			const item = componentForItem(exception, calendar, source, href, etag);
+			const master = masters.find(
+				(entry) => getValue(entry, 'uid') === getValue(exception, 'uid')
+			);
+			if (
+				item &&
+				overlapsRange(item, from, to) &&
+				!items.some((entry) => entry.id === item.id)
+			) {
+				items.push({
+					...item,
+					recurrenceRule: master ? recurrenceRule(master) : null
+				});
 			}
 		}
 	}
@@ -532,7 +539,7 @@ export function parseTaskObject(
 		for (let count = 0; count < MAX_OCCURRENCE_ITERATIONS; count++) {
 			const occurrence = iterator.next();
 			if (!occurrence) break;
-			const details = event.getOccurrenceDetails(occurrence);
+			const details = occurrenceDetails(event, occurrence);
 			const start = details.startDate.toJSDate().getTime();
 			const status = occurrenceStatus(details);
 			if (start < windowStart) {
@@ -557,6 +564,21 @@ export function parseTaskObject(
 				etag
 			);
 			if (item) items.push(item);
+		}
+	}
+	for (const exception of exceptions) {
+		const item = componentForItem(exception, calendar, source, href, etag);
+		const master = masters.find(
+			(entry) => getValue(entry, 'uid') === getValue(exception, 'uid')
+		);
+		if (
+			item?.task?.status === 'COMPLETED' &&
+			!items.some((entry) => entry.id === item.id)
+		) {
+			items.push({
+				...item,
+				recurrenceRule: master ? recurrenceRule(master) : null
+			});
 		}
 	}
 	return items;

@@ -29,10 +29,16 @@ export type EventAvailability = 'busy' | 'free';
 export type EventVisibility = 'default' | 'public' | 'private' | 'confidential';
 export type RecurrenceFrequency =
 	'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type RecurrenceDay = 'SU' | 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA';
 
 export interface RecurrenceRule {
 	frequency: RecurrenceFrequency;
 	interval?: number;
+	byDay?: RecurrenceDay[];
+	bySetPos?: number;
+	count?: number;
+	/** Inclusive last recurrence date in the entry's local calendar. */
+	until?: string;
 	custom?: string;
 }
 
@@ -72,6 +78,8 @@ export interface CalendarItem {
 	end: CalendarDateTime | null;
 	readOnly: boolean;
 	etag: string | null;
+	/** Version of the recurring master when an expanded provider instance is loaded. */
+	seriesEtag?: string | null;
 	recurrence: RecurrenceInfo | null;
 	task: TaskInfo | null;
 	location?: string | null;
@@ -114,6 +122,8 @@ export interface TaskInfo {
 export interface ItemPatch {
 	scope: 'series' | 'occurrence';
 	etag: string | null;
+	seriesEtag?: string | null;
+	confirmRecurrenceChange?: boolean;
 	title?: string;
 	calendarId?: string;
 	allDay?: boolean;
@@ -131,4 +141,12 @@ export interface ItemPatch {
 	reminders?: Reminder[] | null;
 	participants?: Participant[] | null;
 	notifyParticipants?: boolean;
+}
+
+export type DeleteScope = 'occurrence' | 'series' | 'future';
+
+export interface ItemDelete {
+	scope?: DeleteScope;
+	etag?: string | null;
+	seriesEtag?: string | null;
 }

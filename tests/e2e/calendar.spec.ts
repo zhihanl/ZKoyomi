@@ -1134,7 +1134,10 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 		.getAttribute('aria-label');
 	expect(allDayLabel).not.toBeNull();
 	const allDayDate = allDayLabel!.replace('Create all-day entry on ', '');
-	await page.locator('.all-day-cell').first().click();
+	await page
+		.locator('.all-day-cell')
+		.first()
+		.click({ position: { x: 1, y: 1 } });
 	await expect(page.getByLabel('All day')).toBeChecked();
 	const allDayStart = await page.getByLabel('Starts').inputValue();
 	const allDayEnd = await page.getByLabel('Ends (exclusive)').inputValue();
@@ -1149,7 +1152,7 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 	const day = await page.locator('.day-column').nth(0).boundingBox();
 	expect(scroll).not.toBeNull();
 	expect(day).not.toBeNull();
-	await page.mouse.click(day!.x + day!.width / 2, scroll!.y + 120);
+	await page.mouse.click(day!.x + day!.width - 8, scroll!.y + 120);
 
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
@@ -1217,6 +1220,243 @@ test('completes and deletes a task through the calendar', async ({ page }) => {
 	await expect(page.locator('#entry-kind')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Delete entry' }).click();
 	await expect(page.getByText(title)).toHaveCount(0);
+});
+
+test('dragging a later all-day occurrence to the timed grid converts all occurrences without re-anchoring', async ({
+	page
+}) => {
+	const title = `All-day series drag ${Date.now()}`;
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+	await page.addInitScript(() =>
+		localStorage.setItem(
+			'zkoyomi.general',
+			JSON.stringify({
+				version: 1,
+				firstDayOfWeek: 1,
+				theme: 'system',
+				timeZone: 'America/New_York',
+				snapMinutes: 15
+			})
+		)
+	);
+	await page.route(/\/api\/items\?/, async (route) => {
+		const response = await route.fetch();
+		const items = await response.json();
+		await route.fulfill({
+			response,
+			json: items.filter((item: { title: string }) => item.title === title)
+		});
+	});
+	await page.goto('/');
+	await expect(
+		page.getByRole('checkbox', { name: 'Calendar', exact: true })
+	).toBeVisible();
+	const calendars = await (await page.request.get('/api/calendars')).json();
+	const calendar = calendars.calendars.find(
+		(entry: { readOnly: boolean; supports: { events: boolean } }) =>
+			!entry.readOnly && entry.supports.events
+	);
+	const creation = await page.request.post('/api/items', {
+		data: {
+			calendarId: calendar.id,
+			kind: 'event',
+			title,
+			allDay: true,
+			start: '2026-12-07',
+			end: '2026-12-08',
+			recurrenceRule: { frequency: 'daily' }
+		}
+	});
+	expect(creation.status()).toBe(201);
+	const created = await creation.json();
+	try {
+		await page.reload();
+		const allDay = page
+			.locator('.all-day-grid')
+			.getByRole('button', { name: new RegExp(`^${title}`) });
+		await expect(allDay).toHaveCount(7);
+		await page.locator('.time-scroll').evaluate((element) => {
+			element.scrollTop = 8 * 60;
+		});
+		const origin = (await allDay.nth(2).boundingBox())!;
+		const column = page.locator('.day-column').nth(2);
+		const target = (await column.boundingBox())!;
+		const scale = await column.evaluate((element) =>
+			Number(getComputedStyle(element).getPropertyValue('--px-per-min'))
+		);
+		await page.mouse.move(
+			origin.x + origin.width / 2,
+			origin.y + origin.height / 2
+		);
+		await page.mouse.down();
+		await page.mouse.move(
+			target.x + target.width / 2,
+			target.y + 9 * 60 * scale,
+			{ steps: 5 }
+		);
+		const dropColumn = (await column.boundingBox())!;
+		await page.mouse.move(
+			dropColumn.x + dropColumn.width / 2,
+			dropColumn.y + 9 * 60 * scale
+		);
+		await page.mouse.up();
+		const dialog = page.getByRole('dialog', { name: 'Edit recurring entry' });
+		await expect(dialog).toBeVisible();
+		const saving = page.waitForResponse(
+			(response) =>
+				response.request().method() === 'PATCH' &&
+				response.url().includes('/api/items/')
+		);
+		await dialog.getByRole('button', { name: 'All occurrences' }).click();
+		const response = await saving;
+		expect(response.status()).toBe(200);
+		expect(response.request().postDataJSON()).toMatchObject({
+			scope: 'series',
+			allDay: false,
+			start: '2026-12-09T09:00:00-05:00[America/New_York]',
+			end: '2026-12-09T09:30:00-05:00[America/New_York]'
+		});
+		await expect(allDay).toHaveCount(0);
+		const timed = page
+			.locator('.day-column')
+			.getByRole('button', { name: new RegExp(`^${title}, .*Repeats$`) });
+		await expect(timed).toHaveCount(7);
+		const editor = page.getByRole('complementary', { name: 'Entry editor' });
+		await timed.nth(2).click();
+		await expect(editor.getByLabel('Starts')).toHaveValue('2026-12-09T09:00');
+		await expect(editor.getByLabel('Ends', { exact: true })).toHaveValue(
+			'2026-12-09T09:30'
+		);
+		await page.keyboard.press('Escape');
+		await timed.first().click();
+		await expect(editor.getByLabel('Starts')).toHaveValue('2026-12-07T09:00');
+		await expect(editor.getByLabel('All day')).not.toBeChecked();
+		await page.keyboard.press('Escape');
+		await page.reload();
+		await expect(timed).toHaveCount(7);
+		await expect(allDay).toHaveCount(0);
+	} finally {
+		await page.request.delete(`/api/items/${encodeURIComponent(created.id)}`, {
+			data: { scope: 'series' }
+		});
+	}
+});
+
+test('persists custom CalDAV weekdays, intervals and end conditions through the repeat popup', async ({
+	page
+}) => {
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+	await page.addInitScript(() =>
+		localStorage.setItem(
+			'zkoyomi.general',
+			JSON.stringify({
+				version: 1,
+				firstDayOfWeek: 1,
+				theme: 'system',
+				timeZone: 'UTC',
+				snapMinutes: 15
+			})
+		)
+	);
+	await page.goto('/');
+	await expect(
+		page.getByRole('checkbox', { name: 'Calendar', exact: true })
+	).toBeVisible();
+	await page.keyboard.press('c');
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	const title = `Custom browser ${Date.now()}`;
+	await editor.getByLabel('Title').fill(title);
+	await editor
+		.getByLabel('Calendar Calendar')
+		.selectOption({ label: 'Calendar' });
+	await editor.getByLabel('Starts').fill('2026-12-07T09:00');
+	await editor.getByLabel('Ends', { exact: true }).fill('2026-12-07T10:00');
+	await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
+	await page
+		.getByRole('menuitemradio', { name: 'Custom...', exact: true })
+		.click();
+	const popup = page.getByRole('dialog', { name: 'Repeat', exact: true });
+	await popup.getByLabel('Repeat interval').fill('2');
+	for (const day of ['Wednesday', 'Friday'])
+		await popup.getByRole('button', { name: day, exact: true }).click();
+	await popup.getByRole('radio', { name: 'After', exact: true }).check();
+	await popup.getByLabel('Occurrence count').fill('4');
+	await popup.getByRole('button', { name: 'Done' }).click();
+	const creation = page.waitForResponse(
+		(response) =>
+			response.request().method() === 'POST' &&
+			response.url().endsWith('/api/items')
+	);
+	await editor.getByRole('button', { name: 'Save' }).click();
+	const response = await creation;
+	expect(response.status()).toBe(201);
+	const created = await response.json();
+	const read = async () => {
+		const result = await page.request.get(
+			'/api/items?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z'
+		);
+		expect(result.ok()).toBe(true);
+		return ((await result.json()) as { title: string; start: string }[]).filter(
+			(item) => item.title === title
+		);
+	};
+	try {
+		await expect(editor).toHaveCount(0);
+		expect((await read()).map((item) => item.start)).toEqual([
+			'2026-12-07T09:00:00+00:00[UTC]',
+			'2026-12-09T09:00:00+00:00[UTC]',
+			'2026-12-11T09:00:00+00:00[UTC]',
+			'2026-12-21T09:00:00+00:00[UTC]'
+		]);
+		await page
+			.getByRole('button', { name: new RegExp(`^${title}, .*Repeats$`) })
+			.first()
+			.click();
+		await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
+		await page
+			.getByRole('menuitemradio', { name: 'Custom...', exact: true })
+			.click();
+		await expect(popup.getByLabel('Repeat interval')).toHaveValue('2');
+		await expect(popup.getByLabel('Occurrence count')).toHaveValue('4');
+		await expect(
+			popup.getByRole('button', { name: 'Friday', exact: true })
+		).toHaveAttribute('aria-pressed', 'true');
+		let patches = 0;
+		page.on('request', (request) => {
+			if (request.method() === 'PATCH' && request.url().includes('/api/items/'))
+				patches++;
+		});
+		await popup.getByRole('button', { name: 'Done' }).click();
+		await editor.getByRole('button', { name: 'Save' }).click();
+		await expect(editor).toHaveCount(0);
+		expect(patches).toBe(0);
+		await page
+			.getByRole('button', { name: new RegExp(`^${title}, .*Repeats$`) })
+			.first()
+			.click();
+		await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
+		await page
+			.getByRole('menuitemradio', { name: 'Custom...', exact: true })
+			.click();
+		await popup.getByRole('radio', { name: 'On', exact: true }).check();
+		await popup.getByLabel('Repeat end date').fill('2026-12-11');
+		await popup.getByRole('button', { name: 'Done' }).click();
+		await editor.getByRole('button', { name: 'Save' }).click();
+		await page
+			.getByRole('dialog', { name: 'Edit recurring entry' })
+			.getByRole('button', { name: 'All occurrences' })
+			.click();
+		await expect(editor).toHaveCount(0);
+		expect((await read()).map((item) => item.start.slice(0, 10))).toEqual([
+			'2026-12-07',
+			'2026-12-09',
+			'2026-12-11'
+		]);
+	} finally {
+		await page.request.delete(`/api/items/${encodeURIComponent(created.id)}`, {
+			data: { scope: 'series' }
+		});
+	}
 });
 
 for (const kind of ['event', 'task'] as const) {
@@ -1338,7 +1578,7 @@ for (const mode of ['week', 'three-day'] as const) {
 		const firstDay = await page.locator('.day-column').nth(0).boundingBox();
 		expect(scroll).not.toBeNull();
 		expect(firstDay).not.toBeNull();
-		const startX = firstDay!.x + firstDay!.width / 2;
+		const startX = firstDay!.x + firstDay!.width - 8;
 		const startY = scroll!.y + 140;
 		await page.mouse.move(startX, startY);
 		await page.mouse.down();
@@ -1405,5 +1645,453 @@ for (const mode of ['week', 'three-day'] as const) {
 		);
 		await page.getByRole('button', { name: 'Delete entry' }).click();
 		await expect(movedItem).toHaveCount(0);
+	});
+}
+
+for (const kind of ['event', 'task'] as const) {
+	test(`creates a CalDAV repeating ${kind} and detaches a single edit from its series`, async ({
+		page
+	}) => {
+		await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+		await page.addInitScript(() =>
+			localStorage.setItem(
+				'zkoyomi.general',
+				JSON.stringify({
+					version: 1,
+					firstDayOfWeek: 1,
+					theme: 'system',
+					timeZone: 'UTC',
+					snapMinutes: 15
+				})
+			)
+		);
+		await page.goto('/');
+		await expect(
+			page.getByRole('checkbox', { name: 'Calendar', exact: true })
+		).toBeVisible();
+		await page.keyboard.press('c');
+		const editor = page.getByRole('complementary', { name: 'Entry editor' });
+		const title = `Repeat browser ${kind} ${Date.now()}`;
+		await editor.getByLabel('Title').fill(title);
+		if (kind === 'task') await editor.getByLabel('Type').selectOption('task');
+		await editor
+			.getByLabel('Calendar Calendar')
+			.selectOption({ label: 'Calendar' });
+		await editor.getByLabel('Starts').fill('2026-12-07T09:00');
+		await editor.getByLabel('Ends', { exact: true }).fill('2026-12-07T10:00');
+		await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
+		await page
+			.getByRole('menuitemradio', { name: 'Every day', exact: true })
+			.click();
+		await expect(page.locator('[data-draft-preview]').first()).toContainText(
+			'↻'
+		);
+		const creation = page.waitForResponse(
+			(response) =>
+				response.request().method() === 'POST' &&
+				response.url().endsWith('/api/items')
+		);
+		await editor.getByRole('button', { name: 'Save' }).click();
+		const created = await (await creation).json();
+		let independentId: string | undefined;
+		let completedId: string | undefined;
+		let seriesDeleted = false;
+		try {
+			await expect(editor).toHaveCount(0);
+			const blocks = page.getByRole('button', {
+				name: new RegExp(`^${title}, .*Repeats$`)
+			});
+			await expect(blocks).toHaveCount(7);
+			await blocks.nth(2).click();
+			const originalStart = await editor.getByLabel('Starts').inputValue();
+			await editor.getByLabel('Title').fill(`${title} exception`);
+			const saved = page.waitForResponse(
+				(response) =>
+					response.request().method() === 'PATCH' &&
+					response.url().includes('/api/items/')
+			);
+			await editor.getByRole('button', { name: 'Save' }).click();
+			await page
+				.getByRole('dialog', { name: 'Edit recurring entry' })
+				.getByRole('button', { name: 'This occurrence' })
+				.click();
+			const response = await saved;
+			expect(response.status()).toBe(200);
+			const independent = await response.json();
+			independentId = independent.id;
+			expect(independentId).not.toBe(created.id);
+			expect(independent.recurrence).toBeNull();
+			expect(independent.recurrenceRule).toBeNull();
+			const payload = response.request().postDataJSON();
+			expect(payload.scope).toBe('occurrence');
+			expect(payload).not.toHaveProperty('start');
+			expect(payload).not.toHaveProperty('end');
+			expect(payload).not.toHaveProperty('recurrenceRule');
+			await expect(editor).toHaveCount(0);
+			const exception = page.getByRole('button', {
+				name: new RegExp(`^${title} exception,`)
+			});
+			await exception.click();
+			await expect(editor.getByLabel('Starts')).toHaveValue(originalStart);
+			await expect(
+				editor.getByRole('button', { name: 'Repeat', exact: true })
+			).toContainText('Does not repeat');
+			await editor.getByLabel('Description').fill('Independent second edit');
+			await editor.getByRole('button', { name: 'Save' }).click();
+			await expect(page.getByRole('dialog')).toHaveCount(0);
+			await expect(editor).toHaveCount(0);
+			await expect(blocks).toHaveCount(6);
+			await blocks.first().click();
+			await editor.getByLabel('Description').fill('Original series edit');
+			await editor.getByRole('button', { name: 'Save' }).click();
+			await page
+				.getByRole('dialog', { name: 'Edit recurring entry' })
+				.getByRole('button', { name: 'All occurrences' })
+				.click();
+			await expect(editor).toHaveCount(0);
+			await exception.click();
+			await expect(editor.getByLabel('Description')).toHaveValue(
+				'Independent second edit'
+			);
+			await page.keyboard.press('Escape');
+			if (kind === 'task') {
+				const completion = page.waitForResponse(
+					(response) =>
+						response.request().method() === 'PATCH' &&
+						response.url().includes('/api/items/')
+				);
+				await page
+					.getByRole('checkbox', { name: `Complete ${title}`, exact: true })
+					.first()
+					.click();
+				const completed = await (await completion).json();
+				completedId = completed.id;
+				expect(completed.recurrence).toBeNull();
+				expect(completed.recurrenceRule).toBeNull();
+				await expect(page.getByRole('dialog')).toHaveCount(0);
+				await expect
+					.poll(
+						async () =>
+							await page
+								.getByRole('checkbox', {
+									name: `Complete ${title}`,
+									exact: true
+								})
+								.evaluateAll(
+									(inputs) =>
+										inputs.filter(
+											(input) => (input as HTMLInputElement).checked
+										).length
+								)
+					)
+					.toBe(1);
+			}
+			const deleted = await page.request.delete(
+				`/api/items/${encodeURIComponent(created.id)}`,
+				{ data: { scope: 'series' } }
+			);
+			expect(deleted.ok()).toBe(true);
+			seriesDeleted = true;
+			await page.reload();
+			await expect(blocks).toHaveCount(0);
+			await expect(exception).toHaveCount(1);
+			if (completedId) {
+				const history = await page.request.get(
+					'/api/items?from=2026-12-07T00:00:00Z&to=2026-12-14T00:00:00Z'
+				);
+				expect(
+					(await history.json()).some(
+						(item: { id: string }) => item.id === completedId
+					)
+				).toBe(true);
+			}
+		} finally {
+			if (completedId)
+				await page.request.delete(
+					`/api/items/${encodeURIComponent(completedId)}`
+				);
+			if (independentId)
+				await page.request.delete(
+					`/api/items/${encodeURIComponent(independentId)}`
+				);
+			if (!seriesDeleted)
+				await page.request.delete(
+					`/api/items/${encodeURIComponent(created.id)}`,
+					{ data: { scope: 'series' } }
+				);
+		}
+	});
+}
+
+test('prompts for recurring grid moves and resizes even with Control, and cancel restores geometry', async ({
+	page
+}) => {
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+	let patchPayload: Record<string, unknown> | null = null;
+	let item = {
+		id: 'google-instance',
+		calendarId: 'google-calendar',
+		kind: 'event',
+		title: 'Recurring Google',
+		allDay: false,
+		start: '2026-12-07T10:00:00+00:00[UTC]',
+		end: '2026-12-07T11:00:00+00:00[UTC]',
+		timeZone: 'UTC',
+		readOnly: false,
+		etag: '"instance-v1"',
+		seriesEtag: '"master-v1"',
+		recurrence: {
+			seriesId: 'series',
+			recurrenceId: '2026-12-07T10:00:00Z',
+			isException: false
+		},
+		recurrenceRule: {
+			frequency: 'daily',
+			custom: 'RRULE:FREQ=DAILY;COUNT=5\nEXDATE:20261208T100000Z'
+		},
+		task: null
+	};
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({
+			json: {
+				sources: [{ id: 'google', provider: 'google', name: 'Google' }],
+				calendars: [
+					{
+						id: item.calendarId,
+						sourceId: 'google',
+						name: 'Google',
+						color: '#345678',
+						readOnly: false,
+						supports: { events: true, tasks: false },
+						visible: true,
+						capabilities: { recurrence: 'read-write', timeZone: 'read-write' }
+					}
+				]
+			}
+		})
+	);
+	await page.route('**/api/tasks**', (route) => route.fulfill({ json: [] }));
+	await page.route('**/api/items**', (route) => {
+		if (route.request().method() === 'PATCH') {
+			patchPayload = route.request().postDataJSON();
+			item = { ...item, ...patchPayload };
+			return route.fulfill({ json: item });
+		}
+		return route.fulfill({ json: [item] });
+	});
+	await page.goto('/');
+	const block = page.getByRole('button', {
+		name: /^Recurring Google, .*Repeats$/
+	});
+	await expect(block).toBeVisible();
+	await block.click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	await expect(editor.locator('.recurrence-summary')).toContainText(
+		'Daily for 5 occurrences'
+	);
+	await editor.getByLabel('Title').fill('Recurring Google renamed');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Edit recurring entry' });
+	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	const viewport = page.viewportSize()!;
+	for (const size of [viewport, { width: 375, height: 800 }]) {
+		await page.setViewportSize(size);
+		const bounds = (await dialog.boundingBox())!;
+		const description = (await dialog.locator('p').boundingBox())!;
+		const firstOption = (await dialog
+			.getByRole('button', { name: 'This occurrence' })
+			.boundingBox())!;
+		expect(
+			Math.abs(bounds.x + bounds.width / 2 - size.width / 2)
+		).toBeLessThanOrEqual(1);
+		expect(
+			Math.abs(bounds.y + bounds.height / 2 - size.height / 2)
+		).toBeLessThanOrEqual(1);
+		expect(bounds.width).toBeLessThanOrEqual(360);
+		expect(
+			firstOption.y - description.y - description.height
+		).toBeGreaterThanOrEqual(16);
+		const padding = await dialog.evaluate((element) => {
+			const style = getComputedStyle(element);
+			return [
+				style.paddingTop,
+				style.paddingRight,
+				style.paddingBottom,
+				style.paddingLeft
+			];
+		});
+		expect(new Set(padding).size).toBe(1);
+	}
+	await page.setViewportSize(viewport);
+	await dialog.getByRole('button', { name: 'All occurrences' }).click();
+	await expect(editor).toHaveCount(0);
+	expect(patchPayload).toMatchObject({
+		title: 'Recurring Google renamed',
+		scope: 'series',
+		seriesEtag: '"master-v1"'
+	});
+	expect(patchPayload).not.toHaveProperty('recurrenceRule');
+	expect(patchPayload).not.toHaveProperty('start');
+	patchPayload = null;
+	const renamed = page.getByRole('button', {
+		name: /^Recurring Google renamed, .*Repeats$/
+	});
+	const before = (await renamed.boundingBox())!;
+	await page.keyboard.down('Control');
+	await page.mouse.move(
+		before.x + before.width / 2,
+		before.y + before.height / 2
+	);
+	await page.mouse.down();
+	await page.mouse.move(
+		before.x + before.width / 2,
+		before.y + before.height / 2 + 30,
+		{ steps: 3 }
+	);
+	await page.mouse.up();
+	await page.keyboard.up('Control');
+	await expect(dialog).toBeVisible();
+	expect(patchPayload).toBeNull();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	expect((await renamed.boundingBox())!.y).toBeCloseTo(before.y, 0);
+	const resized = (await renamed.boundingBox())!;
+	await page.mouse.move(
+		resized.x + resized.width / 2,
+		resized.y + resized.height - 2
+	);
+	await page.mouse.down();
+	await page.mouse.move(
+		resized.x + resized.width / 2,
+		resized.y + resized.height + 28,
+		{ steps: 3 }
+	);
+	await page.mouse.up();
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button', { name: 'This occurrence' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect.poll(() => patchPayload).toMatchObject({ scope: 'occurrence' });
+	await renamed.click();
+	await renamed.focus();
+	await page.keyboard.press('Delete');
+	const deletion = page.getByRole('dialog', { name: 'Delete recurring entry' });
+	await expect(
+		deletion.getByRole('button', { name: 'This and future occurrences' })
+	).toBeVisible();
+	await deletion.getByRole('button', { name: 'Cancel' }).click();
+	await expect(renamed).toBeVisible();
+});
+
+for (const theme of ['light', 'dark']) {
+	test(`keeps repeat indicators visible in short crowded blocks and all-day overflow in ${theme} theme`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 375, height: 800 });
+		await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+		await page.addInitScript(
+			(theme) =>
+				localStorage.setItem(
+					'zkoyomi.general',
+					JSON.stringify({
+						version: 1,
+						firstDayOfWeek: 1,
+						theme,
+						timeZone: 'UTC',
+						snapMinutes: 15
+					})
+				),
+			theme
+		);
+		const recurrence = {
+			seriesId: 'series',
+			recurrenceId: '2026-12-07',
+			isException: true
+		};
+		const recurring = {
+			calendarId: 'calendar',
+			kind: 'event',
+			readOnly: true,
+			etag: '"v1"',
+			recurrence,
+			recurrenceRule: { frequency: 'daily' },
+			task: null
+		};
+		const items = [
+			...Array.from({ length: 3 }, (_, i) => ({
+				...recurring,
+				id: `timed-${i}`,
+				title: `Very long recurring title ${i} that should not hide its indicator`,
+				allDay: false,
+				start: '2026-12-07T10:00:00+00:00[UTC]',
+				end: '2026-12-07T10:15:00+00:00[UTC]'
+			})),
+			...Array.from({ length: 4 }, (_, i) => ({
+				...recurring,
+				id: `all-${i}`,
+				title: `All day repeat ${i}`,
+				allDay: true,
+				start: '2026-12-07',
+				end: '2026-12-08'
+			}))
+		];
+		await page.route('**/api/calendars', (route) =>
+			route.fulfill({
+				json: {
+					sources: [{ id: 'source', provider: 'caldav', name: 'Read-only' }],
+					calendars: [
+						{
+							id: 'calendar',
+							sourceId: 'source',
+							name: 'Read-only',
+							color: '#345678',
+							readOnly: true,
+							supports: { events: true, tasks: false },
+							visible: true,
+							capabilities: { recurrence: 'read-only' }
+						}
+					]
+				}
+			})
+		);
+		await page.route('**/api/items**', (route) =>
+			route.fulfill({ json: items })
+		);
+		await page.goto('/');
+		await expect(
+			page.getByRole('checkbox', {
+				name: 'Read-only',
+				exact: true,
+				includeHidden: true
+			})
+		).toBeAttached();
+		await page.getByLabel('Calendar view').selectOption('day');
+		await expect(page.locator('.day-heading')).toHaveCount(1);
+		await expect(page.locator('.timed-item .repeat-indicator')).toHaveCount(3);
+		for (const indicator of await page
+			.locator('.timed-item .repeat-indicator')
+			.all()) {
+			await expect(indicator).toBeVisible();
+			const box = (await indicator.boundingBox())!;
+			const parent = (await indicator.locator('..').boundingBox())!;
+			expect(box.width).toBeGreaterThan(0);
+			expect(box.x + box.width).toBeLessThanOrEqual(parent.x + parent.width);
+			expect(box.y + box.height).toBeLessThanOrEqual(parent.y + parent.height);
+		}
+		await expect(
+			page.locator('.all-day-bar .repeat-indicator')
+		).not.toHaveCount(0);
+		await page.locator('.overflow-button').click();
+		await expect(
+			page.locator('.overflow-popover .repeat-indicator').first()
+		).toBeVisible();
+		await page.locator('.overflow-popover .item-chip').first().click();
+		const editor = page.getByRole('complementary', { name: 'Entry editor' });
+		await expect(editor).toContainText('Daily');
+		await expect(
+			editor.getByRole('button', { name: 'Repeat', exact: true })
+		).toHaveCount(0);
+		await expect(
+			editor.getByRole('button', { name: 'Delete entry' })
+		).toHaveCount(0);
 	});
 }

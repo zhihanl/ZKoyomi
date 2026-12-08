@@ -25,6 +25,7 @@ export interface TaskContext {
 	/** Destination for quick-add outside calendar views, if any is writable. */
 	readonly defaultCalendar: Calendar | null;
 	readonly editingItemId: string | null;
+	readonly historyVersion: number;
 	reload(): Promise<void>;
 	openTask(item: CalendarItem, anchor: HTMLElement): void;
 	toggleCompletion(item: CalendarItem): Promise<void>;

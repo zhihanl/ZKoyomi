@@ -73,7 +73,9 @@
 >
 	<header>
 		<h2 id="settings-title">Settings</h2>
-		<button aria-label="Close settings" onclick={onClose}>Close</button>
+		<button class="icon-button" aria-label="Close settings" onclick={onClose}>
+			&times;
+		</button>
 	</header>
 	<div class="settings-layout">
 		<nav aria-label="Settings sections">
@@ -190,14 +192,21 @@
 
 <style>
 	dialog {
-		width: min(720px, calc(100vw - 32px));
-		max-height: calc(100dvh - 32px);
+		position: fixed;
+		inset: 0;
+		margin: auto;
+		width: min(480px, calc(100vw - 24px));
+		max-width: calc(100vw - 24px);
+		height: fit-content;
+		max-height: calc(100dvh - 24px);
+		overflow: auto;
 		padding: 0;
 		border: 1px solid var(--border-strong);
-		border-radius: 12px;
-		background: var(--surface);
+		border-radius: 10px;
+		background: var(--surface-raised);
 		color: var(--text);
-		box-shadow: 0 16px 70px #0004;
+		font-size: 13px;
+		box-shadow: 0 12px 40px rgb(0 0 0 / 22%);
 	}
 	dialog::backdrop {
 		background: #0006;
@@ -206,19 +215,25 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		padding: 16px 20px;
+		gap: 8px;
+		padding: 12px;
 		border-bottom: 1px solid var(--border);
 	}
 	h2 {
 		margin: 0;
-		font-size: 18px;
+		font-size: 16px;
 	}
-	h3 {
-		margin-top: 0;
+	section > :global(h3) {
+		margin: 0 0 8px;
+		font-size: 14px;
+	}
+	section > :global(p) {
+		margin: 0 0 12px;
+		line-height: 1.5;
 	}
 	p {
 		color: var(--text-muted);
-		font-size: 13px;
+		font-size: 12px;
 	}
 	p[role='alert'] {
 		color: #c34343;
@@ -226,24 +241,39 @@
 	button,
 	select {
 		font: inherit;
+		font-size: 12px;
 		color: inherit;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-small);
-		background: var(--surface);
-		padding: 8px 10px;
+		min-height: 30px;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		padding: 6px;
 	}
 	button {
 		cursor: pointer;
 	}
+	.icon-button {
+		width: 28px;
+		height: 28px;
+		min-height: 0;
+		border-radius: var(--radius-small);
+		padding: 0;
+		font-size: 20px;
+		line-height: 1;
+	}
+	select:focus {
+		background: var(--surface);
+		outline: 2px solid var(--accent);
+	}
 	.settings-layout {
 		display: grid;
-		grid-template-columns: 130px minmax(0, 1fr);
+		grid-template-columns: 100px minmax(0, 1fr);
 	}
 	nav {
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-		padding: 16px 10px;
+		padding: 12px;
 		border-right: 1px solid var(--border);
 	}
 	nav button {
@@ -256,30 +286,35 @@
 		font-weight: 600;
 	}
 	section {
-		padding: 20px;
+		padding: 12px;
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
 	label {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		margin-bottom: 18px;
-		font-size: 14px;
+		gap: 4px;
+		margin-bottom: 12px;
+		font-size: 12px;
+		color: var(--text-muted);
+	}
+	label:last-child {
+		margin-bottom: 0;
 	}
 	select {
 		width: 100%;
 		min-width: 0;
+		color: var(--text);
 	}
 	@media (max-width: 480px) {
 		.settings-layout {
-			grid-template-columns: 90px minmax(0, 1fr);
-		}
-		section {
-			padding: 12px;
+			grid-template-columns: minmax(0, 1fr);
 		}
 		nav {
-			padding: 12px 4px;
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			border-right: 0;
+			border-bottom: 1px solid var(--border);
 		}
 	}
 </style>

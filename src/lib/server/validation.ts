@@ -3,9 +3,14 @@ import type {
 	CalendarDateTime,
 	CalendarItem,
 	ItemPatch,
+	ItemDelete,
 	TaskInfo
 } from '../calendar/types.js';
 import { HttpError } from './errors.js';
+import {
+	isRecurrenceDay,
+	recurrenceRuleError
+} from '../calendar/recurrence.js';
 
 function record(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -42,12 +47,31 @@ function validateRecurrenceRule(
 	if (value.custom !== undefined && typeof value.custom !== 'string') {
 		throw new HttpError(400, 'Custom recurrence rule must be a string');
 	}
-	return {
+	if (
+		value.byDay !== undefined &&
+		(!Array.isArray(value.byDay) || !value.byDay.every(isRecurrenceDay))
+	)
+		throw new HttpError(400, 'Recurrence weekdays are invalid');
+	for (const key of ['bySetPos', 'count'] as const)
+		if (value[key] !== undefined && typeof value[key] !== 'number')
+			throw new HttpError(400, `Recurrence ${key} must be a number`);
+	if (value.until !== undefined && typeof value.until !== 'string')
+		throw new HttpError(400, 'Recurrence end date must be a string');
+	const rule = {
 		frequency: value.frequency as
 			'none' | 'daily' | 'weekly' | 'monthly' | 'yearly',
 		...(typeof value.interval === 'number' ? { interval: value.interval } : {}),
+		...(Array.isArray(value.byDay) && value.byDay.every(isRecurrenceDay)
+			? { byDay: value.byDay }
+			: {}),
+		...(typeof value.bySetPos === 'number' ? { bySetPos: value.bySetPos } : {}),
+		...(typeof value.count === 'number' ? { count: value.count } : {}),
+		...(typeof value.until === 'string' ? { until: value.until } : {}),
 		...(typeof value.custom === 'string' ? { custom: value.custom } : {})
 	};
+	const error = recurrenceRuleError(rule);
+	if (error) throw new HttpError(400, error);
+	return rule;
 }
 
 function validateReminders(value: unknown): CalendarItem['reminders'] | null {
@@ -137,7 +161,9 @@ export function validatePatch(value: unknown): ServerItemPatch {
 		'recurrenceRule',
 		'reminders',
 		'participants',
-		'notifyParticipants'
+		'notifyParticipants',
+		'seriesEtag',
+		'confirmRecurrenceChange'
 	]);
 	if (Object.keys(value).some((key) => !allowed.has(key))) {
 		throw new HttpError(400, 'Patch contains an unsupported field');
@@ -149,6 +175,18 @@ export function validatePatch(value: unknown): ServerItemPatch {
 		throw new HttpError(400, 'Patch etag must be a string or null');
 	}
 	const patch: ServerItemPatch = { scope: value.scope, etag: value.etag };
+	if (value.seriesEtag !== undefined) {
+		if (value.seriesEtag !== null && typeof value.seriesEtag !== 'string')
+			throw new HttpError(400, 'seriesEtag must be a string or null');
+		patch.seriesEtag = value.seriesEtag;
+	}
+	if (value.confirmRecurrenceChange !== undefined) {
+		if (typeof value.confirmRecurrenceChange !== 'boolean')
+			throw new HttpError(400, 'confirmRecurrenceChange must be a boolean');
+		if (value.confirmRecurrenceChange && !value.etag)
+			throw new HttpError(400, 'Confirmed recurrence changes require an etag');
+		patch.confirmRecurrenceChange = value.confirmRecurrenceChange;
+	}
 	if (value.calendarId !== undefined) {
 		if (typeof value.calendarId !== 'string' || value.calendarId.length === 0) {
 			throw new HttpError(400, 'Patch calendarId must be a non-empty string');
@@ -295,6 +333,11 @@ export function validatePatch(value: unknown): ServerItemPatch {
 		if (value[key] !== undefined)
 			patch[key] = validateRecurrenceRule(value[key]);
 	}
+	if (
+		(patch.recurrence !== undefined || patch.recurrenceRule !== undefined) &&
+		patch.scope !== 'series'
+	)
+		throw new HttpError(400, 'Recurrence rules can only change for the series');
 	if (value.reminders !== undefined)
 		patch.reminders = validateReminders(value.reminders);
 	if (value.participants !== undefined)
@@ -405,6 +448,12 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 			: Temporal.ZonedDateTime.from(text);
 	const start = patch.start ? parseDateTime(patch.start) : null;
 	const end = patch.end ? parseDateTime(patch.end) : null;
+	const repeat =
+		patch.recurrenceRule !== undefined
+			? patch.recurrenceRule
+			: patch.recurrence;
+	if (undated && repeat && (repeat.frequency !== 'none' || repeat.custom))
+		throw new HttpError(400, 'Recurring tasks require a start schedule');
 	if (
 		start !== null &&
 		value.allDay !== undefined &&
@@ -432,10 +481,10 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 			: {}),
 		...(patch.visibility !== undefined ? { visibility: patch.visibility } : {}),
 		...(patch.timeZone !== undefined ? { timeZone: patch.timeZone } : {}),
-		...(patch.recurrence !== undefined
-			? { recurrenceRule: patch.recurrence }
-			: patch.recurrenceRule !== undefined
-				? { recurrenceRule: patch.recurrenceRule }
+		...(patch.recurrenceRule !== undefined
+			? { recurrenceRule: patch.recurrenceRule }
+			: patch.recurrence !== undefined
+				? { recurrenceRule: patch.recurrence }
 				: {}),
 		...(patch.reminders !== undefined
 			? { reminders: patch.reminders ?? [] }
@@ -444,4 +493,31 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 			? { participants: patch.participants ?? [] }
 			: {})
 	};
+}
+
+export function validateDelete(value: unknown): ItemDelete {
+	if (!record(value)) throw new HttpError(400, 'Delete body must be an object');
+	if (
+		Object.keys(value).some(
+			(key) => !['scope', 'etag', 'seriesEtag'].includes(key)
+		)
+	)
+		throw new HttpError(400, 'Delete contains an unsupported field');
+	const result: ItemDelete = {};
+	if (value.scope !== undefined) {
+		if (!['occurrence', 'series', 'future'].includes(String(value.scope)))
+			throw new HttpError(
+				400,
+				'Delete scope must be occurrence, series, or future'
+			);
+		result.scope = value.scope as ItemDelete['scope'];
+	}
+	for (const key of ['etag', 'seriesEtag'] as const) {
+		if (value[key] !== undefined) {
+			if (value[key] !== null && typeof value[key] !== 'string')
+				throw new HttpError(400, `${key} must be a string or null`);
+			result[key] = value[key];
+		}
+	}
+	return result;
 }

@@ -3,9 +3,17 @@ import { Temporal } from 'temporal-polyfill';
 import type {
 	CalendarDateTime,
 	CalendarItem,
+	RecurrenceRule,
+	DeleteScope,
 	TaskInfo
 } from '../../calendar/types.js';
 import { getProperty, getValue, isTime } from './shared.js';
+import {
+	commonRule,
+	replaceRecurrence,
+	truncateRecurrence
+} from './recurrence.js';
+import { HttpError } from '../errors.js';
 
 function timeFromWire(
 	value: string,
@@ -19,14 +27,18 @@ function timeFromWire(
 		plain = Temporal.ZonedDateTime.from(value);
 	} catch {
 		const configuredZone = existing.getParameter('tzid');
-		plain = Temporal.Instant.from(value).toZonedDateTimeISO(
-			typeof configuredZone === 'string' ? configuredZone : 'UTC'
-		);
+		const zone = typeof configuredZone === 'string' ? configuredZone : 'UTC';
+		plain = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+			? Temporal.Instant.from(value).toZonedDateTimeISO(zone)
+			: Temporal.PlainDateTime.from(value).toZonedDateTime(zone);
 	}
 	const tzid = existing.getParameter('tzid');
 	const formatted =
 		typeof tzid === 'string'
-			? plain.toPlainDateTime().toString({ smallestUnit: 'second' })
+			? plain
+					.withTimeZone(tzid)
+					.toPlainDateTime()
+					.toString({ smallestUnit: 'second' })
 			: plain.toInstant().toString({ smallestUnit: 'second' });
 	return ICAL.Time.fromDateTimeString(formatted, existing);
 }
@@ -79,12 +91,33 @@ function shiftTime(
 	value: InstanceType<typeof ICAL.Time>,
 	deltaMs: number
 ): InstanceType<typeof ICAL.Time> {
-	const shifted = ICAL.Time.fromJSDate(
-		new Date(value.toJSDate().getTime() + deltaMs),
-		true
-	);
-	shifted.isDate = value.isDate;
+	const shifted = value.clone();
+	shifted.addDuration(ICAL.Duration.fromSeconds(deltaMs / 1000));
 	return shifted;
+}
+
+function shiftProperty(property: ICAL.Property, delta: number): void {
+	if (property.name === 'rrule') {
+		const rule = property.getFirstValue();
+		if (rule instanceof ICAL.Recur && rule.until) {
+			rule.until = shiftTime(rule.until, delta);
+			property.setValue(rule);
+		}
+		return;
+	}
+	const values = property.getValues().map((value) => {
+		if (isTime(value)) return shiftTime(value, delta);
+		if (value instanceof ICAL.Period) {
+			const shifted = value.clone();
+			shifted.start = shiftTime(value.start, delta);
+			if (value.end) shifted.end = shiftTime(value.end, delta);
+			return shifted;
+		}
+		return value;
+	});
+	if (property.name === 'rdate' || property.name === 'exdate')
+		property.setValues(values);
+	else property.setValue(values[0]);
 }
 
 function durationSeconds(start: string, end: string): number {
@@ -182,6 +215,7 @@ function writeTaskTimes(
 				ICAL.Duration.fromSeconds(seconds)
 			);
 		}
+		if (patch.start) updateTimeProperty(component, 'dtstart', patch.start);
 		return;
 	}
 
@@ -208,6 +242,9 @@ export function patchCalendarObject(
 		end?: string | null;
 		status?: TaskInfo['status'];
 		scope?: 'series' | 'occurrence';
+		recurrence?: RecurrenceRule | null;
+		recurrenceRule?: RecurrenceRule | null;
+		confirmRecurrenceChange?: boolean;
 	},
 	recurrenceId?: string | null
 ): string {
@@ -221,6 +258,79 @@ export function patchCalendarObject(
 	const master =
 		targets.find((component) => !component.hasProperty('recurrence-id')) ??
 		targets[0];
+	const selected = recurrenceId
+		? (targets.find(
+				(entry) => String(getValue(entry, 'recurrence-id')) === recurrenceId
+			) ?? occurrenceAt(master, recurrenceId))
+		: master;
+	const repeat =
+		patch.recurrenceRule !== undefined
+			? patch.recurrenceRule
+			: patch.recurrence;
+	if (repeat !== undefined) {
+		if (patch.scope === 'occurrence')
+			throw new HttpError(
+				400,
+				'Recurrence rules can only change for the series'
+			);
+		// A due-only task must be explicitly scheduled before it can repeat.
+		if (
+			repeat &&
+			repeat.frequency !== 'none' &&
+			!isTime(getValue(master, 'dtstart'))
+		) {
+			if (!patch.start)
+				throw new HttpError(
+					400,
+					'Recurring tasks require an explicit start schedule'
+				);
+			updateTimeProperty(master, 'dtstart', patch.start);
+		}
+		const changed = replaceRecurrence(
+			root,
+			master,
+			repeat,
+			patch.confirmRecurrenceChange
+		);
+		if (
+			changed &&
+			(!repeat || repeat.frequency === 'none') &&
+			selected !== master
+		) {
+			for (const name of [
+				'dtstart',
+				'dtend',
+				'due',
+				'duration',
+				'status',
+				'completed',
+				'percent-complete'
+			]) {
+				master.removeAllProperties(name);
+				for (const property of selected.getAllProperties(name))
+					master.addProperty(
+						new ICAL.Property(
+							JSON.parse(JSON.stringify(property.toJSON())) as unknown[]
+						)
+					);
+			}
+		}
+	}
+	const masterStart = getValue(master, 'dtstart');
+	const changingDateType = Boolean(
+		patch.start &&
+		isTime(masterStart) &&
+		masterStart.isDate !== /^\d{4}-\d{2}-\d{2}$/.test(patch.start)
+	);
+	if (
+		patch.scope === 'series' &&
+		recurrenceId &&
+		!changingDateType &&
+		repeat !== null &&
+		repeat?.frequency !== 'none'
+	) {
+		patch = relativeSeriesTimes(master, selected, patch);
+	}
 	let recurrenceComponent: ICAL.Component | undefined;
 	if (patch.scope === 'occurrence' && recurrenceId) {
 		recurrenceComponent = targets.find((component) => {
@@ -229,7 +339,7 @@ export function patchCalendarObject(
 		});
 		if (!recurrenceComponent) {
 			recurrenceComponent = new ICAL.Component(
-				JSON.parse(JSON.stringify(master.toJSON())) as unknown[]
+				JSON.parse(JSON.stringify(selected.toJSON())) as unknown[]
 			);
 			recurrenceComponent.removeAllProperties('rrule');
 			recurrenceComponent.removeAllProperties('rdate');
@@ -237,7 +347,11 @@ export function patchCalendarObject(
 			const masterStart = getProperty(master, 'dtstart');
 			const recurrenceProperty = new ICAL.Property('recurrence-id');
 			if (masterStart) {
-				recurrenceProperty.setValue(timeFromWire(recurrenceId, masterStart));
+				const value = timeFromWire(recurrenceId, masterStart);
+				recurrenceProperty.setValue(value);
+				const zone = masterStart.getParameter('tzid');
+				if (!value.isDate && typeof zone === 'string')
+					recurrenceProperty.setParameter('tzid', zone);
 			}
 			recurrenceComponent.addProperty(recurrenceProperty);
 			root.addSubcomponent(recurrenceComponent);
@@ -245,12 +359,18 @@ export function patchCalendarObject(
 		}
 	}
 	const target = recurrenceComponent ?? master;
-	if (patch.title !== undefined)
-		target.updatePropertyWithValue('summary', patch.title);
-	if (patch.location !== undefined)
-		updateTextProperty(target, 'location', patch.location);
-	if (patch.description !== undefined)
-		updateTextProperty(target, 'description', patch.description);
+	for (const entry of patch.scope === 'series'
+		? root
+				.getAllSubcomponents()
+				.filter((entry) => getValue(entry, 'uid') === locatorUid)
+		: [target]) {
+		if (patch.title !== undefined)
+			entry.updatePropertyWithValue('summary', patch.title);
+		if (patch.location !== undefined)
+			updateTextProperty(entry, 'location', patch.location);
+		if (patch.description !== undefined)
+			updateTextProperty(entry, 'description', patch.description);
+	}
 	if (patch.status !== undefined && isTask) {
 		target.updatePropertyWithValue('status', patch.status);
 		if (patch.status === 'COMPLETED') {
@@ -263,6 +383,10 @@ export function patchCalendarObject(
 			target.removeAllProperties('completed');
 			target.removeAllProperties('percent-complete');
 		}
+	}
+	if (patch.scope === 'series' && changingDateType) {
+		convertSeriesDateType(root, master, selected, patch);
+		return root.toString();
 	}
 	if (isTask && patch.start === null && patch.end === null) {
 		if (master.hasProperty('rrule') || master.hasProperty('rdate')) {
@@ -284,20 +408,21 @@ export function patchCalendarObject(
 					patch.start,
 					getProperty(master, isTime(oldStart) ? 'dtstart' : 'due')!
 				);
-				const delta =
-					desired.toJSDate().getTime() - deltaSource.toJSDate().getTime();
-				for (const component of targets) {
+				const delta = desired.subtractDate(deltaSource).toSeconds() * 1000;
+				for (const component of root
+					.getAllSubcomponents()
+					.filter((entry) => getValue(entry, 'uid') === locatorUid)) {
 					for (const propertyName of [
 						'dtstart',
 						'dtend',
 						'due',
-						'recurrence-id'
+						'recurrence-id',
+						'rrule',
+						'rdate',
+						'exdate'
 					]) {
-						const property = component.getFirstProperty(propertyName);
-						const value = property?.getFirstValue();
-						if (property && isTime(value)) {
-							property.setValue(shiftTime(value, delta));
-						}
+						for (const property of component.getAllProperties(propertyName))
+							shiftProperty(property, delta);
 					}
 				}
 			}
@@ -315,20 +440,21 @@ export function patchCalendarObject(
 					patch.start,
 					getProperty(master, 'dtstart')!
 				);
-				const delta =
-					desired.toJSDate().getTime() - oldStart.toJSDate().getTime();
-				for (const component of targets) {
+				const delta = desired.subtractDate(oldStart).toSeconds() * 1000;
+				for (const component of root
+					.getAllSubcomponents()
+					.filter((entry) => getValue(entry, 'uid') === locatorUid)) {
 					for (const propertyName of [
 						'dtstart',
 						'dtend',
 						'due',
-						'recurrence-id'
+						'recurrence-id',
+						'rrule',
+						'rdate',
+						'exdate'
 					]) {
-						const property = component.getFirstProperty(propertyName);
-						const value = property?.getFirstValue();
-						if (property && isTime(value)) {
-							property.setValue(shiftTime(value, delta));
-						}
+						for (const property of component.getAllProperties(propertyName))
+							shiftProperty(property, delta);
 					}
 				}
 			}
@@ -337,6 +463,256 @@ export function patchCalendarObject(
 			if (patch.start) updateTimeProperty(target, 'dtstart', patch.start);
 			if (patch.end) updateTimeProperty(target, 'dtend', patch.end);
 		}
+	}
+	return root.toString();
+}
+
+function convertSeriesDateType(
+	root: ICAL.Component,
+	master: ICAL.Component,
+	selected: ICAL.Component,
+	patch: { start?: string | null; end?: string | null }
+): void {
+	if (!patch.start || !patch.end)
+		throw new HttpError(
+			400,
+			'Changing all-day state requires both start and end'
+		);
+	const toDate = /^\d{4}-\d{2}-\d{2}$/.test(patch.start);
+	if (toDate !== /^\d{4}-\d{2}-\d{2}$/.test(patch.end))
+		throw new HttpError(400, 'Start and end must both be dates or date-times');
+	const oldStart = getValue(selected, 'dtstart');
+	if (!isTime(oldStart))
+		throw new HttpError(400, 'Recurring entry has no DTSTART');
+	const endName = master.name === 'vtodo' ? 'due' : 'dtend';
+	const oldEndValue = getValue(selected, endName);
+	const oldEnd = isTime(oldEndValue)
+		? oldEndValue
+		: durationEndForWrite(oldStart, selected);
+	const startProperty = getProperty(master, 'dtstart')!;
+	const configuredZone = startProperty.getParameter('tzid');
+	const zone =
+		/\[([^\]]+)\]$/.exec(patch.start)?.[1] ??
+		(typeof configuredZone === 'string' ? configuredZone : 'UTC');
+	const newStart = toDate
+		? Temporal.PlainDate.from(patch.start)
+		: Temporal.Instant.from(patch.start).toZonedDateTimeISO(zone);
+	let newEnd: CalendarDateTime = toDate
+		? Temporal.PlainDate.from(patch.end)
+		: Temporal.Instant.from(patch.end).toZonedDateTimeISO(zone);
+	if (
+		master.name === 'vtodo' &&
+		isTime(oldEndValue) &&
+		newEnd instanceof Temporal.PlainDate
+	)
+		newEnd = newEnd.subtract({ days: 1 });
+	const convert = (value: ICAL.Time, end = false): CalendarDateTime => {
+		const original = end ? oldEnd : oldStart;
+		const days = Temporal.PlainDate.from(value.toString().slice(0, 10)).since(
+			Temporal.PlainDate.from(original.toString().slice(0, 10))
+		).days;
+		return (end ? newEnd : newStart).add({ days });
+	};
+	const write = (property: ICAL.Property, values: CalendarDateTime[]) => {
+		property.resetType(toDate ? 'date' : 'date-time');
+		if (toDate || zone === 'UTC') property.removeParameter('tzid');
+		else property.setParameter('tzid', zone);
+		const times = values.map((value) =>
+			timeFromWire(value.toString(), property)
+		);
+		if (property.name === 'rdate' || property.name === 'exdate')
+			property.setValues(times);
+		else property.setValue(times[0]);
+	};
+	for (const entry of root
+		.getAllSubcomponents()
+		.filter(
+			(component) => getValue(component, 'uid') === getValue(master, 'uid')
+		)) {
+		const entryStart = getValue(entry, 'dtstart');
+		const entryEnd = getValue(entry, endName);
+		const convertedStart = isTime(entryStart) ? convert(entryStart) : null;
+		const convertedEnd = isTime(entryEnd)
+			? convert(entryEnd, true)
+			: isTime(entryStart)
+				? convert(durationEndForWrite(entryStart, entry), true)
+				: null;
+		for (const name of [
+			'dtstart',
+			'dtend',
+			'due',
+			'recurrence-id',
+			'rdate',
+			'exdate'
+		]) {
+			for (const property of entry.getAllProperties(name)) {
+				const values = property.getValues();
+				if (!values.every(isTime))
+					throw new HttpError(
+						400,
+						'Changing all-day state requires date or date-time recurrence values'
+					);
+				write(
+					property,
+					values.map((value) => convert(value, name === endName))
+				);
+			}
+		}
+		for (const property of entry.getAllProperties('rrule')) {
+			const rule = property.getFirstValue();
+			if (rule instanceof ICAL.Recur && rule.until) {
+				const until = convert(rule.until);
+				rule.until =
+					until instanceof Temporal.PlainDate
+						? ICAL.Time.fromDateString(until.toString())
+						: ICAL.Time.fromDateTimeString(
+								until.toInstant().toString({ smallestUnit: 'second' })
+							);
+				property.setValue(rule);
+			}
+		}
+		if (convertedStart && convertedEnd && entry.hasProperty('duration')) {
+			entry.updatePropertyWithValue(
+				'duration',
+				ICAL.Duration.fromSeconds(
+					durationSeconds(convertedStart.toString(), convertedEnd.toString())
+				)
+			);
+		} else if (convertedEnd && !entry.hasProperty(endName)) {
+			write(entry.addProperty(new ICAL.Property(endName)), [convertedEnd]);
+		}
+	}
+}
+
+function occurrenceAt(
+	master: ICAL.Component,
+	recurrenceId: string
+): ICAL.Component {
+	const startProperty = getProperty(master, 'dtstart');
+	if (!startProperty)
+		throw new HttpError(400, 'Recurring entry has no DTSTART');
+	const start = getValue(master, 'dtstart');
+	const occurrence = timeFromWire(recurrenceId, startProperty);
+	const selected = new ICAL.Component(
+		JSON.parse(JSON.stringify(master.toJSON())) as unknown[]
+	);
+	if (!isTime(start))
+		throw new HttpError(400, 'Recurring entry has no DTSTART');
+	const delta = occurrence.subtractDate(start).toSeconds() * 1000;
+	for (const name of ['dtstart', 'dtend', 'due']) {
+		const property = selected.getFirstProperty(name);
+		const value = property?.getFirstValue();
+		if (property && isTime(value)) property.setValue(shiftTime(value, delta));
+	}
+	if (master.name === 'vevent') {
+		for (const property of master.getAllProperties('rdate')) {
+			const period = property
+				.getValues()
+				.find(
+					(value) =>
+						value instanceof ICAL.Period &&
+						value.start.compare(occurrence) === 0
+				);
+			if (period instanceof ICAL.Period) {
+				selected.removeAllProperties('duration');
+				const end =
+					selected.getFirstProperty('dtend') ??
+					selected.addProperty(new ICAL.Property('dtend'));
+				end.setValue(period.getEnd());
+				const zone = property.getParameter('tzid');
+				if (typeof zone === 'string') end.setParameter('tzid', zone);
+				else end.removeParameter('tzid');
+			}
+		}
+	}
+	return selected;
+}
+
+function relativeSeriesTimes<
+	T extends { start?: string | null; end?: string | null }
+>(master: ICAL.Component, selected: ICAL.Component, patch: T): T {
+	const next = { ...patch };
+	for (const [field, name] of [
+		['start', 'dtstart'],
+		['end', master.name === 'vtodo' ? 'due' : 'dtend']
+	] as const) {
+		const value = patch[field];
+		let original = getValue(master, name);
+		let occurrence = getValue(selected, name);
+		const property =
+			getProperty(master, name) ?? getProperty(master, 'dtstart');
+		if (field === 'end' && !isTime(occurrence)) {
+			const selectedStart = getValue(selected, 'dtstart');
+			const masterStart = getValue(master, 'dtstart');
+			if (isTime(selectedStart))
+				occurrence = durationEndForWrite(selectedStart, selected);
+			if (isTime(masterStart))
+				original = durationEndForWrite(masterStart, master);
+		}
+		if (value && property && isTime(original) && isTime(occurrence)) {
+			const desired = timeFromWire(value, property);
+			if (master.name === 'vtodo' && field === 'end' && desired.isDate)
+				desired.adjust(-1, 0, 0, 0);
+			const shifted = original.clone();
+			shifted.addDuration(desired.subtractDate(occurrence));
+			next[field] = shifted.isDate
+				? shifted.toString()
+				: wireTime(shifted, property);
+			if (master.name === 'vtodo' && field === 'end' && shifted.isDate)
+				next[field] = Temporal.PlainDate.from(shifted.toString())
+					.add({ days: 1 })
+					.toString();
+		}
+	}
+	return next;
+}
+
+function durationEndForWrite(
+	start: ICAL.Time,
+	component: ICAL.Component
+): ICAL.Time {
+	const end = start.clone();
+	const duration = getValue(component, 'duration');
+	end.addDuration(
+		duration instanceof ICAL.Duration
+			? duration
+			: ICAL.Duration.fromSeconds(1800)
+	);
+	return end;
+}
+
+function wireTime(time: ICAL.Time, property: ICAL.Property): string {
+	const zone = property.getParameter('tzid');
+	return Temporal.PlainDateTime.from(time.toString().replace(/Z$/, ''))
+		.toZonedDateTime(typeof zone === 'string' ? zone : 'UTC')
+		.toString();
+}
+
+export function deleteCalendarSeries(
+	data: string,
+	uid: string,
+	scope: DeleteScope,
+	recurrenceId: string | null
+): string {
+	if (scope === 'occurrence') {
+		if (!recurrenceId)
+			throw new HttpError(400, 'Occurrence deletion requires an occurrence');
+		return deleteCalendarOccurrence(data, uid, recurrenceId);
+	}
+	const root = new ICAL.Component(ICAL.parse(data));
+	const targets = root
+		.getAllSubcomponents()
+		.filter((entry) => getValue(entry, 'uid') === uid);
+	const master = targets.find((entry) => !entry.hasProperty('recurrence-id'));
+	if (!master) throw new HttpError(404, 'Calendar item not found');
+	if (scope === 'series') {
+		for (const entry of targets) root.removeSubcomponent(entry);
+	} else {
+		if (!recurrenceId)
+			throw new HttpError(400, 'Future deletion requires an occurrence');
+		const start = getProperty(master, 'dtstart');
+		if (!start) throw new HttpError(400, 'Recurring entry has no DTSTART');
+		truncateRecurrence(root, master, timeFromWire(recurrenceId, start));
 	}
 	return root.toString();
 }
@@ -366,21 +742,85 @@ export function deleteCalendarOccurrence(
 	const startProperty = getProperty(master, 'dtstart');
 	if (!startProperty) throw new TypeError('Calendar object has no DTSTART');
 	const exdate = new ICAL.Property('exdate');
-	exdate.setValue(timeFromWire(recurrenceId, startProperty));
+	const occurrence = timeFromWire(recurrenceId, startProperty);
+	exdate.setValue(occurrence);
+	const zone = startProperty.getParameter('tzid');
+	if (!occurrence.isDate && typeof zone === 'string')
+		exdate.setParameter('tzid', zone);
 	master.addProperty(exdate);
 	return root.toString();
+}
+
+export function detachCalendarOccurrence(
+	data: string,
+	uid: string,
+	patch: Parameters<typeof patchCalendarObject>[2],
+	recurrenceId: string,
+	newUid: string
+): { series: string; standalone: string } {
+	if (patch.recurrenceRule !== undefined || patch.recurrence !== undefined)
+		throw new HttpError(400, 'Recurrence rules can only change for the series');
+	const root = new ICAL.Component(
+		ICAL.parse(
+			patchCalendarObject(data, uid, { scope: 'occurrence' }, recurrenceId)
+		)
+	);
+	const selected = root
+		.getAllSubcomponents()
+		.find(
+			(entry) =>
+				getValue(entry, 'uid') === uid &&
+				String(getValue(entry, 'recurrence-id')) === recurrenceId
+		);
+	if (!selected) throw new HttpError(404, 'Calendar occurrence not found');
+	for (const entry of [...root.getAllSubcomponents()])
+		if (entry.name === 'vevent' || entry.name === 'vtodo')
+			root.removeSubcomponent(entry);
+	for (const name of ['recurrence-id', 'rrule', 'rdate', 'exdate', 'exrule'])
+		selected.removeAllProperties(name);
+	selected.updatePropertyWithValue('uid', newUid);
+	selected.updatePropertyWithValue(
+		'dtstamp',
+		ICAL.Time.fromJSDate(new Date(), true)
+	);
+	root.addSubcomponent(selected);
+	return {
+		series: deleteCalendarOccurrence(data, uid, recurrenceId),
+		standalone: patchCalendarObject(root.toString(), newUid, patch)
+	};
 }
 
 export function createCalendarObject(
 	draft: Partial<CalendarItem> & { title: string; kind: 'event' | 'task' },
 	uid: string
 ): string {
+	if (draft.recurrenceRule?.custom)
+		throw new HttpError(
+			400,
+			'Custom recurrence can be preserved, but not newly authored'
+		);
+	const repeating = Boolean(
+		draft.recurrenceRule && draft.recurrenceRule.frequency !== 'none'
+	);
 	const undated = draft.kind === 'task' && !draft.start && !draft.end;
+	if (
+		draft.recurrenceRule &&
+		(draft.recurrenceRule.frequency !== 'none' ||
+			draft.recurrenceRule.custom) &&
+		undated
+	)
+		throw new HttpError(400, 'Recurring tasks require a start schedule');
 	if (!undated && (!draft.start || !draft.end))
 		throw new TypeError('Draft start and end are required');
 	const format = (value: CalendarDateTime): string => {
 		if (value instanceof Temporal.PlainDate)
 			return `${value.toString().replaceAll('-', '')}`;
+		if (repeating && value.timeZoneId !== 'UTC')
+			return value
+				.toPlainDateTime()
+				.toString({ smallestUnit: 'second' })
+				.replaceAll('-', '')
+				.replaceAll(':', '');
 		return value
 			.toInstant()
 			.toString({ smallestUnit: 'second' })
@@ -393,7 +833,12 @@ export function createCalendarObject(
 		const start = draft.start;
 		const end = draft.end;
 		const endName = draft.kind === 'task' ? 'DUE' : 'DTEND';
-		const dateParams = start instanceof Temporal.PlainDate ? ';VALUE=DATE' : '';
+		const dateParams =
+			start instanceof Temporal.PlainDate
+				? ';VALUE=DATE'
+				: repeating && start.timeZoneId !== 'UTC'
+					? `;TZID=${start.timeZoneId}`
+					: '';
 		const serializedEnd =
 			draft.kind === 'task' && end instanceof Temporal.PlainDate
 				? end.subtract({ days: 1 })
@@ -415,6 +860,11 @@ export function createCalendarObject(
 			.replaceAll(':', '')
 			.replace(/\.\d{3}/, '')}`,
 		...dateLines,
+		...(draft.recurrenceRule && draft.recurrenceRule.frequency !== 'none'
+			? [
+					`RRULE:${commonRule(draft.recurrenceRule, draft.start ?? undefined).toString()}`
+				]
+			: []),
 		`SUMMARY:${escapeText(draft.title)}`,
 		...(draft.location == null
 			? []

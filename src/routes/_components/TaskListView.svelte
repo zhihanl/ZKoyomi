@@ -2,6 +2,7 @@
 	import { Temporal } from 'temporal-polyfill';
 	import type { TaskViewName } from '../../params.js';
 	import type { CalendarItem } from '#lib/calendar/types.js';
+	import { isRecurring } from '#lib/calendar/recurrence.js';
 	import { getTaskContext } from '#lib/calendar/tasks/context.js';
 	import {
 		calendarSections,
@@ -109,6 +110,15 @@
 		historyRequest += 1;
 		completedOpen = false;
 		quickAddError = null;
+	});
+
+	$effect(() => {
+		void tasks.historyVersion;
+		older = [];
+		historyEnd = false;
+		historyLoading = false;
+		historyError = null;
+		historyRequest += 1;
 	});
 
 	function historyCursor(): CompletedCursor {
@@ -260,7 +270,7 @@
 				)}
 		>
 			<span class="task-title">{item.title || '(No title)'}</span>
-			{#if item.recurrence}
+			{#if isRecurring(item)}
 				<span class="task-repeat" title="Repeats" aria-label="Repeats">↻</span>
 			{/if}
 			<span class="task-meta">

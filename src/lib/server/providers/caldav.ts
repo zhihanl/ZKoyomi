@@ -5,9 +5,11 @@ import { Temporal } from 'temporal-polyfill';
 import type {
 	Calendar,
 	CalendarCapabilities,
-	CalendarItem
+	CalendarItem,
+	ItemDelete
 } from '../../calendar/types.js';
 import { decodeItemId } from '../../calendar/identity.js';
+import { detachesOccurrence } from '../../calendar/recurrence.js';
 import { HttpError, providerHttpError } from '../errors.js';
 import {
 	parseCalendarObject,
@@ -16,7 +18,8 @@ import {
 } from '../ical/parse.js';
 import {
 	createCalendarObject,
-	deleteCalendarOccurrence,
+	detachCalendarOccurrence,
+	deleteCalendarSeries,
 	patchCalendarObject
 } from '../ical/write.js';
 import { getSourceGeneration, type ServerSource } from '../sources.js';
@@ -47,7 +50,7 @@ const caldavCapabilities: CalendarCapabilities = {
 	location: 'read-write',
 	description: 'read-write',
 	timeZone: 'read-only',
-	recurrence: 'read-only',
+	recurrence: 'read-write',
 	reminders: 'unsupported',
 	availability: 'unsupported',
 	visibility: 'unsupported',
@@ -529,12 +532,26 @@ export async function patchCaldavItem(
 	);
 	if (normalized.readOnly) throw new HttpError(403, 'Calendar is read-only');
 	const object = await fetchObject(handle, calendar, locator.objectRef.href);
+	if (patch.etag && object.etag && patch.etag !== object.etag)
+		throw new HttpError(409, 'Item changed on provider', true);
+	if (patch.confirmRecurrenceChange && object.etag && !patch.etag)
+		throw new HttpError(
+			409,
+			'Reload the item before confirming a recurrence change',
+			true
+		);
 	const root = new ICAL.Component(ICAL.parse(String(object.data)));
 	const component = root.getAllSubcomponents().find((entry) => {
 		const uid = entry.getFirstPropertyValue('uid');
-		return uid === objectRef.uid;
+		return uid === objectRef.uid && !entry.hasProperty('recurrence-id');
 	});
 	if (!component) throw new HttpError(404, 'Calendar item not found');
+	if (
+		targetCalendar &&
+		((component.name === 'vevent' && !targetCalendar.supports.events) ||
+			(component.name === 'vtodo' && !targetCalendar.supports.tasks))
+	)
+		throw new HttpError(400, 'Target calendar does not support this item type');
 	if (patch.availability !== undefined)
 		assertEventFieldWritable(
 			normalized,
@@ -545,11 +562,6 @@ export async function patchCaldavItem(
 		throw new HttpError(
 			400,
 			'Time zone changes are not writable on CalDAV calendars'
-		);
-	if (patch.recurrence !== undefined || patch.recurrenceRule !== undefined)
-		throw new HttpError(
-			400,
-			'Recurrence changes are not writable on CalDAV calendars'
 		);
 	if (patch.reminders !== undefined)
 		throw new HttpError(400, 'Reminders are not writable on CalDAV calendars');
@@ -567,8 +579,104 @@ export async function patchCaldavItem(
 	if (patch.start === null || patch.end === null) {
 		if (component.name !== 'vtodo')
 			throw new HttpError(400, 'Only tasks can remove their dates');
-		if (component.hasProperty('rrule') || component.hasProperty('rdate'))
+		if (
+			(component.hasProperty('rrule') || component.hasProperty('rdate')) &&
+			!(locator.recurrenceId && detachesOccurrence(patch)) &&
+			patch.recurrenceRule !== null &&
+			patch.recurrence !== null
+		)
 			throw new HttpError(400, 'Recurring tasks cannot remove their dates');
+	}
+	if (locator.recurrenceId && detachesOccurrence(patch)) {
+		if (object.etag && !patch.etag)
+			throw new HttpError(
+				409,
+				'Reload the occurrence before detaching it',
+				true
+			);
+		const destination =
+			targetCalendar && targetCalendar.id !== normalized.id
+				? await findRemoteCalendar(source, targetCalendar.id)
+				: { calendar, normalized };
+		const uid = randomUUID();
+		const filename = `${uid}.ics`;
+		const href = new URL(filename, destination.calendar.url).toString();
+		const detached = detachCalendarOccurrence(
+			String(object.data),
+			objectRef.uid,
+			patch,
+			locator.recurrenceId,
+			uid
+		);
+		const [item] = parseWrittenObject(
+			detached.standalone,
+			destination.normalized,
+			source,
+			href,
+			null,
+			'0001-01-01T00:00:00Z',
+			'9999-12-31T23:59:59Z'
+		);
+		if (!item)
+			throw new HttpError(502, 'Unable to read the detached occurrence');
+		let created: Response;
+		try {
+			created = await handle.client.createCalendarObject({
+				calendar: destination.calendar,
+				iCalString: detached.standalone,
+				filename
+			});
+		} catch {
+			invalidateCaldav();
+			throw new HttpError(
+				502,
+				'Creating the independent copy could not be confirmed. The original occurrence was not excluded. Refresh before retrying.'
+			);
+		}
+		if (created.status >= 500) {
+			invalidateCaldav();
+			throw new HttpError(
+				502,
+				'Creating the independent copy could not be confirmed. The original occurrence was not excluded. Refresh before retrying.'
+			);
+		}
+		if (!created.ok) throw providerHttpError(created.status);
+		invalidateCaldav();
+		let response: Response;
+		try {
+			response = await handle.client.updateObject({
+				url: object.url,
+				data: detached.series,
+				etag: patch.etag ?? object.etag,
+				headers: object.etag ? { 'If-Match': object.etag } : undefined
+			});
+		} catch {
+			throw new HttpError(
+				502,
+				'An independent copy was created, but excluding the original occurrence could not be confirmed. Refresh before retrying.'
+			);
+		}
+		if (!response.ok) {
+			if (response.status >= 500)
+				throw new HttpError(
+					502,
+					'An independent copy was created, but excluding the original occurrence could not be confirmed. Refresh before retrying.'
+				);
+			try {
+				const cleanup = await handle.client.deleteObject({
+					url: href,
+					etag: created.headers.get('etag') ?? undefined
+				});
+				if (!cleanup.ok) throw providerHttpError(cleanup.status);
+			} catch {
+				throw new HttpError(
+					502,
+					'The occurrence could not be excluded, and its independent copy could not be removed. Refresh before retrying.'
+				);
+			}
+			throw providerHttpError(response.status);
+		}
+		return { ...item, etag: created.headers.get('etag') };
 	}
 	const updatedData = patchCalendarObject(
 		String(object.data),
@@ -577,15 +685,6 @@ export async function patchCaldavItem(
 		locator.recurrenceId
 	);
 	if (targetCalendar && targetCalendar.id !== normalized.id) {
-		if (
-			(component.name === 'vevent' && !targetCalendar.supports.events) ||
-			(component.name === 'vtodo' && !targetCalendar.supports.tasks)
-		) {
-			throw new HttpError(
-				400,
-				'Target calendar does not support this item type'
-			);
-		}
 		const destination = handle.calendars.find(
 			(entry) => stableId(source.id, entry.url) === targetCalendar.id
 		);
@@ -654,7 +753,8 @@ export async function patchCaldavItem(
 export async function deleteCaldavItem(
 	source: ServerSource,
 	id: string,
-	etag?: string | null
+	etag?: string | null,
+	options: ItemDelete = {}
 ): Promise<void> {
 	const locator = decodeItemId(id);
 	if (typeof locator.objectRef === 'string')
@@ -666,12 +766,27 @@ export async function deleteCaldavItem(
 	);
 	if (normalized.readOnly) throw new HttpError(403, 'Calendar is read-only');
 	const object = await fetchObject(handle, calendar, objectRef.href);
-	if (locator.recurrenceId) {
-		const updatedData = deleteCalendarOccurrence(
+	if (etag && object.etag && etag !== object.etag)
+		throw new HttpError(409, 'Item changed on provider', true);
+	if (options.scope || locator.recurrenceId) {
+		const updatedData = deleteCalendarSeries(
 			String(object.data),
 			objectRef.uid,
+			options.scope ?? 'occurrence',
 			locator.recurrenceId
 		);
+		const retained = new ICAL.Component(ICAL.parse(updatedData))
+			.getAllSubcomponents()
+			.some((entry) => entry.name === 'vevent' || entry.name === 'vtodo');
+		if (!retained) {
+			const response = await handle.client.deleteObject({
+				url: object.url,
+				etag: etag ?? object.etag,
+				headers: etag ? { 'If-Match': etag } : undefined
+			});
+			if (!response.ok) throw providerHttpError(response.status);
+			return;
+		}
 		const response = await handle.client.updateObject({
 			url: object.url,
 			data: updatedData,

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import ICAL from 'ical.js';
 import { google, type calendar_v3 } from 'googleapis';
 import { googleSession, googleCredentialError } from '../google-auth.js';
 import { sourceFingerprint } from '../source-repository.js';
@@ -9,16 +10,24 @@ import {
 	encodeSeriesId
 } from '../../calendar/identity.js';
 import { correctCalendarItem } from '../../calendar/item.js';
+import { detachesOccurrence } from '../../calendar/recurrence.js';
 import type {
 	Calendar as NormalizedCalendar,
 	CalendarCapabilities,
 	CalendarItem,
 	EventAvailability,
-	EventVisibility
+	EventVisibility,
+	ItemDelete
 } from '../../calendar/types.js';
 import { HttpError, providerHttpError } from '../errors.js';
 import { getSourceGeneration, type ServerSource } from '../sources.js';
 import type { ServerItemPatch } from '../validation.js';
+import {
+	commonRule,
+	replaceRecurrence,
+	truncateRecurrence
+} from '../ical/recurrence.js';
+import { patchCalendarObject } from '../ical/write.js';
 
 type GoogleCalendarApi = ReturnType<typeof google.calendar>;
 type GoogleEvent = calendar_v3.Schema$Event;
@@ -184,7 +193,7 @@ function googleRecurrenceRule(
 ): CalendarItem['recurrenceRule'] {
 	if (!value?.length) return null;
 	const rule = value.find((entry) => entry.startsWith('RRULE:'))?.slice(6);
-	if (!rule) return { frequency: 'none', custom: value.join(',') };
+	if (!rule) return { frequency: 'none', custom: value.join('\n') };
 	const parts = new Map(
 		rule.split(';').map((part) => {
 			const [key, val] = part.split('=');
@@ -193,7 +202,7 @@ function googleRecurrenceRule(
 	);
 	const frequency = parts.get('FREQ')?.toLowerCase();
 	if (!['daily', 'weekly', 'monthly', 'yearly'].includes(frequency ?? '')) {
-		return { frequency: 'none', custom: rule };
+		return { frequency: 'none', custom: value.join('\n') };
 	}
 	const interval = Number(parts.get('INTERVAL') ?? '1');
 	return {
@@ -204,8 +213,9 @@ function googleRecurrenceRule(
 		) ||
 		rule.includes('BY') ||
 		rule.includes('COUNT') ||
-		rule.includes('UNTIL')
-			? { custom: rule }
+		rule.includes('UNTIL') ||
+		value.length > 1
+			? { custom: value.join('\n') }
 			: {})
 	};
 }
@@ -213,7 +223,8 @@ function googleRecurrenceRule(
 function mapEvent(
 	event: GoogleEvent,
 	calendar: NormalizedCalendar,
-	calendarReadOnly: boolean
+	calendarReadOnly: boolean,
+	master?: GoogleEvent
 ): CalendarItem | null {
 	if (!event.id || event.status === 'cancelled') return null;
 	const allDay = Boolean(event.start?.date);
@@ -258,6 +269,8 @@ function mapEvent(
 		end: endValue,
 		readOnly: isReadOnly(event, calendarReadOnly),
 		etag: event.etag ?? null,
+		seriesEtag:
+			master?.etag ?? (event.recurrence?.length ? event.etag : undefined),
 		recurrence: recurring
 			? {
 					seriesId,
@@ -276,7 +289,9 @@ function mapEvent(
 			event.start?.timeZone ??
 			event.end?.timeZone ??
 			(start instanceof Temporal.ZonedDateTime ? start.timeZoneId : null),
-		recurrenceRule: googleRecurrenceRule(event.recurrence),
+		recurrenceRule: googleRecurrenceRule(
+			master?.recurrence ?? event.recurrence
+		),
 		reminders:
 			event.reminders?.useDefault === false
 				? (event.reminders.overrides ?? []).map((override) => ({
@@ -315,6 +330,26 @@ export async function fetchGoogleItems(
 	if (!current) throw new HttpError(404, 'Google calendar not found');
 	const session = await openSession(source);
 	const api = session.api;
+	const masters = new Map<string, Promise<GoogleEvent>>();
+	async function mapWithMaster(
+		event: GoogleEvent
+	): Promise<CalendarItem | null> {
+		let master: GoogleEvent | undefined;
+		if (event.recurringEventId && event.status !== 'cancelled') {
+			let pending = masters.get(event.recurringEventId);
+			if (!pending) {
+				pending = api.events
+					.get({
+						calendarId: current!.googleId,
+						eventId: event.recurringEventId
+					})
+					.then((response) => response.data);
+				masters.set(event.recurringEventId, pending);
+			}
+			master = await pending;
+		}
+		return mapEvent(event, calendar, current!.readOnly, master);
+	}
 	try {
 		const cached = syncStates.get(calendar.id);
 		let state = cached
@@ -367,14 +402,13 @@ export async function fetchGoogleItems(
 				syncStates.set(calendar.id, state);
 			else state = undefined;
 			if (!state) {
-				return (response.data.items ?? [])
-					.map((event) => mapEvent(event, calendar, current.readOnly))
-					.filter((item): item is CalendarItem => item !== null);
+				return (
+					await Promise.all((response.data.items ?? []).map(mapWithMaster))
+				).filter((item): item is CalendarItem => item !== null);
 			}
 		}
 		if (startedAt === currentGeneration()) syncStates.set(calendar.id, state);
-		return [...state.events.values()]
-			.map((event) => mapEvent(event, calendar, current.readOnly))
+		return (await Promise.all([...state.events.values()].map(mapWithMaster)))
 			.filter((item): item is CalendarItem => item !== null)
 			.filter((item) => itemOverlapsRange(item, from, to));
 	} catch (error) {
@@ -423,6 +457,180 @@ function googleDateTime(value: string): {
 		dateTime: dateTime.toString(),
 		timeZone
 	};
+}
+
+function checkGoogleVersion(
+	event: GoogleEvent,
+	expected?: string | null
+): void {
+	if (expected && event.etag && expected !== event.etag)
+		throw new HttpError(409, 'Item changed on provider', true);
+}
+
+function googleWireTime(value: calendar_v3.Schema$EventDateTime): string {
+	if (value.date) return value.date;
+	if (!value.dateTime) throw new HttpError(502, 'Google event has no date');
+	return Temporal.Instant.from(value.dateTime)
+		.toZonedDateTimeISO(value.timeZone ?? 'UTC')
+		.toString();
+}
+
+function googleCalendarObject(event: GoogleEvent): ICAL.Component {
+	const root = new ICAL.Component('vcalendar');
+	const entry = new ICAL.Component('vevent');
+	root.addSubcomponent(entry);
+	entry.addPropertyWithValue('uid', event.recurringEventId ?? event.id ?? '');
+	entry.addPropertyWithValue('x-google-id', event.id ?? '');
+	for (const [name, date] of [
+		['dtstart', event.start],
+		['dtend', event.end],
+		['recurrence-id', event.originalStartTime]
+	] as const) {
+		if (!date) continue;
+		const property = new ICAL.Property(name);
+		if (date.date) property.setValue(ICAL.Time.fromDateString(date.date));
+		else {
+			const wire = googleWireTime(date);
+			const time = Temporal.ZonedDateTime.from(wire);
+			property.setParameter('tzid', time.timeZoneId);
+			property.setValue(
+				ICAL.Time.fromDateTimeString(
+					time.toPlainDateTime().toString({ smallestUnit: 'second' }),
+					property
+				)
+			);
+		}
+		entry.addProperty(property);
+	}
+	for (const line of event.recurrence ?? [])
+		entry.addProperty(ICAL.Property.fromString(line));
+	return root;
+}
+
+function googleRecurrenceLines(master: ICAL.Component): string[] {
+	return ['rrule', 'rdate', 'exdate'].flatMap((name) =>
+		master.getAllProperties(name).map((property) => property.toICALString())
+	);
+}
+
+function googleSeriesTimes(
+	master: GoogleEvent,
+	selected: GoogleEvent,
+	patch: ServerItemPatch
+): GoogleEvent {
+	if (!selected.recurringEventId) {
+		const start = patch.start ? googleDateTime(patch.start) : master.start;
+		let end = patch.end ? googleDateTime(patch.end) : master.end;
+		if (patch.start && !patch.end && master.start && master.end) {
+			if (master.start.date && master.end.date && start?.date)
+				end = {
+					date: Temporal.PlainDate.from(start.date)
+						.add({
+							days: Temporal.PlainDate.from(master.end.date).since(
+								Temporal.PlainDate.from(master.start.date)
+							).days
+						})
+						.toString()
+				};
+			else if (master.start.dateTime && master.end.dateTime && start?.dateTime)
+				end = {
+					dateTime: new Date(
+						Temporal.Instant.from(start.dateTime).epochMilliseconds +
+							Temporal.Instant.from(master.end.dateTime).epochMilliseconds -
+							Temporal.Instant.from(master.start.dateTime).epochMilliseconds
+					).toISOString()
+				};
+		}
+		return { start, end };
+	}
+	const root = googleCalendarObject(master);
+	const selectedEntry = selected.recurringEventId
+		? googleCalendarObject(selected).getFirstSubcomponent('vevent')
+		: null;
+	if (selectedEntry) root.addSubcomponent(selectedEntry);
+	const original = selectedEntry?.getFirstPropertyValue('recurrence-id');
+	const data = patchCalendarObject(
+		root.toString(),
+		master.id ?? '',
+		{
+			scope: 'series',
+			start: patch.start,
+			end: patch.end
+		},
+		original instanceof ICAL.Time ? original.toString() : null
+	);
+	const entry = new ICAL.Component(ICAL.parse(data)).getFirstSubcomponent(
+		'vevent'
+	)!;
+	const result: GoogleEvent = {};
+	if (master.recurrence?.some((line) => /^(RDATE|EXDATE)|UNTIL=/.test(line)))
+		result.recurrence = googleRecurrenceLines(entry);
+	for (const [name, field] of [
+		['dtstart', 'start'],
+		['dtend', 'end']
+	] as const) {
+		const property = entry.getFirstProperty(name);
+		const value = property?.getFirstValue();
+		if (!(value instanceof ICAL.Time))
+			throw new HttpError(502, 'Google event has invalid dates');
+		const zone = property?.getParameter('tzid');
+		result[field] = value.isDate
+			? { date: value.toString() }
+			: googleDateTime(
+					Temporal.PlainDateTime.from(value.toString().replace(/Z$/, ''))
+						.toZonedDateTime(typeof zone === 'string' ? zone : 'UTC')
+						.toString()
+				);
+	}
+	return result;
+}
+
+async function googleExceptions(
+	api: GoogleCalendarApi,
+	calendarId: string,
+	seriesId: string
+): Promise<GoogleEvent[]> {
+	const result: GoogleEvent[] = [];
+	let pageToken: string | undefined;
+	do {
+		const response = await api.events.list({
+			calendarId,
+			singleEvents: false,
+			showDeleted: false,
+			maxResults: 2500,
+			pageToken
+		});
+		result.push(
+			...(response.data.items ?? []).filter(
+				(event) =>
+					event.recurringEventId === seriesId && event.status !== 'cancelled'
+			)
+		);
+		pageToken = response.data.nextPageToken ?? undefined;
+	} while (pageToken);
+	return result;
+}
+
+async function deleteGoogleExceptions(
+	api: GoogleCalendarApi,
+	calendarId: string,
+	exceptions: GoogleEvent[]
+): Promise<void> {
+	for (const event of exceptions) {
+		if (!event.id)
+			throw new HttpError(502, 'Google exception has no identifier');
+		try {
+			await api.events.delete(
+				{ calendarId, eventId: event.id, sendUpdates: 'none' },
+				event.etag ? { headers: { 'If-Match': event.etag } } : {}
+			);
+		} catch (error) {
+			throw new HttpError(
+				502,
+				`The series was changed, but an occurrence could not be removed. Refresh and retry. ${error instanceof Error ? error.message : 'Google request failed'}`
+			);
+		}
+	}
 }
 
 async function findOccurrenceId(
@@ -482,11 +690,65 @@ export async function patchGoogleItem(
 		const current = (
 			await api.events.get({ calendarId: reference.googleId, eventId })
 		).data;
+		let selected = current;
+		if (patch.scope === 'series' && locator.recurrenceId) {
+			const selectedId = await findOccurrenceId(
+				api,
+				reference.googleId,
+				locator.objectRef,
+				locator.recurrenceId
+			);
+			selected = (
+				await api.events.get({
+					calendarId: reference.googleId,
+					eventId: selectedId
+				})
+			).data;
+			checkGoogleVersion(selected, patch.etag);
+			if (current.etag && !patch.seriesEtag)
+				throw new HttpError(409, 'Reload the series before editing it', true);
+			checkGoogleVersion(current, patch.seriesEtag);
+		} else checkGoogleVersion(current, patch.etag);
+		const detach = Boolean(locator.recurrenceId && detachesOccurrence(patch));
+		if (detach) {
+			if (current.etag && !patch.etag)
+				throw new HttpError(
+					409,
+					'Reload the occurrence before detaching it',
+					true
+				);
+			const master = (
+				await api.events.get({
+					calendarId: reference.googleId,
+					eventId: locator.objectRef
+				})
+			).data;
+			if (master.etag && !patch.seriesEtag)
+				throw new HttpError(
+					409,
+					'Reload the series before detaching an occurrence',
+					true
+				);
+			checkGoogleVersion(master, patch.seriesEtag);
+		}
+		if (
+			patch.confirmRecurrenceChange &&
+			current.etag &&
+			!(locator.recurrenceId ? patch.seriesEtag : patch.etag)
+		)
+			throw new HttpError(
+				409,
+				'Reload the series before confirming a recurrence change',
+				true
+			);
 		if (isReadOnly(current, reference.readOnly)) {
 			throw new HttpError(403, 'Calendar item is read-only');
 		}
 		let destination = reference;
-		let ifMatch = patch.etag;
+		let ifMatch =
+			patch.scope === 'series' && locator.recurrenceId
+				? patch.seriesEtag
+				: patch.etag;
 		if (targetCalendar && targetCalendar.id !== reference.calendar.id) {
 			const target = calendarRefs.get(targetCalendar.id);
 			if (!target || target.sourceId !== source.id) {
@@ -505,7 +767,7 @@ export async function patchGoogleItem(
 					destination: target.googleId,
 					sendUpdates: 'none'
 				},
-				patch.etag ? { headers: { 'If-Match': patch.etag } } : {}
+				ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
 			);
 			destination = target;
 			eventId = moved.data.id ?? eventId;
@@ -518,43 +780,22 @@ export async function patchGoogleItem(
 			);
 		}
 		let requestBody: GoogleEvent = {};
-		if (patch.scope === 'series' && patch.start) {
+		let pendingExceptionDeletes: GoogleEvent[] = [];
+		if (patch.scope === 'series' && (patch.start || patch.end)) {
 			const oldStart = current.start?.dateTime ?? current.start?.date;
 			const oldEnd = current.end?.dateTime ?? current.end?.date;
 			if (!oldStart || !oldEnd)
 				throw new HttpError(400, 'Google event has no start or end');
 			const isDate = Boolean(current.start?.date);
-			const newIsDate = /^\d{4}-\d{2}-\d{2}$/.test(patch.start);
+			const effectiveStart = patch.start ?? googleWireTime(current.start!);
+			const newIsDate = /^\d{4}-\d{2}-\d{2}$/.test(effectiveStart);
 			if (isDate !== newIsDate && !patch.end) {
 				throw new HttpError(
 					400,
 					'Changing all-day state requires both start and end'
 				);
 			}
-			const newStart = googleDateTime(patch.start);
-			const delta =
-				isDate && newIsDate
-					? Temporal.PlainDate.from(patch.start).since(
-							Temporal.PlainDate.from(oldStart)
-						).days
-					: !isDate && !newIsDate
-						? Temporal.Instant.from(patch.start).epochMilliseconds -
-							Temporal.Instant.from(oldStart).epochMilliseconds
-						: 0;
-			const newEnd = patch.end
-				? googleDateTime(patch.end)
-				: newIsDate
-					? {
-							date: Temporal.PlainDate.from(oldEnd)
-								.add({ days: delta })
-								.toString()
-						}
-					: {
-							dateTime: new Date(
-								new Date(oldEnd).getTime() + delta
-							).toISOString()
-						};
-			requestBody = { start: newStart, end: newEnd };
+			requestBody = googleSeriesTimes(current, selected, patch);
 		}
 		if (patch.title !== undefined) requestBody.summary = patch.title;
 		if (patch.location !== undefined)
@@ -585,22 +826,48 @@ export async function patchGoogleItem(
 			}
 		}
 		if (patch.recurrence !== undefined || patch.recurrenceRule !== undefined) {
+			if (patch.scope !== 'series')
+				throw new HttpError(
+					400,
+					'Recurrence rules can only change for the series'
+				);
 			const rule =
 				patch.recurrenceRule !== undefined
 					? patch.recurrenceRule
 					: patch.recurrence;
-			requestBody.recurrence =
-				rule === null || rule?.frequency === 'none'
-					? []
-					: rule?.custom
-						? [
-								rule.custom.startsWith('RRULE:')
-									? rule.custom
-									: `RRULE:${rule.custom}`
-							]
-						: [
-								`RRULE:FREQ=${rule!.frequency.toUpperCase()}${rule!.interval && rule!.interval !== 1 ? `;INTERVAL=${rule!.interval}` : ''}`
-							];
+			const root = googleCalendarObject(current);
+			const master = root.getFirstSubcomponent('vevent')!;
+			const exceptions = current.recurrence?.length
+				? await googleExceptions(api, reference.googleId, locator.objectRef)
+				: [];
+			for (const exception of exceptions)
+				root.addSubcomponent(
+					googleCalendarObject(exception).getFirstSubcomponent('vevent')!
+				);
+			if (
+				replaceRecurrence(
+					root,
+					master,
+					rule ?? null,
+					patch.confirmRecurrenceChange
+				)
+			) {
+				requestBody.recurrence = googleRecurrenceLines(master);
+				// Removed overrides are reconciled after the conditional master write.
+				pendingExceptionDeletes = exceptions.filter(
+					(event) =>
+						!root
+							.getAllSubcomponents('vevent')
+							.some(
+								(entry) =>
+									entry.getFirstPropertyValue('x-google-id') === event.id
+							)
+				);
+				if ((!rule || rule.frequency === 'none') && locator.recurrenceId) {
+					requestBody.start = selected.start;
+					requestBody.end = selected.end;
+				}
+			}
 		}
 		if (patch.reminders !== undefined) {
 			requestBody.reminders =
@@ -627,8 +894,8 @@ export async function patchGoogleItem(
 				optional: participant.optional
 			}));
 		}
-		if (patch.start && patch.scope !== 'series') {
-			requestBody.start = googleDateTime(patch.start);
+		if (patch.scope !== 'series') {
+			if (patch.start) requestBody.start = googleDateTime(patch.start);
 			if (patch.end) requestBody.end = googleDateTime(patch.end);
 		}
 		if (
@@ -651,6 +918,91 @@ export async function patchGoogleItem(
 			if (!mapped) throw new HttpError(502, 'Google returned an invalid event');
 			return mapped;
 		}
+		if (detach) {
+			const copyId = randomUUID().replaceAll('-', '');
+			let copy: { data: GoogleEvent };
+			try {
+				copy = await api.events.insert({
+					calendarId: destination.googleId,
+					conferenceDataVersion: 1,
+					supportsAttachments: true,
+					sendUpdates: patch.notifyParticipants ? 'all' : 'none',
+					requestBody: {
+						id: copyId,
+						summary: current.summary,
+						description: current.description,
+						location: current.location,
+						start: current.start,
+						end: current.end,
+						colorId: current.colorId,
+						transparency: current.transparency,
+						visibility: current.visibility,
+						reminders: current.reminders,
+						attendees: current.attendees,
+						attachments: current.attachments,
+						conferenceData: current.conferenceData,
+						extendedProperties: current.extendedProperties,
+						guestsCanInviteOthers: current.guestsCanInviteOthers,
+						guestsCanModify: current.guestsCanModify,
+						guestsCanSeeOtherGuests: current.guestsCanSeeOtherGuests,
+						...requestBody
+					}
+				});
+			} catch (error) {
+				syncStates.delete(destination.calendar.id);
+				const status = (error as { code?: number }).code;
+				if (status && status < 500) throw error;
+				throw new HttpError(
+					502,
+					'Creating the independent copy could not be confirmed. The original occurrence was not excluded. Refresh before retrying.'
+				);
+			}
+			syncStates.delete(destination.calendar.id);
+			const mapped = mapEvent(
+				copy.data,
+				destination.calendar,
+				destination.readOnly
+			);
+			if (!mapped)
+				throw new HttpError(
+					502,
+					'An independent copy was created, but Google returned an invalid event. Refresh before retrying.'
+				);
+			try {
+				await api.events.delete(
+					{
+						calendarId: reference.googleId,
+						eventId,
+						sendUpdates: patch.notifyParticipants ? 'all' : 'none'
+					},
+					ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
+				);
+			} catch (error) {
+				const status = (error as { code?: number }).code;
+				if (!status || status >= 500)
+					throw new HttpError(
+						502,
+						'An independent copy was created, but excluding the original occurrence could not be confirmed. Refresh before retrying.'
+					);
+				try {
+					await api.events.delete(
+						{
+							calendarId: destination.googleId,
+							eventId: copyId,
+							sendUpdates: 'none'
+						},
+						copy.data.etag ? { headers: { 'If-Match': copy.data.etag } } : {}
+					);
+				} catch {
+					throw new HttpError(
+						502,
+						'The occurrence could not be excluded, and its independent copy could not be removed. Refresh before retrying.'
+					);
+				}
+				throw providerHttpError(status);
+			}
+			return mapped;
+		}
 		const response = await api.events.patch(
 			{
 				calendarId: destination.googleId,
@@ -660,6 +1012,13 @@ export async function patchGoogleItem(
 			},
 			ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
 		);
+		syncStates.delete(destination.calendar.id);
+		await deleteGoogleExceptions(
+			api,
+			destination.googleId,
+			pendingExceptionDeletes
+		);
+		syncStates.delete(destination.calendar.id);
 		const mapped = mapEvent(
 			response.data,
 			destination.calendar,
@@ -682,7 +1041,8 @@ export async function patchGoogleItem(
 export async function deleteGoogleItem(
 	source: ServerSource,
 	id: string,
-	etag?: string | null
+	etag?: string | null,
+	options: ItemDelete = {}
 ): Promise<void> {
 	currentGeneration();
 	const locator = decodeItemId(id);
@@ -695,17 +1055,102 @@ export async function deleteGoogleItem(
 	const session = await openSession(source);
 	const api = session.api;
 	try {
-		const eventId = await findOccurrenceId(
+		const selectedId = await findOccurrenceId(
 			api,
 			reference.googleId,
 			locator.objectRef,
 			locator.recurrenceId
 		);
+		const scope =
+			options.scope ?? (locator.recurrenceId ? 'occurrence' : 'series');
+		const eventId = scope === 'occurrence' ? selectedId : locator.objectRef;
+		let ifMatch = etag;
+		if (scope !== 'occurrence' && locator.recurrenceId) {
+			const selected = (
+				await api.events.get({
+					calendarId: reference.googleId,
+					eventId: selectedId
+				})
+			).data;
+			checkGoogleVersion(selected, etag);
+			ifMatch = options.seriesEtag;
+		}
+		if (options.scope) {
+			const current = (
+				await api.events.get({ calendarId: reference.googleId, eventId })
+			).data;
+			if (isReadOnly(current, reference.readOnly))
+				throw new HttpError(403, 'Calendar item is read-only');
+			if (
+				scope !== 'occurrence' &&
+				locator.recurrenceId &&
+				current.etag &&
+				!ifMatch
+			)
+				throw new HttpError(409, 'Reload the series before deleting it', true);
+			checkGoogleVersion(current, ifMatch);
+			if (scope === 'future') {
+				if (!locator.recurrenceId)
+					throw new HttpError(400, 'Future deletion requires an occurrence');
+				const root = googleCalendarObject(current);
+				const master = root.getFirstSubcomponent('vevent')!;
+				const exceptions = await googleExceptions(
+					api,
+					reference.googleId,
+					locator.objectRef
+				);
+				for (const exception of exceptions)
+					root.addSubcomponent(
+						googleCalendarObject(exception).getFirstSubcomponent('vevent')!
+					);
+				const start = master.getFirstProperty('dtstart')!;
+				const cutoff = /^\d{4}-\d{2}-\d{2}$/.test(locator.recurrenceId)
+					? ICAL.Time.fromDateString(locator.recurrenceId)
+					: ICAL.Time.fromDateTimeString(
+							Temporal.Instant.from(locator.recurrenceId)
+								.toZonedDateTimeISO(
+									typeof start.getParameter('tzid') === 'string'
+										? String(start.getParameter('tzid'))
+										: 'UTC'
+								)
+								.toPlainDateTime()
+								.toString({ smallestUnit: 'second' }),
+							start
+						);
+				truncateRecurrence(root, master, cutoff);
+				if (master.getFirstPropertyValue('status') !== 'CANCELLED') {
+					await api.events.patch(
+						{
+							calendarId: reference.googleId,
+							eventId,
+							requestBody: { recurrence: googleRecurrenceLines(master) },
+							sendUpdates: 'none'
+						},
+						ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
+					);
+					syncStates.delete(reference.calendar.id);
+					const removed = exceptions.filter(
+						(event) =>
+							!root
+								.getAllSubcomponents('vevent')
+								.some(
+									(entry) =>
+										entry.getFirstPropertyValue('x-google-id') === event.id
+								)
+					);
+					await deleteGoogleExceptions(api, reference.googleId, removed);
+					syncStates.delete(reference.calendar.id);
+					return;
+				}
+			}
+		}
 		await api.events.delete(
-			{ calendarId: reference.googleId, eventId },
-			etag ? { headers: { 'If-Match': etag } } : {}
+			{ calendarId: reference.googleId, eventId, sendUpdates: 'none' },
+			ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
 		);
+		syncStates.delete(reference.calendar.id);
 	} catch (error) {
+		if (error instanceof HttpError) throw error;
 		const status = (error as { code?: number }).code;
 		const credentialError = googleCredentialError(error);
 		if (credentialError) throw credentialError;
@@ -722,6 +1167,11 @@ export async function createGoogleItem(
 	draft: Partial<CalendarItem> & { title: string; kind: 'event' | 'task' }
 ): Promise<CalendarItem> {
 	currentGeneration();
+	if (draft.recurrenceRule?.custom)
+		throw new HttpError(
+			400,
+			'Custom recurrence can be preserved, but not newly authored'
+		);
 	if (draft.kind !== 'event')
 		throw new HttpError(400, 'Google Calendar does not support tasks');
 	if (!calendarRefs.has(calendarId)) await listGoogleCalendars(source);
@@ -773,11 +1223,7 @@ export async function createGoogleItem(
 								draft.recurrenceRule.frequency === 'none'
 									? []
 									: [
-											draft.recurrenceRule.custom
-												? draft.recurrenceRule.custom.startsWith('RRULE:')
-													? draft.recurrenceRule.custom
-													: `RRULE:${draft.recurrenceRule.custom}`
-												: `RRULE:FREQ=${draft.recurrenceRule.frequency.toUpperCase()}${draft.recurrenceRule.interval && draft.recurrenceRule.interval !== 1 ? `;INTERVAL=${draft.recurrenceRule.interval}` : ''}`
+											`RRULE:${commonRule(draft.recurrenceRule, draft.start, draft.timeZone ?? undefined).toString()}`
 										]
 						}
 					: {}),

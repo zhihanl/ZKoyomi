@@ -1,5 +1,11 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import {
+		editableRecurrence,
+		isRecurring,
+		recurrenceSummary
+	} from '#lib/calendar/recurrence.js';
+	import RepeatMenu from './RepeatMenu.svelte';
 	import type {
 		Calendar,
 		CalendarItem,
@@ -96,6 +102,14 @@
 
 	const selectedCalendar = $derived(
 		calendars.find((calendar) => calendar.id === editorCalendarId) ?? null
+	);
+	const completingOccurrence = $derived(
+		Boolean(
+			selectedItem?.task &&
+			selectedItem.task.status !== 'COMPLETED' &&
+			editorCompleted &&
+			isRecurring(selectedItem)
+		)
 	);
 	const timeZones = $derived(
 		[
@@ -219,6 +233,7 @@
 		const onPointerDown = (event: PointerEvent) => {
 			if (
 				event.target instanceof Node &&
+				!(event.target instanceof Element && event.target.closest('dialog')) &&
 				!panelElement?.contains(event.target)
 			) {
 				onClose();
@@ -395,38 +410,29 @@
 						</select>
 					</label>
 				{/if}
+				{#if !completingOccurrence && ((selectedItem && isRecurring(selectedItem)) || (editorRecurrence && (editorRecurrence.frequency !== 'none' || editorRecurrence.custom)))}
+					<p class="field-row recurrence-summary">
+						<span aria-hidden="true">↻</span>
+						{recurrenceSummary(
+							editableRecurrence(editorRecurrence, editorTimeZone) ??
+								editorRecurrence
+						)}
+					</p>
+				{/if}
 				{#if selectedCalendar?.capabilities?.recurrence === 'read-write'}
-					<label class="field-row">
+					<div class="field-row">
 						<span class="field-icon" aria-hidden="true">↻</span>
 						<span class="visually-hidden">Repeat</span>
-						<select
-							aria-label="Repeat"
-							value={editorRecurrence?.custom
-								? 'custom'
-								: (editorRecurrence?.frequency ?? 'none')}
-							onchange={(event) =>
-								onRecurrenceChange(
-									event.currentTarget.value === 'none'
-										? null
-										: event.currentTarget.value === 'custom'
-											? editorRecurrence
-											: {
-													frequency: event.currentTarget
-														.value as RecurrenceRule['frequency']
-												}
-								)}
-							disabled={selectedItem?.readOnly ?? false}
-						>
-							<option value="none">Does not repeat</option>
-							<option value="daily">Daily</option>
-							<option value="weekly">Weekly</option>
-							<option value="monthly">Monthly</option>
-							<option value="yearly">Yearly</option>
-							{#if editorRecurrence?.custom}
-								<option value="custom">Custom (preserved)</option>
-							{/if}
-						</select>
-					</label>
+						<RepeatMenu
+							value={completingOccurrence ? null : editorRecurrence}
+							start={editorStart}
+							timeZone={editorTimeZone}
+							onChange={onRecurrenceChange}
+							disabled={(selectedItem?.readOnly ?? false) ||
+								completingOccurrence ||
+								(editorKind === 'task' && editorNoDate)}
+						/>
+					</div>
 				{/if}
 				{#if editorKind === 'task' && (selectedItem?.task || !selectedItem)}
 					<label class="field-row checkbox-row">
@@ -434,12 +440,21 @@
 						<input
 							type="checkbox"
 							checked={editorCompleted}
+							aria-describedby={completingOccurrence
+								? 'completion-hint'
+								: undefined}
 							onchange={(event) =>
 								onCompletedChange(event.currentTarget.checked)}
 							disabled={selectedItem?.readOnly ?? false}
 						/>
 						<span>Completed</span>
 					</label>
+					{#if completingOccurrence}
+						<p id="completion-hint" class="completion-hint">
+							On save, this becomes an independent completed task. Other edits
+							apply only to this task, not the series.
+						</p>
+					{/if}
 				{/if}
 			</section>
 
@@ -765,6 +780,14 @@
 
 	.checkbox-row input {
 		accent-color: var(--accent);
+	}
+
+	.completion-hint {
+		margin: 4px 0;
+		padding-left: 29px;
+		color: var(--text-muted);
+		font-size: 12px;
+		line-height: 1.4;
 	}
 
 	.inline-error {
