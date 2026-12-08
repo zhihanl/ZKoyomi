@@ -340,7 +340,14 @@ test('switches between the grid and addressable task views', async ({
 	).toBeVisible();
 	await page.getByLabel('Calendar view').selectOption('day');
 	await page.getByRole('button', { name: 'Next range' }).click();
-	await page.getByRole('button', { name: 'Zoom in' }).click();
+	await page.locator('.time-scroll').dispatchEvent('wheel', {
+		deltaY: -200,
+		ctrlKey: true,
+		cancelable: true
+	});
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('zkoyomi.pxPerMin')))
+		.not.toBeNull();
 	await calendars
 		.getByRole('checkbox', { name: 'Work', exact: true })
 		.uncheck();
@@ -349,9 +356,8 @@ test('switches between the grid and addressable task views', async ({
 	});
 	const heading = await page.locator('.toolbar h1').innerText();
 	const zoom = await page
-		.locator('.zoom-controls, [aria-label="Calendar zoom"]')
-		.first()
-		.innerText();
+		.locator('.time-grid')
+		.evaluate((element) => element.style.getPropertyValue('--px-per-min'));
 
 	const tasksLink = calendars.getByRole('link', { name: 'Tasks', exact: true });
 	await tasksLink.focus();
@@ -404,9 +410,7 @@ test('switches between the grid and addressable task views', async ({
 	await expect(page).toHaveURL(/\/$/);
 	await expect(page.locator('.toolbar h1')).toHaveText(heading);
 	await expect(page.getByLabel('Calendar view')).toHaveValue('day');
-	await expect(
-		page.locator('.zoom-controls, [aria-label="Calendar zoom"]').first()
-	).toHaveText(zoom);
+	await expect(page.locator('.time-grid')).toHaveCSS('--px-per-min', zoom);
 	await expect(
 		calendars.getByRole('checkbox', { name: 'Work', exact: true })
 	).not.toBeChecked();
@@ -771,9 +775,18 @@ test('reflects grid changes in task views and retries a failed load', async ({
 	await expect(
 		page.getByRole('checkbox', { name: 'Complete Submit report' })
 	).toBeChecked();
+	await page.getByRole('checkbox', { name: 'Complete Water plants' }).click();
+	await expect(
+		page.getByRole('checkbox', { name: 'Complete Water plants' })
+	).toBeChecked();
+	await expect(
+		page.getByRole('complementary', { name: 'Entry editor' })
+	).toHaveCount(0);
 	await page.getByRole('link', { name: 'Tasks', exact: true }).click();
 	await expect(
-		rowTitles(page, /^Today · /).filter({ hasText: 'Submit report' })
+		rowTitles(page, /^Today · /).filter({
+			hasText: /Submit report|Water plants/
+		})
 	).toHaveCount(0);
 	await page.getByRole('button', { name: /^Completed/ }).click();
 	await expect(

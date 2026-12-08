@@ -131,6 +131,8 @@
 		start: string;
 		end: string;
 	} | null>(null);
+	/** Schedule of the item being edited when it was opened. */
+	let editorOriginalSchedule = $state<string | null>(null);
 	let editorAllDay = $state(false);
 	let editorNoDate = $state(false);
 	let editorCalendarId = $state('');
@@ -628,6 +630,7 @@
 		editorError = null;
 		editorOpen = true;
 		updateEditorPreview();
+		editorOriginalSchedule = scheduleKey(editorPreview);
 	}
 
 	function openTask(item: CalendarItem, anchor: HTMLElement): void {
@@ -787,8 +790,33 @@
 		updateEditorPreview();
 	}
 
+	function scheduleKey(
+		preview: {
+			calendarId: string;
+			allDay: boolean;
+			start: string;
+			end: string;
+		} | null
+	): string | null {
+		if (!preview) return null;
+		return [
+			preview.calendarId,
+			preview.allDay,
+			preview.start,
+			preview.end
+		].join('|');
+	}
+
+	/** An existing item only needs a ghost once its schedule or calendar moves. */
+	function draftGhostVisible(): boolean {
+		return (
+			!selectedItem || scheduleKey(editorPreview) !== editorOriginalSchedule
+		);
+	}
+
 	function draftAllDayGeometry() {
-		if (!editorOpen || !editorPreview?.allDay) return null;
+		if (!editorOpen || !editorPreview?.allDay || !draftGhostVisible())
+			return null;
 		try {
 			const visibleStart = visibleRange.start.toPlainDate();
 			const start = Temporal.PlainDate.from(editorPreview.start);
@@ -806,7 +834,13 @@
 	}
 
 	function draftTimedGeometry(date: PlainDate) {
-		if (!editorOpen || !editorPreview || editorPreview.allDay) return null;
+		if (
+			!editorOpen ||
+			!editorPreview ||
+			editorPreview.allDay ||
+			!draftGhostVisible()
+		)
+			return null;
 		try {
 			const start = Temporal.PlainDateTime.from(editorPreview.start)
 				.toZonedDateTime(editorTimeZone)
@@ -1360,17 +1394,6 @@
 		}
 	}
 
-	function setPxPerMin(value: number): void {
-		pxPerMin = Math.min(4, Math.max(0.5, value));
-		gridRoot?.style.setProperty('--px-per-min', String(pxPerMin));
-		try {
-			localStorage.setItem('zkoyomi.pxPerMin', String(pxPerMin));
-		} catch (error) {
-			itemState.notice =
-				error instanceof Error ? error.message : 'Could not save calendar zoom';
-		}
-	}
-
 	function handleZoomWheel(event: WheelEvent): void {
 		if (
 			(!event.ctrlKey && !event.metaKey) ||
@@ -1707,7 +1730,12 @@
 		for (const effect of effects) {
 			if (effect.type === 'click') {
 				if (effect.gesture.target.kind !== 'empty') {
+					const { x, y } = effect.gesture.start;
 					openItem(itemById(effect.gesture.target.itemId));
+					editorAnchor =
+						document
+							.elementFromPoint(x, y)
+							?.closest<HTMLElement>('[data-item-id]') ?? null;
 				} else {
 					const position = pointerPositionAt(effect.gesture.start);
 					if (position) {
@@ -2106,6 +2134,19 @@
 	/>
 </svelte:head>
 
+{#snippet taskCheck(item: CalendarItem)}
+	{#if item.kind === 'task' && !item.readOnly}
+		<input
+			class="task-check"
+			type="checkbox"
+			checked={item.task?.status === 'COMPLETED'}
+			aria-label={`Complete ${item.title}`}
+			onclick={(event) => event.stopPropagation()}
+			onchange={(event) => void toggleTaskCompletion(item, event)}
+		/>
+	{/if}
+{/snippet}
+
 <main class="calendar-app" class:sidebar-open={sidebarOpen}>
 	<div id="calendar-sidebar" class="sidebar-shell" hidden={!sidebarOpen}>
 		<CalendarSidebar
@@ -2201,13 +2242,21 @@
 						style={`--calendar-color:${calendarColor(item.calendarId)}; grid-column:${bar.startDayIndex + 2} / ${bar.endDayIndex + 2}; grid-row:${bar.row + 1};`}
 						onclick={(event) => openItem(item, event)}
 						title={item.title}
+						aria-label={[
+							bar.continuesLeft && 'Continues before visible range',
+							item.title || '(No title)',
+							bar.continuesRight && 'Continues after visible range'
+						]
+							.filter(Boolean)
+							.join(' ')}
 					>
 						{#if bar.continuesLeft}<span
 								aria-label="Continues before visible range"
 							>
 								‹
 							</span>{/if}
-						{item.title || '(No title)'}
+						{@render taskCheck(item)}
+						<span class="chip-title">{item.title || '(No title)'}</span>
 						{#if bar.continuesRight}<span
 								aria-label="Continues after visible range"
 							>
@@ -2260,10 +2309,13 @@
 							<button
 								class="item-chip"
 								data-item-id={item.id}
+								class:completed={item.task?.status === 'COMPLETED'}
 								style:--calendar-color={calendarColor(item.calendarId)}
+								aria-label={item.title || '(No title)'}
 								onclick={(event) => openItem(item, event)}
 							>
-								{item.title || '(No title)'}
+								{@render taskCheck(item)}
+								<span class="chip-title">{item.title || '(No title)'}</span>
 							</button>
 						{/each}
 					</div>
@@ -2320,16 +2372,7 @@
 										aria-label={label.label}
 										onclick={(event) => openItem(block.item, event)}
 									>
-										{#if block.item.kind === 'task' && !block.item.readOnly}
-											<input
-												type="checkbox"
-												checked={block.item.task?.status === 'COMPLETED'}
-												aria-label={`Complete ${block.item.title}`}
-												onclick={(event) => event.stopPropagation()}
-												onchange={(event) =>
-													void toggleTaskCompletion(block.item, event)}
-											/>
-										{/if}
+										{@render taskCheck(block.item)}
 										<span class="timed-item-content">
 											<span class="timed-title">{label.title}</span>
 											<span class="time-range">{label.range}</span>
@@ -2364,21 +2407,6 @@
 					{/each}
 				</div>
 			</div>
-			<footer class="zoom-controls" aria-label="Calendar zoom">
-				<button
-					aria-label="Zoom out"
-					onclick={() => setPxPerMin(pxPerMin / 1.2)}
-				>
-					−
-				</button>
-				<span>{Math.round(pxPerMin * 100)}%</span>
-				<button
-					aria-label="Zoom in"
-					onclick={() => setPxPerMin(pxPerMin * 1.2)}
-				>
-					＋
-				</button>
-			</footer>
 		</section>
 	</div>
 
@@ -2461,13 +2489,6 @@
 	button {
 		color: inherit;
 		font: inherit;
-	}
-
-	.zoom-controls button {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-small);
-		background: var(--surface);
-		cursor: pointer;
 	}
 
 	.workspace {
@@ -2558,7 +2579,10 @@
 
 	.item-chip {
 		z-index: 2;
+		display: flex;
 		min-width: 0;
+		align-items: center;
+		gap: 6px;
 		overflow: hidden;
 		border: 0;
 		border-left: 3px solid var(--calendar-color);
@@ -2569,9 +2593,18 @@
 		font-size: 11px;
 		font-weight: 400;
 		text-align: left;
-		text-overflow: ellipsis;
 		white-space: nowrap;
 		cursor: pointer;
+	}
+
+	.chip-title {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.item-chip .task-check {
+		margin: 0;
 	}
 
 	.all-day-bar {
@@ -2725,15 +2758,21 @@
 		left: calc(var(--left-frac) * 100% + 3px);
 		display: flex;
 		width: calc(var(--width-frac) * 100% - 6px);
+		/* Top padding shrinks toward 1px so short blocks keep their title visible. */
+		--pad-top: clamp(
+			1px,
+			calc((var(--height-min) * 1px * var(--px-per-min) - 20px) / 3),
+			4px
+		);
 		height: max(16px, calc(var(--height-min) * 1px * var(--px-per-min) - 2px));
 		min-height: 16px;
 		align-items: flex-start;
-		gap: 4px;
+		gap: 6px;
 		overflow: hidden;
 		border: 0;
 		border-left: 3px solid var(--calendar-color);
 		border-radius: 6px;
-		padding: 1px 4px;
+		padding: var(--pad-top) 4px 1px;
 		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
 		text-align: left;
 		cursor: pointer;
@@ -2770,19 +2809,50 @@
 		white-space: nowrap;
 	}
 
-	@container (min-height: 34px) and (min-width: 96px) {
+	@container (min-height: 31px) and (min-width: 96px) {
 		.timed-item .time-range {
 			display: block;
 		}
 	}
 
-	.editing {
-		opacity: 0.3;
+	.timed-item.editing,
+	.all-day-bar.editing {
+		background: color-mix(in srgb, var(--calendar-color) 38%, var(--surface));
 	}
 
-	.timed-item input {
-		margin: 0;
-		accent-color: var(--accent);
+	.task-check {
+		display: grid;
+		flex: none;
+		width: 12px;
+		height: 12px;
+		margin: 1.5px 0 0;
+		border: 1.5px solid
+			color-mix(in srgb, var(--calendar-color) 75%, var(--text));
+		border-radius: 3px;
+		appearance: none;
+		background: transparent;
+		cursor: pointer;
+		place-content: center;
+	}
+
+	.task-check:checked {
+		border-color: var(--calendar-color);
+		background: var(--calendar-color);
+	}
+
+	.task-check:checked::after {
+		width: 3px;
+		height: 6px;
+		margin-top: -1px;
+		border: solid #fff;
+		border-width: 0 1.5px 1.5px 0;
+		content: '';
+		transform: rotate(45deg);
+	}
+
+	.task-check:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
 	}
 
 	.completed {
@@ -2817,26 +2887,6 @@
 	.notice {
 		background: color-mix(in srgb, #d34b4b 12%, var(--surface));
 		color: var(--text);
-	}
-
-	.zoom-controls {
-		position: absolute;
-		z-index: 3;
-		right: 20px;
-		bottom: 14px;
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-small);
-		padding: 4px;
-		background: var(--surface);
-		font-size: 11px;
-	}
-
-	.zoom-controls button {
-		width: 25px;
-		height: 25px;
 	}
 
 	@media (max-width: 760px) {

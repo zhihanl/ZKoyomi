@@ -199,7 +199,14 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
 	await page.getByRole('checkbox', { name: 'Calendar' }).uncheck();
-	await page.getByRole('button', { name: 'Zoom out' }).click();
+	await page.locator('.time-scroll').dispatchEvent('wheel', {
+		deltaY: 200,
+		ctrlKey: true,
+		cancelable: true
+	});
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('zkoyomi.pxPerMin')))
+		.not.toBeNull();
 	const zoom = await page.evaluate(() =>
 		localStorage.getItem('zkoyomi.pxPerMin')
 	);

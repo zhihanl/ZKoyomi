@@ -908,6 +908,7 @@ test('uses a viewport fallback when an anchored entry scrolls away', async ({
 
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
 	await expect(editor).toBeVisible();
+	await expect(editor).toHaveAttribute('data-position-mode', 'anchored');
 	await page.locator('.time-scroll').evaluate((element) => {
 		element.scrollTop = element.scrollHeight;
 	});
@@ -1106,16 +1107,19 @@ test('persists calendar visibility and zoom preferences', async ({ page }) => {
 	const tasks = page.getByRole('checkbox', { name: 'Calendar' });
 	await expect(tasks).toBeVisible();
 	await tasks.uncheck();
-	for (let index = 0; index < 4; index += 1) {
-		await page.getByRole('button', { name: 'Zoom out' }).click();
-	}
-	await expect(page.getByText('50%')).toBeVisible();
+	await page.locator('.time-scroll').dispatchEvent('wheel', {
+		deltaY: 1000,
+		ctrlKey: true,
+		cancelable: true
+	});
+	const grid = page.locator('.time-grid');
+	await expect(grid).toHaveCSS('--px-per-min', '0.5');
 
 	await page.reload();
 	await expect(
 		page.getByRole('checkbox', { name: 'Calendar' })
 	).not.toBeChecked();
-	await expect(page.getByText('50%')).toBeVisible();
+	await expect(grid).toHaveCSS('--px-per-min', '0.5');
 	await expect(page.locator('.hour-label')).toHaveCount(12);
 });
 

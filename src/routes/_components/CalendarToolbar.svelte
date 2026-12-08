@@ -30,6 +30,22 @@
 	}
 </script>
 
+{#snippet chevron(path: string)}
+	<svg
+		width="14"
+		height="14"
+		viewBox="0 0 24 24"
+		fill="none"
+		stroke="currentColor"
+		stroke-width="2"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+		aria-hidden="true"
+	>
+		<path d={path} />
+	</svg>
+{/snippet}
+
 <header class="toolbar">
 	<div class="toolbar-heading">
 		<button
@@ -57,11 +73,21 @@
 	<nav class="toolbar-controls" aria-label="Calendar controls">
 		{#if taskTitle === null}
 			<div class="date-navigation" aria-label="Date navigation">
-				<button aria-label="Previous range" onclick={() => onNavigate(-1)}>
-					‹
+				<button
+					class="range-button"
+					aria-label="Previous range"
+					onclick={() => onNavigate(-1)}
+				>
+					{@render chevron('M15 6l-6 6 6 6')}
 				</button>
 				<button class="today-button" onclick={onGoToday}>Today</button>
-				<button aria-label="Next range" onclick={() => onNavigate(1)}>›</button>
+				<button
+					class="range-button"
+					aria-label="Next range"
+					onclick={() => onNavigate(1)}
+				>
+					{@render chevron('M9 6l6 6-6 6')}
+				</button>
 			</div>
 			<select
 				class="view-select"
@@ -178,13 +204,17 @@
 		border-left: 1px solid var(--border);
 	}
 
+	.date-navigation .range-button {
+		display: grid;
+		place-items: center;
+		padding: 0;
+	}
+
 	.date-navigation button:first-child {
-		font-size: 18px;
 		border-radius: var(--radius-small) 0 0 var(--radius-small);
 	}
 
 	.date-navigation button:last-child {
-		font-size: 18px;
 		border-radius: 0 var(--radius-small) var(--radius-small) 0;
 	}
 
