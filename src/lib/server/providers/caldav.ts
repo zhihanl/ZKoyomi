@@ -100,6 +100,33 @@ function supportedComponents(calendar: DAVCalendar): {
 	};
 }
 
+function discoveryFailureReason(error: unknown): string {
+	if (!(error instanceof Error)) return 'unknown error';
+	if (error.message.startsWith('Invalid credentials:'))
+		return 'authentication rejected';
+	if (error.message === 'cannot find principalUrl')
+		return 'principal discovery failed';
+	if (error.message === 'cannot find homeUrl')
+		return 'calendar home discovery failed';
+	const cause = error.cause;
+	if (cause && typeof cause === 'object' && 'code' in cause) {
+		const code = cause.code;
+		if (
+			typeof code === 'string' &&
+			[
+				'ECONNREFUSED',
+				'ECONNRESET',
+				'ENOTFOUND',
+				'ETIMEDOUT',
+				'EHOSTUNREACH',
+				'ENETUNREACH'
+			].includes(code)
+		)
+			return `network error ${code}`;
+	}
+	return 'provider or network error';
+}
+
 async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
 	currentGeneration();
 	let handlePromise = handles.get(source.id);
@@ -121,7 +148,7 @@ async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
 				source.username || source.password
 					? `${source.username ?? ''}:${source.password ?? ''}`
 					: '';
-			if (authMethod === 'Digest') {
+			if (!source.calendars || authMethod === 'Digest') {
 				await client.login({ loadCollections: false, loadObjects: false });
 			} else if (authMethod === 'Bearer' && source.accessToken) {
 				client.authHeaders = { authorization: `Bearer ${source.accessToken}` };
@@ -139,7 +166,7 @@ async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
 					accessToken: source.accessToken
 				}
 			};
-			client.account = account;
+			if (source.calendars) client.account = account;
 			const calendars: DAVCalendar[] = source.calendars
 				? source.calendars.map((calendar) => ({
 						url: new URL(calendar.url, source.url).toString(),
@@ -148,7 +175,6 @@ async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
 						calendarColor: calendar.color
 					}))
 				: await client.fetchCalendars({
-						account,
 						projectedProps: {
 							displayname: true,
 							resourcetype: true,
@@ -161,6 +187,9 @@ async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
 			return { client, calendars };
 		})();
 		handles.set(source.id, handlePromise);
+		handlePromise.catch(() => {
+			if (handles.get(source.id) === handlePromise) handles.delete(source.id);
+		});
 	}
 	return handlePromise;
 }
@@ -246,9 +275,20 @@ async function listSourceCalendars(source: ServerSource): Promise<Calendar[]> {
 export async function listCaldavCalendars(
 	source: ServerSource
 ): Promise<Calendar[]> {
+	const debug = (process.env.LOG_LEVEL ?? 'debug') === 'debug';
+	if (debug)
+		console.debug(`[CalDAV] Discovering calendars for source ${source.id}`);
 	try {
-		return await listSourceCalendars(source);
-	} catch {
+		const calendars = await listSourceCalendars(source);
+		if (debug)
+			console.debug(
+				`[CalDAV] Discovered ${calendars.length} calendars for source ${source.id}`
+			);
+		return calendars;
+	} catch (error) {
+		console.error(
+			`[CalDAV] Calendar discovery failed for source ${source.id}: ${discoveryFailureReason(error)}`
+		);
 		throw new HttpError(
 			502,
 			`Unable to list CalDAV calendars for ${source.name}`

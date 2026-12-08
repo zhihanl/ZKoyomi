@@ -37,6 +37,11 @@ docker compose up -d
 docker compose logs -f app
 ```
 
+CalDAV discovery debug messages and errors are written to container logs in
+production. They include the source ID and a sanitized failure category, not
+credentials or provider URLs. Set `LOG_LEVEL=info` in `.env` to suppress debug
+messages; errors remain enabled. Recreate the container after changing it.
+
 Configure your reverse proxy to forward to `http://127.0.0.1:3000`. The upstream
 port is bound to localhost and must not be exposed publicly. Open your public
 URL and add your existing CalDAV server under **Settings -> Sources**, or sign

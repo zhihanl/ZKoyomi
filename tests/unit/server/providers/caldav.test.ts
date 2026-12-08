@@ -12,7 +12,114 @@ import { encodeItemId } from '#lib/calendar/identity.js';
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
 	invalidateCaldav();
+});
+
+describe('CalDAV calendar discovery', () => {
+	const source: ServerSource = {
+		id: 'discovery-unit',
+		provider: 'caldav',
+		name: 'Discovery',
+		url: 'https://calendar.example/',
+		username: 'user',
+		password: 'private-password',
+		authMethod: 'Basic'
+	};
+
+	it('discovers an account before fetching calendars for a new connection', async () => {
+		const login = vi.spyOn(DAVClient.prototype, 'login').mockResolvedValue();
+		const fetch = vi
+			.spyOn(DAVClient.prototype, 'fetchCalendars')
+			.mockResolvedValue([]);
+
+		await expect(listCaldavCalendars(source)).resolves.toEqual([]);
+		expect(login).toHaveBeenCalledWith({
+			loadCollections: false,
+			loadObjects: false
+		});
+		expect(fetch).toHaveBeenCalledWith({
+			projectedProps: expect.any(Object)
+		});
+	});
+
+	it('tests and lists a new connection using CalDAV principal and home discovery', async () => {
+		const responses: Record<string, string> = {
+			'/': '<d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal>',
+			'/principal/':
+				'<c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set>',
+			'/home/':
+				'<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Work</d:displayname>',
+			'/calendar/':
+				'<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:current-user-privilege-set><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>'
+		};
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: string | URL | Request) => {
+				const path = new URL(input instanceof Request ? input.url : input)
+					.pathname;
+				if (path === '/.well-known/caldav')
+					return new Response(null, { status: 404 });
+				const props = responses[path];
+				if (!props) return new Response(null, { status: 404 });
+				const href = path === '/home/' ? '/calendar/' : path;
+				return new Response(
+					`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,
+					{ status: 207, headers: { 'content-type': 'application/xml' } }
+				);
+			})
+		);
+		await testCaldavConnection(source);
+		await expect(listCaldavCalendars(source)).resolves.toMatchObject([
+			{ name: 'Work', sourceId: source.id }
+		]);
+	});
+
+	it('logs safe diagnostics in production and retries a failed discovery', async () => {
+		vi.stubEnv('NODE_ENV', 'production');
+		vi.stubEnv('LOG_LEVEL', 'debug');
+		const log = vi.spyOn(console, 'debug').mockImplementation(() => {});
+		const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const login = vi
+			.spyOn(DAVClient.prototype, 'login')
+			.mockRejectedValueOnce(
+				new Error('Invalid credentials: private-password and private-url')
+			)
+			.mockResolvedValueOnce();
+		vi.spyOn(DAVClient.prototype, 'fetchCalendars').mockResolvedValue([]);
+
+		await expect(listCaldavCalendars(source)).rejects.toThrow(
+			'Unable to list CalDAV calendars for Discovery'
+		);
+		expect(errorLog).toHaveBeenCalledWith(
+			'[CalDAV] Calendar discovery failed for source discovery-unit: authentication rejected'
+		);
+		expect(JSON.stringify(errorLog.mock.calls)).not.toContain(
+			'private-password'
+		);
+		expect(JSON.stringify(errorLog.mock.calls)).not.toContain('private-url');
+		await expect(listCaldavCalendars(source)).resolves.toEqual([]);
+		expect(login).toHaveBeenCalledTimes(2);
+		expect(log).toHaveBeenCalledWith(
+			'[CalDAV] Discovered 0 calendars for source discovery-unit'
+		);
+	});
+
+	it('suppresses debug messages, but not errors, when log level is info', async () => {
+		vi.stubEnv('LOG_LEVEL', 'info');
+		const log = vi.spyOn(console, 'debug').mockImplementation(() => {});
+		const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(DAVClient.prototype, 'login').mockRejectedValue(
+			new Error('cannot find homeUrl')
+		);
+
+		await expect(listCaldavCalendars(source)).rejects.toThrow();
+		expect(log).not.toHaveBeenCalled();
+		expect(errorLog).toHaveBeenCalledWith(
+			'[CalDAV] Calendar discovery failed for source discovery-unit: calendar home discovery failed'
+		);
+	});
 });
 
 describe('CalDAV occurrence detachment', () => {
