@@ -112,12 +112,27 @@ function subtractOneDateDay(value: string): string {
 
 function writeTaskTimes(
 	component: ICAL.Component,
-	patch: { start?: string; end?: string }
+	patch: { start?: string | null; end?: string | null }
 ): void {
 	const start = getValue(component, 'dtstart');
 	const due = getValue(component, 'due');
 	const hasStart = isTime(start);
 	const hasDue = isTime(due);
+	if (!hasStart && !hasDue) {
+		if (!patch.start || !patch.end) {
+			throw new TypeError('Scheduling an undated task requires start and end');
+		}
+		updateTimeProperty(component, 'dtstart', patch.start);
+		updateTimeProperty(
+			component,
+			'due',
+			/^\d{4}-\d{2}-\d{2}$/.test(patch.end)
+				? subtractOneDateDay(patch.end)
+				: patch.end
+		);
+		component.removeAllProperties('duration');
+		return;
+	}
 	const dateShape = (hasStart && start.isDate) || (hasDue && due.isDate);
 	const requestedDate =
 		(patch.start && /^\d{4}-\d{2}-\d{2}$/.test(patch.start)) ||
@@ -189,8 +204,8 @@ export function patchCalendarObject(
 		title?: string;
 		location?: string | null;
 		description?: string | null;
-		start?: string;
-		end?: string;
+		start?: string | null;
+		end?: string | null;
 		status?: TaskInfo['status'];
 		scope?: 'series' | 'occurrence';
 	},
@@ -249,13 +264,20 @@ export function patchCalendarObject(
 			target.removeAllProperties('percent-complete');
 		}
 	}
-	if (isTask && (patch.start || patch.end)) {
-		if (patch.scope === 'series') {
-			const oldStart = getValue(master, 'dtstart');
-			const oldDue = getValue(master, 'due');
-			const deltaSource = isTime(oldStart) ? oldStart : oldDue;
-			if (!isTime(deltaSource))
-				throw new TypeError('Calendar object has no DTSTART');
+	if (isTask && patch.start === null && patch.end === null) {
+		if (master.hasProperty('rrule') || master.hasProperty('rdate')) {
+			throw new TypeError('Recurring tasks cannot be undated');
+		}
+		for (const name of ['dtstart', 'due', 'duration']) {
+			target.removeAllProperties(name);
+		}
+	} else if (patch.start === null || patch.end === null) {
+		throw new TypeError('Only tasks can remove both start and end');
+	} else if (isTask && (patch.start || patch.end)) {
+		const oldStart = getValue(master, 'dtstart');
+		const oldDue = getValue(master, 'due');
+		const deltaSource = isTime(oldStart) ? oldStart : oldDue;
+		if (patch.scope === 'series' && isTime(deltaSource)) {
 			const dueOnly = !isTime(oldStart) && isTime(oldDue);
 			if (patch.start && !(dueOnly && !patch.end)) {
 				const desired = timeFromWire(
@@ -353,10 +375,9 @@ export function createCalendarObject(
 	draft: Partial<CalendarItem> & { title: string; kind: 'event' | 'task' },
 	uid: string
 ): string {
-	if (!draft.start || !draft.end)
+	const undated = draft.kind === 'task' && !draft.start && !draft.end;
+	if (!undated && (!draft.start || !draft.end))
 		throw new TypeError('Draft start and end are required');
-	const start = draft.start;
-	const end = draft.end;
 	const format = (value: CalendarDateTime): string => {
 		if (value instanceof Temporal.PlainDate)
 			return `${value.toString().replaceAll('-', '')}`;
@@ -367,13 +388,21 @@ export function createCalendarObject(
 			.replaceAll(':', '');
 	};
 	const component = draft.kind === 'task' ? 'VTODO' : 'VEVENT';
-	const startName = draft.kind === 'task' ? 'DTSTART' : 'DTSTART';
-	const endName = draft.kind === 'task' ? 'DUE' : 'DTEND';
-	const dateParams = start instanceof Temporal.PlainDate ? ';VALUE=DATE' : '';
-	const serializedEnd =
-		draft.kind === 'task' && end instanceof Temporal.PlainDate
-			? end.subtract({ days: 1 })
-			: end;
+	const dateLines: string[] = [];
+	if (draft.start && draft.end) {
+		const start = draft.start;
+		const end = draft.end;
+		const endName = draft.kind === 'task' ? 'DUE' : 'DTEND';
+		const dateParams = start instanceof Temporal.PlainDate ? ';VALUE=DATE' : '';
+		const serializedEnd =
+			draft.kind === 'task' && end instanceof Temporal.PlainDate
+				? end.subtract({ days: 1 })
+				: end;
+		dateLines.push(
+			`DTSTART${dateParams}:${format(start)}`,
+			`${endName}${dateParams}:${format(serializedEnd)}`
+		);
+	}
 	const body = [
 		'BEGIN:VCALENDAR',
 		'VERSION:2.0',
@@ -385,8 +414,7 @@ export function createCalendarObject(
 			.replaceAll('-', '')
 			.replaceAll(':', '')
 			.replace(/\.\d{3}/, '')}`,
-		`${startName}${dateParams}:${format(start)}`,
-		`${endName}${dateParams}:${format(serializedEnd)}`,
+		...dateLines,
 		`SUMMARY:${escapeText(draft.title)}`,
 		...(draft.location == null
 			? []

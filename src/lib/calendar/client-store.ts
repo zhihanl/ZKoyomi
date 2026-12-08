@@ -1,9 +1,14 @@
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { Temporal } from 'temporal-polyfill';
-import { assertCalendarItemInvariants, parseCalendarItem } from './item.js';
+import {
+	assertCalendarItemInvariants,
+	isScheduledItem,
+	parseCalendarItem
+} from './item.js';
 import type {
 	CalendarItem,
 	ItemPatch,
+	ScheduledItem,
 	TaskInfo,
 	ZonedDateTime
 } from './types.js';
@@ -14,7 +19,8 @@ export interface ItemFetchRange {
 }
 
 export interface ItemStoreState {
-	items: CalendarItem[];
+	/** Only items with dates; undated tasks belong to the task store. */
+	items: ScheduledItem[];
 	loading: boolean;
 	error: string | null;
 	notice: string | null;
@@ -24,8 +30,9 @@ export interface ItemCreate {
 	calendarId: string;
 	title: string;
 	allDay: boolean;
-	start: string;
-	end: string;
+	/** Omitted or null for undated tasks. */
+	start?: string | null;
+	end?: string | null;
 	kind: 'event' | 'task';
 	status?: TaskInfo['status'];
 	location?: string | null;
@@ -40,9 +47,9 @@ export interface ItemCreate {
 	notifyParticipants?: boolean;
 }
 
-type FetchLike = typeof fetch;
+export type FetchLike = typeof fetch;
 
-class ApiResponseError extends Error {
+export class ApiResponseError extends Error {
 	constructor(
 		message: string,
 		readonly conflict = false
@@ -73,23 +80,23 @@ export function getPrefetchRange(
 	};
 }
 
-export function mergeItemsById(
-	current: readonly CalendarItem[],
-	incoming: readonly CalendarItem[]
-): CalendarItem[] {
+export function mergeItemsById<T extends CalendarItem>(
+	current: readonly T[],
+	incoming: readonly T[]
+): T[] {
 	const byId = new Map(current.map((item) => [item.id, item]));
 	for (const item of incoming) byId.set(item.id, item);
 	return [...byId.values()];
 }
 
-function parseItems(payload: unknown): CalendarItem[] {
+export function parseItems(payload: unknown): CalendarItem[] {
 	if (!Array.isArray(payload)) {
 		throw new TypeError('Items API response must be an array');
 	}
 	return payload.map((item) => parseCalendarItem(JSON.stringify(item)));
 }
 
-function responseErrorMessage(
+export function responseErrorMessage(
 	payload: unknown,
 	status: number,
 	fallback = 'Could not load calendar items'
@@ -103,6 +110,199 @@ function responseErrorMessage(
 		return payload.error;
 	}
 	return `${fallback} (HTTP ${status})`;
+}
+
+function replaceScheduled(
+	items: readonly ScheduledItem[],
+	itemId: string,
+	replacement: CalendarItem,
+	insert = false
+): ScheduledItem[] {
+	if (!isScheduledItem(replacement))
+		return items.filter((item) => item.id !== itemId);
+	if (items.some((item) => item.id === itemId))
+		return items.map((item) => (item.id === itemId ? replacement : item));
+	return insert ? [...items, replacement] : [...items];
+}
+
+/** Sends an item creation without touching any local store. */
+export async function requestItemCreate(
+	fetcher: FetchLike,
+	draft: ItemCreate
+): Promise<CalendarItem> {
+	const response = await fetcher('/api/items', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(draft)
+	});
+	let payload: unknown;
+	try {
+		payload = await response.json();
+	} catch (error) {
+		throw new Error('Item creation API returned invalid JSON', {
+			cause: error
+		});
+	}
+	if (!response.ok) {
+		throw new ApiResponseError(
+			responseErrorMessage(payload, response.status, 'Could not create entry')
+		);
+	}
+	return parseCalendarItem(JSON.stringify(payload));
+}
+
+/** Sends an item patch without touching any local store. */
+export async function requestItemPatch(
+	fetcher: FetchLike,
+	itemId: string,
+	patch: ItemPatch,
+	etag: string | null
+): Promise<CalendarItem> {
+	const response = await fetcher(`/api/items/${encodeURIComponent(itemId)}`, {
+		method: 'PATCH',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ ...patch, etag })
+	});
+	let payload: unknown;
+	try {
+		payload = await response.json();
+	} catch (error) {
+		throw new Error('Item update API returned invalid JSON', {
+			cause: error
+		});
+	}
+	if (!response.ok) {
+		const conflict =
+			typeof payload === 'object' &&
+			payload !== null &&
+			'conflict' in payload &&
+			payload.conflict === true;
+		throw new ApiResponseError(
+			responseErrorMessage(payload, response.status),
+			conflict
+		);
+	}
+	return parseCalendarItem(JSON.stringify(payload));
+}
+
+/** Sends an item deletion without touching any local store. */
+export async function requestItemDelete(
+	fetcher: FetchLike,
+	itemId: string
+): Promise<void> {
+	const response = await fetcher(`/api/items/${encodeURIComponent(itemId)}`, {
+		method: 'DELETE'
+	});
+	let payload: unknown;
+	try {
+		payload = await response.json();
+	} catch (error) {
+		if (response.status !== 204) {
+			throw new Error('Item delete API returned invalid JSON', {
+				cause: error
+			});
+		}
+	}
+	if (!response.ok) {
+		const conflict =
+			typeof payload === 'object' &&
+			payload !== null &&
+			'conflict' in payload &&
+			payload.conflict === true;
+		throw new ApiResponseError(
+			responseErrorMessage(payload, response.status),
+			conflict
+		);
+	}
+}
+
+/** Applies a patch locally for optimistic updates. */
+export function applyItemPatch(
+	original: CalendarItem,
+	patch: ItemPatch
+): CalendarItem {
+	const allDay =
+		patch.start === null ? false : (patch.allDay ?? original.allDay);
+	const parse = (value: string) =>
+		allDay
+			? Temporal.PlainDate.from(value)
+			: Temporal.ZonedDateTime.from(value);
+	const start =
+		patch.start === undefined
+			? original.start
+			: patch.start === null
+				? null
+				: parse(patch.start);
+	const end =
+		patch.end === undefined
+			? original.end
+			: patch.end === null
+				? null
+				: parse(patch.end);
+	const task =
+		original.task === null || patch.status === undefined
+			? original.task
+			: {
+					...original.task,
+					status: patch.status,
+					completedAt:
+						patch.status === 'COMPLETED'
+							? Temporal.Now.instant()
+							: patch.status === 'NEEDS-ACTION'
+								? null
+								: original.task.completedAt
+				};
+	const datesChanged = patch.start !== undefined || patch.end !== undefined;
+	const scheduledTask =
+		task && datesChanged
+			? {
+					...task,
+					timing:
+						start === null
+							? ('undated' as const)
+							: allDay
+								? ('date' as const)
+								: task.timing === 'undated' || task.timing === 'date'
+									? ('start-due' as const)
+									: task.timing,
+					start,
+					due:
+						end instanceof Temporal.PlainDate ? end.subtract({ days: 1 }) : end
+				}
+			: task;
+	const optimistic: CalendarItem = {
+		...original,
+		title: patch.title ?? original.title,
+		calendarId: patch.calendarId ?? original.calendarId,
+		location: patch.location === undefined ? original.location : patch.location,
+		description:
+			patch.description === undefined
+				? original.description
+				: patch.description,
+		availability: patch.availability ?? original.availability,
+		visibility: patch.visibility ?? original.visibility,
+		timeZone: patch.timeZone ?? original.timeZone,
+		recurrenceRule:
+			patch.recurrenceRule !== undefined
+				? patch.recurrenceRule
+				: patch.recurrence !== undefined
+					? patch.recurrence
+					: original.recurrenceRule,
+		reminders:
+			patch.reminders === undefined
+				? original.reminders
+				: (patch.reminders ?? []),
+		participants:
+			patch.participants === undefined
+				? original.participants
+				: (patch.participants ?? []),
+		allDay,
+		start,
+		end,
+		task: scheduledTask
+	};
+	assertCalendarItemInvariants(optimistic);
+	return optimistic;
 }
 
 export function createItemStore(fetcher: FetchLike = fetch) {
@@ -147,7 +347,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 				throw new ApiResponseError(
 					responseErrorMessage(payload, response.status)
 				);
-			const items = parseItems(payload);
+			const items = parseItems(payload).filter(isScheduledItem);
 			if (startedAt !== generation) return;
 			state.update((current) => ({
 				items: mergeItemsById(current.items, items),
@@ -175,115 +375,33 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		patch: ItemPatch
 	): Promise<CalendarItem> {
 		const startedAt = generation;
-		let original: CalendarItem | undefined;
+		let original: ScheduledItem | undefined;
 		state.update((current) => {
 			original = current.items.find((item) => item.id === itemId);
 			if (!original) return current;
-			const allDay = patch.allDay ?? original.allDay;
-			const start =
-				patch.start === undefined
-					? original.start
-					: allDay
-						? Temporal.PlainDate.from(patch.start)
-						: Temporal.ZonedDateTime.from(patch.start);
-			const end =
-				patch.end === undefined
-					? original.end
-					: allDay
-						? Temporal.PlainDate.from(patch.end)
-						: Temporal.ZonedDateTime.from(patch.end);
-			const task =
-				original.task === null || patch.status === undefined
-					? original.task
-					: {
-							...original.task,
-							status: patch.status,
-							completedAt:
-								patch.status === 'COMPLETED'
-									? Temporal.Now.instant()
-									: patch.status === 'NEEDS-ACTION'
-										? null
-										: original.task.completedAt
-						};
-			const optimistic: CalendarItem = {
-				...original,
-				title: patch.title ?? original.title,
-				calendarId: patch.calendarId ?? original.calendarId,
-				location:
-					patch.location === undefined ? original.location : patch.location,
-				description:
-					patch.description === undefined
-						? original.description
-						: patch.description,
-				availability: patch.availability ?? original.availability,
-				visibility: patch.visibility ?? original.visibility,
-				timeZone: patch.timeZone ?? original.timeZone,
-				recurrenceRule:
-					patch.recurrenceRule !== undefined
-						? patch.recurrenceRule
-						: patch.recurrence !== undefined
-							? patch.recurrence
-							: original.recurrenceRule,
-				reminders:
-					patch.reminders === undefined
-						? original.reminders
-						: (patch.reminders ?? []),
-				participants:
-					patch.participants === undefined
-						? original.participants
-						: (patch.participants ?? []),
-				allDay,
-				start,
-				end,
-				task
-			};
-			assertCalendarItemInvariants(optimistic);
+			const optimistic = applyItemPatch(original, patch);
 			return {
 				...current,
-				items: current.items.map((item) =>
-					item.id === itemId ? optimistic : item
-				),
+				items: replaceScheduled(current.items, itemId, optimistic),
 				error: null,
 				notice: null
 			};
 		});
 		if (!original) throw new Error(`Calendar item "${itemId}" was not found`);
 		try {
-			const response = await fetcher(
-				`/api/items/${encodeURIComponent(itemId)}`,
-				{
-					method: 'PATCH',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ ...patch, etag: original.etag })
-				}
+			const saved = await requestItemPatch(
+				fetcher,
+				itemId,
+				patch,
+				original.etag
 			);
-			let payload: unknown;
-			try {
-				payload = await response.json();
-			} catch (error) {
-				throw new Error('Item update API returned invalid JSON', {
-					cause: error
-				});
-			}
-			if (!response.ok) {
-				const conflict =
-					typeof payload === 'object' &&
-					payload !== null &&
-					'conflict' in payload &&
-					payload.conflict === true;
-				throw new ApiResponseError(
-					responseErrorMessage(payload, response.status),
-					conflict
-				);
-			}
-			const saved = parseCalendarItem(JSON.stringify(payload));
 			if (!isCurrent(saved.calendarId, startedAt))
 				throw new Error(
 					'Connection changed while saving. Reload the calendar.'
 				);
 			state.update((current) => ({
 				...current,
-				items: current.items.map((item) => (item.id === itemId ? saved : item)),
+				items: replaceScheduled(current.items, itemId, saved),
 				error: null,
 				notice: null
 			}));
@@ -293,13 +411,10 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 				error instanceof Error ? error.message : 'Could not save calendar item';
 			state.update((current) => ({
 				...current,
-				items: current.items.map((item) =>
-					item.id === itemId &&
-					original &&
-					isCurrent(original.calendarId, startedAt)
-						? original
-						: item
-				),
+				items:
+					original && isCurrent(original.calendarId, startedAt)
+						? replaceScheduled(current.items, itemId, original, true)
+						: current.items,
 				error: message,
 				notice: message
 			}));
@@ -323,32 +438,16 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 
 	async function create(draft: ItemCreate): Promise<CalendarItem> {
 		const startedAt = generation;
-		const response = await fetcher('/api/items', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(draft)
-		});
-		let payload: unknown;
-		try {
-			payload = await response.json();
-		} catch (error) {
-			throw new Error('Item creation API returned invalid JSON', {
-				cause: error
-			});
-		}
-		if (!response.ok) {
-			throw new ApiResponseError(
-				responseErrorMessage(payload, response.status, 'Could not create entry')
-			);
-		}
-		const item = parseCalendarItem(JSON.stringify(payload));
+		const item = await requestItemCreate(fetcher, draft);
 		if (!isCurrent(item.calendarId, startedAt))
 			throw new Error(
 				'Connection changed while creating. Reload the calendar.'
 			);
 		state.update((current) => ({
 			...current,
-			items: mergeItemsById(current.items, [item]),
+			items: isScheduledItem(item)
+				? mergeItemsById(current.items, [item])
+				: current.items,
 			error: null,
 			notice: null
 		}));
@@ -357,7 +456,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 
 	async function remove(itemId: string): Promise<void> {
 		const startedAt = generation;
-		let original: CalendarItem | undefined;
+		let original: ScheduledItem | undefined;
 		state.update((current) => {
 			original = current.items.find((item) => item.id === itemId);
 			if (!original) return current;
@@ -372,33 +471,7 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		const itemToRestore = original;
 
 		try {
-			const response = await fetcher(
-				`/api/items/${encodeURIComponent(itemId)}`,
-				{
-					method: 'DELETE'
-				}
-			);
-			let payload: unknown;
-			try {
-				payload = await response.json();
-			} catch (error) {
-				if (response.status !== 204) {
-					throw new Error('Item delete API returned invalid JSON', {
-						cause: error
-					});
-				}
-			}
-			if (!response.ok) {
-				const conflict =
-					typeof payload === 'object' &&
-					payload !== null &&
-					'conflict' in payload &&
-					payload.conflict === true;
-				throw new ApiResponseError(
-					responseErrorMessage(payload, response.status),
-					conflict
-				);
-			}
+			await requestItemDelete(fetcher, itemId);
 			state.update((current) => ({ ...current, error: null, notice: null }));
 		} catch (error) {
 			const message =
@@ -431,5 +504,34 @@ export function createItemStore(fetcher: FetchLike = fetch) {
 		}
 	}
 
-	return { state, load, create, update, remove, pruneCalendars };
+	/** Inserts or replaces an item saved through another store. */
+	function upsertLocal(item: CalendarItem): void {
+		state.update((current) => ({
+			...current,
+			items: replaceScheduled(current.items, item.id, item, true)
+		}));
+	}
+
+	function removeLocal(itemId: string): void {
+		state.update((current) => ({
+			...current,
+			items: current.items.filter((item) => item.id !== itemId)
+		}));
+	}
+
+	function has(itemId: string): boolean {
+		return get(state).items.some((item) => item.id === itemId);
+	}
+
+	return {
+		state,
+		load,
+		create,
+		update,
+		remove,
+		pruneCalendars,
+		upsertLocal,
+		removeLocal,
+		has
+	};
 }

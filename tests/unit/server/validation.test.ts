@@ -137,6 +137,43 @@ describe('write request validation and provider errors', () => {
 		).toThrow('only supported for events');
 	});
 
+	it('accepts undated task drafts and paired date clears', () => {
+		const draft = validateDraft({
+			calendarId: 'cal',
+			title: 'Someday',
+			kind: 'task'
+		});
+		expect(draft.start).toBeNull();
+		expect(draft.end).toBeNull();
+		expect(() =>
+			validateDraft({ calendarId: 'cal', title: 'Event', kind: 'event' })
+		).toThrow();
+		expect(() =>
+			validateDraft({
+				calendarId: 'cal',
+				title: 'Half',
+				kind: 'task',
+				start: '2026-12-07T09:00:00Z[UTC]'
+			})
+		).toThrow('Task drafts need both start and end, or neither');
+		expect(
+			validatePatch({ scope: 'series', etag: null, start: null, end: null })
+				.start
+		).toBeNull();
+		expect(() =>
+			validatePatch({ scope: 'series', etag: null, start: null })
+		).toThrow();
+		expect(() =>
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				start: null,
+				end: null,
+				allDay: true
+			})
+		).toThrow();
+	});
+
 	it('maps only precondition failures to explicit conflicts', async () => {
 		const conflict = errorResponse(providerHttpError(412));
 		expect(conflict.status).toBe(409);

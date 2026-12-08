@@ -1,6 +1,7 @@
 <script lang="ts">
 	import favicon from '#lib/assets/favicon.svg';
 	import type { LayoutProps } from './$types';
+	import AppShell from './_components/AppShell.svelte';
 	import '../app.css';
 
 	let { children }: LayoutProps = $props();
@@ -10,4 +11,4 @@
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-{@render children()}
+<AppShell>{@render children()}</AppShell>

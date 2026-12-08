@@ -1,14 +1,18 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import {
+		resolveDefaultTaskCalendar,
 		snapIntervals,
 		type GeneralPreferences
 	} from '#lib/calendar/preferences.js';
+	import type { Calendar, Source } from '#lib/calendar/types.js';
 	import SourcesSettings from './SourcesSettings.svelte';
 
 	let {
 		preferences,
 		preferenceError,
+		calendars = [],
+		sources = [],
 		initialSection = 'general',
 		onChange,
 		onClose,
@@ -17,6 +21,8 @@
 	}: {
 		preferences: GeneralPreferences;
 		preferenceError: string | null;
+		calendars?: Calendar[];
+		sources?: Source[];
 		initialSection?: 'general' | 'sources';
 		onChange: (value: GeneralPreferences) => void;
 		onClose: () => void;
@@ -41,6 +47,17 @@
 			...Intl.supportedValuesOf('timeZone')
 		])
 	].sort();
+	const taskCalendars = $derived(
+		calendars.filter(
+			(calendar) => calendar.supports.tasks && !calendar.readOnly
+		)
+	);
+	const defaultTaskCalendar = $derived(
+		resolveDefaultTaskCalendar(calendars, preferences.defaultTaskCalendarId)
+	);
+	function sourceName(sourceId: string): string {
+		return sources.find((source) => source.id === sourceId)?.name ?? '';
+	}
 	onMount(() => {
 		dialog.showModal();
 	});
@@ -143,6 +160,27 @@
 							</option>{/each}
 					</select>
 				</label>
+				{#if taskCalendars.length > 0}
+					<label>
+						Default task list
+						<select
+							value={defaultTaskCalendar?.id}
+							onchange={(event) =>
+								onChange({
+									...preferences,
+									defaultTaskCalendarId: event.currentTarget.value
+								})}
+						>
+							{#each taskCalendars as calendar (calendar.id)}<option
+									value={calendar.id}
+								>
+									{calendar.name}{sourceName(calendar.sourceId)
+										? ` (${sourceName(calendar.sourceId)})`
+										: ''}
+								</option>{/each}
+						</select>
+					</label>
+				{/if}
 			{:else}
 				<SourcesSettings onChanged={onSourcesChanged} onError={onSourceError} />
 			{/if}

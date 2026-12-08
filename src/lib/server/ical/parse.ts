@@ -133,6 +133,7 @@ function participants(component: ICAL.Component): CalendarItem['participants'] {
 }
 
 function overlapsRange(item: CalendarItem, from: string, to: string): boolean {
+	if (item.start === null || item.end === null) return false;
 	const rangeStart = Temporal.Instant.from(from);
 	const rangeEnd = Temporal.Instant.from(to);
 	const start = item.allDay
@@ -151,6 +152,17 @@ function overlapsRange(item: CalendarItem, from: string, to: string): boolean {
 	);
 }
 
+function taskDateValue(
+	component: ICAL.Component,
+	name: 'dtstart' | 'due',
+	source: ServerSource
+): CalendarDateTime | null {
+	const value = getValue(component, name);
+	return isTime(value)
+		? toCalendarDateTime(value, getProperty(component, name), source)
+		: null;
+}
+
 function componentForItem(
 	component: ICAL.Component,
 	calendar: Calendar,
@@ -162,100 +174,105 @@ function componentForItem(
 	if (valuesAsStrings(getValue(component, 'status')) === 'CANCELLED')
 		return null;
 	const uid = valuesAsStrings(getValue(component, 'uid'));
-	const due = getValue(component, 'due');
-	let start = getValue(component, 'dtstart');
-	const isTask = component.name === 'vtodo';
-	const hasStartProperty = isTime(start);
-	if (!isTime(start) && isTask && isTime(due)) {
-		start = due.clone();
-		if (!due.isDate)
-			(start as InstanceType<typeof ICAL.Time>).adjust(
-				0,
-				0,
-				-DEFAULT_TASK_MINUTES,
-				0
-			);
-	}
-	if (!isTime(start)) return null;
-	const startProperty = getProperty(component, 'dtstart');
-	const endValue = getValue(
-		component,
-		component.name === 'vtodo' ? 'due' : 'dtend'
-	);
-	const durationEndValue = durationEnd(start, component);
-	const dateValues = [start, isTime(due) ? due : null].filter(
-		(value): value is InstanceType<typeof ICAL.Time> => value !== null
-	);
-	const dateOnly = isTask && dateValues.some((value) => value.isDate);
-	let itemStartTime = start;
-	let itemEndTime: InstanceType<typeof ICAL.Time> | null = isTime(endValue)
-		? endValue
-		: durationEndValue;
-	let timing: TaskInfo['timing'] | null = null;
-	if (isTask) {
-		if (dateOnly) {
-			const startDate = isTime(start) && start.isDate ? start : null;
-			const dueDate = isTime(due) && due.isDate ? due : null;
-			const earlier =
-				startDate && dueDate
-					? startDate.compare(dueDate) <= 0
-						? startDate
-						: dueDate
-					: (startDate ?? dueDate);
-			const later =
-				startDate && dueDate
-					? startDate.compare(dueDate) >= 0
-						? startDate
-						: dueDate
-					: (startDate ?? dueDate);
-			if (!earlier || !later) return null;
-			itemStartTime = earlier;
-			itemEndTime = later.clone();
-			itemEndTime.adjust(1, 0, 0, 0);
-			timing = 'date';
-		} else if (isTime(due)) {
-			itemStartTime = isTime(start) ? start : due.clone();
-			if (!isTime(start)) itemStartTime.adjust(0, 0, -DEFAULT_TASK_MINUTES, 0);
-			itemEndTime = due;
-			timing = hasStartProperty
-				? durationEndValue
-					? 'start-duration'
-					: 'start-due'
-				: 'due-only';
-		} else if (durationEndValue) {
-			itemEndTime = durationEndValue;
-			timing = 'start-duration';
-		} else {
-			itemEndTime = start.clone();
-			itemEndTime.adjust(0, 0, DEFAULT_TASK_MINUTES, 0);
-			timing = 'start-only';
+	const isUndatedTask =
+		component.name === 'vtodo' &&
+		!isTime(getValue(component, 'dtstart')) &&
+		!isTime(getValue(component, 'due'));
+	let startValue: CalendarDateTime | null = null;
+	let end: CalendarDateTime | null = null;
+	let timing: TaskInfo['timing'] | null = isUndatedTask ? 'undated' : null;
+	if (!isUndatedTask) {
+		const due = getValue(component, 'due');
+		let start = getValue(component, 'dtstart');
+		const isTask = component.name === 'vtodo';
+		const hasStartProperty = isTime(start);
+		if (!isTime(start) && isTask && isTime(due)) {
+			start = due.clone();
+			if (!due.isDate)
+				(start as InstanceType<typeof ICAL.Time>).adjust(
+					0,
+					0,
+					-DEFAULT_TASK_MINUTES,
+					0
+				);
 		}
-	}
-	if (!itemEndTime) {
-		itemEndTime = start.clone();
-		if (start.isDate) itemEndTime.adjust(1, 0, 0, 0);
-	}
-	const endProperty = getProperty(
-		component,
-		isTask && isTime(due) ? 'due' : 'dtend'
-	);
-	const startValue = toCalendarDateTime(itemStartTime, startProperty, source);
-	let end = toCalendarDateTime(
-		itemEndTime,
-		endProperty ?? startProperty,
-		source
-	);
-	if (
-		startValue instanceof Temporal.PlainDate &&
-		end instanceof Temporal.PlainDate
-	) {
-		if (end.equals(startValue)) end = end.add({ days: 1 });
-	} else if (
-		startValue instanceof Temporal.ZonedDateTime &&
-		end instanceof Temporal.ZonedDateTime &&
-		Temporal.ZonedDateTime.compare(end, startValue) <= 0
-	) {
-		end = startValue.add({ minutes: DEFAULT_TASK_MINUTES });
+		if (!isTime(start)) return null;
+		const startProperty = getProperty(component, 'dtstart');
+		const endValue = getValue(
+			component,
+			component.name === 'vtodo' ? 'due' : 'dtend'
+		);
+		const durationEndValue = durationEnd(start, component);
+		const dateValues = [start, isTime(due) ? due : null].filter(
+			(value): value is InstanceType<typeof ICAL.Time> => value !== null
+		);
+		const dateOnly = isTask && dateValues.some((value) => value.isDate);
+		let itemStartTime = start;
+		let itemEndTime: InstanceType<typeof ICAL.Time> | null = isTime(endValue)
+			? endValue
+			: durationEndValue;
+		if (isTask) {
+			if (dateOnly) {
+				const startDate = isTime(start) && start.isDate ? start : null;
+				const dueDate = isTime(due) && due.isDate ? due : null;
+				const earlier =
+					startDate && dueDate
+						? startDate.compare(dueDate) <= 0
+							? startDate
+							: dueDate
+						: (startDate ?? dueDate);
+				const later =
+					startDate && dueDate
+						? startDate.compare(dueDate) >= 0
+							? startDate
+							: dueDate
+						: (startDate ?? dueDate);
+				if (!earlier || !later) return null;
+				itemStartTime = earlier;
+				itemEndTime = later.clone();
+				itemEndTime.adjust(1, 0, 0, 0);
+				timing = 'date';
+			} else if (isTime(due)) {
+				itemStartTime = isTime(start) ? start : due.clone();
+				if (!isTime(start))
+					itemStartTime.adjust(0, 0, -DEFAULT_TASK_MINUTES, 0);
+				itemEndTime = due;
+				timing = hasStartProperty
+					? durationEndValue
+						? 'start-duration'
+						: 'start-due'
+					: 'due-only';
+			} else if (durationEndValue) {
+				itemEndTime = durationEndValue;
+				timing = 'start-duration';
+			} else {
+				itemEndTime = start.clone();
+				itemEndTime.adjust(0, 0, DEFAULT_TASK_MINUTES, 0);
+				timing = 'start-only';
+			}
+		}
+		if (!itemEndTime) {
+			itemEndTime = start.clone();
+			if (start.isDate) itemEndTime.adjust(1, 0, 0, 0);
+		}
+		const endProperty = getProperty(
+			component,
+			isTask && isTime(due) ? 'due' : 'dtend'
+		);
+		startValue = toCalendarDateTime(itemStartTime, startProperty, source);
+		end = toCalendarDateTime(itemEndTime, endProperty ?? startProperty, source);
+		if (
+			startValue instanceof Temporal.PlainDate &&
+			end instanceof Temporal.PlainDate
+		) {
+			if (end.equals(startValue)) end = end.add({ days: 1 });
+		} else if (
+			startValue instanceof Temporal.ZonedDateTime &&
+			end instanceof Temporal.ZonedDateTime &&
+			Temporal.ZonedDateTime.compare(end, startValue) <= 0
+		) {
+			end = startValue.add({ minutes: DEFAULT_TASK_MINUTES });
+		}
 	}
 	const recurrenceIdValue = getValue(component, 'recurrence-id');
 	const recurrenceId = isTime(recurrenceIdValue)
@@ -271,7 +288,7 @@ function componentForItem(
 			recurrenceId: recurrenceId ?? null
 		}),
 		calendarId: calendar.id,
-		kind: isTask ? 'task' : 'event',
+		kind: component.name === 'vtodo' ? 'task' : 'event',
 		title: valuesAsStrings(getValue(component, 'summary')),
 		allDay: startValue instanceof Temporal.PlainDate,
 		start: startValue,
@@ -292,25 +309,28 @@ function componentForItem(
 						isException: recurrence.isException
 					}
 				: null,
-		task: isTask
-			? {
-					status: taskStatus
-						? (taskStatus as TaskInfo['status'])
-						: 'NEEDS-ACTION',
-					completedAt: isTime(getValue(component, 'completed'))
-						? Temporal.Instant.fromEpochMilliseconds(
-								(
-									getValue(component, 'completed') as InstanceType<
-										typeof ICAL.Time
-									>
+		task:
+			component.name === 'vtodo'
+				? {
+						status: taskStatus
+							? (taskStatus as TaskInfo['status'])
+							: 'NEEDS-ACTION',
+						completedAt: isTime(getValue(component, 'completed'))
+							? Temporal.Instant.fromEpochMilliseconds(
+									(
+										getValue(component, 'completed') as InstanceType<
+											typeof ICAL.Time
+										>
+									)
+										.toJSDate()
+										.getTime()
 								)
-									.toJSDate()
-									.getTime()
-							)
-						: null,
-					timing: timing ?? 'start-only'
-				}
-			: null,
+							: null,
+						timing: timing ?? 'start-only',
+						start: taskDateValue(component, 'dtstart', source),
+						due: taskDateValue(component, 'due', source)
+					}
+				: null,
 		location: textProperty(component, 'location'),
 		description: textProperty(component, 'description'),
 		timeZone:
@@ -324,6 +344,90 @@ function componentForItem(
 	return correctCalendarItem(item);
 }
 
+type ICALTime = InstanceType<typeof ICAL.Time>;
+type OccurrenceDetails = ReturnType<
+	InstanceType<typeof ICAL.Event>['getOccurrenceDetails']
+>;
+
+const MAX_OCCURRENCE_ITERATIONS = 10_000;
+
+/** Copies a series master and moves its dates to one occurrence. */
+function occurrenceComponent(
+	master: ICAL.Component,
+	occurrenceStart: ICALTime
+): ICAL.Component {
+	const clone = new ICAL.Component(
+		JSON.parse(JSON.stringify(master.toJSON())) as unknown[]
+	);
+	const startProperty = clone.getFirstProperty('dtstart');
+	const originalStart = startProperty?.getFirstValue();
+	if (!startProperty || !isTime(originalStart)) return clone;
+	if (originalStart.compare(occurrenceStart) === 0) return clone;
+	for (const name of ['dtend', 'due']) {
+		const property = clone.getFirstProperty(name);
+		const value = property?.getFirstValue();
+		if (property && isTime(value)) {
+			const shifted = occurrenceStart.clone();
+			shifted.isDate = value.isDate;
+			shifted.addDuration(value.subtractDateTz(originalStart));
+			property.setValue(shifted);
+		}
+	}
+	const start = occurrenceStart.clone();
+	start.isDate = originalStart.isDate;
+	startProperty.setValue(start);
+	return clone;
+}
+
+function relatedExceptions(
+	master: ICAL.Component,
+	exceptions: ICAL.Component[]
+): ICAL.Component[] {
+	const uid = getValue(master, 'uid');
+	return exceptions.filter((exception) => getValue(exception, 'uid') === uid);
+}
+
+function isRecurringMaster(
+	master: ICAL.Component,
+	event: InstanceType<typeof ICAL.Event>
+): boolean {
+	return isTime(getValue(master, 'dtstart')) && event.isRecurring();
+}
+
+function occurrenceItem(
+	master: ICAL.Component,
+	event: InstanceType<typeof ICAL.Event>,
+	details: OccurrenceDetails,
+	calendar: Calendar,
+	source: ServerSource,
+	href: string,
+	etag: string | null
+): CalendarItem | null {
+	const isException = details.item !== event;
+	return componentForItem(
+		isException
+			? details.item.component
+			: occurrenceComponent(master, details.startDate),
+		calendar,
+		source,
+		href,
+		etag,
+		{
+			recurrenceId: details.recurrenceId.toString(),
+			isException,
+			seriesId: ''
+		}
+	);
+}
+
+function occurrenceStatus(details: OccurrenceDetails): string {
+	return valuesAsStrings(getValue(details.item.component, 'status'));
+}
+
+function isOpenStatus(status: string): boolean {
+	return status !== 'COMPLETED' && status !== 'CANCELLED';
+}
+
 export function parseCalendarObject(
 	data: string,
 	calendar: Calendar,
@@ -335,6 +439,8 @@ export function parseCalendarObject(
 ): CalendarItem[] {
 	const root = new ICAL.Component(ICAL.parse(data));
 	const items: CalendarItem[] = [];
+	const startRange = Temporal.Instant.from(from).epochMilliseconds;
+	const endRange = Temporal.Instant.from(to).epochMilliseconds;
 	for (const kind of ['vevent', 'vtodo']) {
 		const components = root.getAllSubcomponents(kind);
 		const masters = components.filter(
@@ -344,38 +450,113 @@ export function parseCalendarObject(
 			component.hasProperty('recurrence-id')
 		);
 		for (const master of masters) {
-			if (kind === 'vtodo') {
+			const event = new ICAL.Event(master, {
+				exceptions: relatedExceptions(master, exceptions)
+			});
+			if (!isRecurringMaster(master, event)) {
 				const item = componentForItem(master, calendar, source, href, etag);
 				if (item && overlapsRange(item, from, to)) items.push(item);
 				continue;
 			}
-			const event = new ICAL.Event(master, { exceptions });
-			if (!event.isRecurring()) {
-				const item = componentForItem(master, calendar, source, href, etag);
-				if (item && overlapsRange(item, from, to)) items.push(item);
-				continue;
-			}
-			const startRange = Temporal.Instant.from(from).epochMilliseconds;
-			const endRange = Temporal.Instant.from(to).epochMilliseconds;
 			const iterator = event.iterator();
-			for (let count = 0; count < 10_000; count++) {
+			for (let count = 0; count < MAX_OCCURRENCE_ITERATIONS; count++) {
 				const occurrence = iterator.next();
 				if (!occurrence) break;
 				const details = event.getOccurrenceDetails(occurrence);
-				const occurrenceStart = details.startDate.toJSDate().getTime();
-				if (occurrenceStart >= endRange) break;
-				if (details.endDate.toJSDate().getTime() <= startRange) continue;
-				const recurrenceId = details.recurrenceId.toString();
-				const item = componentForItem(
-					details.item.component,
+				if (details.startDate.toJSDate().getTime() >= endRange) break;
+				const occurrenceEnd = Math.max(
+					details.endDate.toJSDate().getTime(),
+					details.startDate.toJSDate().getTime() + 86_400_000
+				);
+				if (occurrenceEnd <= startRange) continue;
+				const item = occurrenceItem(
+					master,
+					event,
+					details,
 					calendar,
 					source,
 					href,
-					etag,
-					{ recurrenceId, isException: details.item !== event, seriesId: '' }
+					etag
 				);
-				if (item) items.push(item);
+				if (item && overlapsRange(item, from, to)) items.push(item);
 			}
+		}
+	}
+	return items;
+}
+
+export interface TaskWindow {
+	/** Occurrences starting from here through `to` are all returned. */
+	from: string;
+	to: string;
+}
+
+/**
+ * Parses every task in an object for task views. Non-recurring tasks are
+ * returned regardless of date. Recurring series return the latest open
+ * occurrence before the window, every occurrence inside it, the first open
+ * occurrence after it, and completed overrides.
+ */
+export function parseTaskObject(
+	data: string,
+	calendar: Calendar,
+	source: ServerSource,
+	href: string,
+	etag: string | null,
+	window: TaskWindow
+): CalendarItem[] {
+	const root = new ICAL.Component(ICAL.parse(data));
+	const components = root.getAllSubcomponents('vtodo');
+	const masters = components.filter(
+		(component) => !component.hasProperty('recurrence-id')
+	);
+	const exceptions = components.filter((component) =>
+		component.hasProperty('recurrence-id')
+	);
+	const windowStart = Temporal.Instant.from(window.from).epochMilliseconds;
+	const windowEnd = Temporal.Instant.from(window.to).epochMilliseconds;
+	const items: CalendarItem[] = [];
+	for (const master of masters) {
+		const event = new ICAL.Event(master, {
+			exceptions: relatedExceptions(master, exceptions)
+		});
+		if (!isRecurringMaster(master, event)) {
+			const item = componentForItem(master, calendar, source, href, etag);
+			if (item) items.push(item);
+			continue;
+		}
+		if (!isOpenStatus(valuesAsStrings(getValue(master, 'status')))) continue;
+		const selected: OccurrenceDetails[] = [];
+		let missed: OccurrenceDetails | null = null;
+		const iterator = event.iterator();
+		for (let count = 0; count < MAX_OCCURRENCE_ITERATIONS; count++) {
+			const occurrence = iterator.next();
+			if (!occurrence) break;
+			const details = event.getOccurrenceDetails(occurrence);
+			const start = details.startDate.toJSDate().getTime();
+			const status = occurrenceStatus(details);
+			if (start < windowStart) {
+				if (isOpenStatus(status)) missed = details;
+				else if (status === 'COMPLETED') selected.push(details);
+			} else if (start < windowEnd) {
+				selected.push(details);
+			} else if (isOpenStatus(status)) {
+				selected.push(details);
+				break;
+			}
+		}
+		if (missed) selected.unshift(missed);
+		for (const details of selected) {
+			const item = occurrenceItem(
+				master,
+				event,
+				details,
+				calendar,
+				source,
+				href,
+				etag
+			);
+			if (item) items.push(item);
 		}
 	}
 	return items;

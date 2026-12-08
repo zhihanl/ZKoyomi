@@ -67,8 +67,9 @@ export interface CalendarItem {
 	kind: 'event' | 'task';
 	title: string;
 	allDay: boolean;
-	start: CalendarDateTime;
-	end: CalendarDateTime;
+	/** Grid placement; null only for undated tasks. */
+	start: CalendarDateTime | null;
+	end: CalendarDateTime | null;
 	readOnly: boolean;
 	etag: string | null;
 	recurrence: RecurrenceInfo | null;
@@ -83,6 +84,12 @@ export interface CalendarItem {
 	participants?: Participant[];
 }
 
+/** An item that can be placed on the calendar grid. */
+export type ScheduledItem = CalendarItem & {
+	start: CalendarDateTime;
+	end: CalendarDateTime;
+};
+
 export interface RecurrenceInfo {
 	seriesId: string;
 	recurrenceId: string;
@@ -92,7 +99,16 @@ export interface RecurrenceInfo {
 export interface TaskInfo {
 	status: 'NEEDS-ACTION' | 'IN-PROCESS' | 'COMPLETED' | 'CANCELLED';
 	completedAt: Instant | null;
-	timing: 'start-due' | 'start-duration' | 'start-only' | 'due-only' | 'date';
+	timing:
+		| 'start-due'
+		| 'start-duration'
+		| 'start-only'
+		| 'due-only'
+		| 'date'
+		| 'undated';
+	/** The task's own DTSTART and DUE values, without grid synthesis. */
+	start: CalendarDateTime | null;
+	due: CalendarDateTime | null;
 }
 
 export interface ItemPatch {
@@ -101,8 +117,9 @@ export interface ItemPatch {
 	title?: string;
 	calendarId?: string;
 	allDay?: boolean;
-	start?: string;
-	end?: string;
+	/** Tasks accept null for both to remove their dates. */
+	start?: string | null;
+	end?: string | null;
 	status?: TaskInfo['status'];
 	location?: string | null;
 	description?: string | null;

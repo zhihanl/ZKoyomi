@@ -6,6 +6,7 @@ import {
 	createCaldavItem,
 	deleteCaldavItem,
 	fetchCaldavItems,
+	fetchCaldavTasks,
 	listCaldavCalendars,
 	patchCaldavItem,
 	testCaldavConnection
@@ -213,7 +214,7 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 		});
 		try {
 			expect(item.title).toBe('Past integration event');
-			expect(item.start.toString()).toBe(start.toString());
+			expect(item.start?.toString()).toBe(start.toString());
 		} finally {
 			await deleteCaldavItem(source, item.id, item.etag);
 		}
@@ -285,6 +286,108 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 					// The integration task is best-effort cleaned up on assertion failure.
 				}
 			}
+		}
+	});
+
+	it('creates, lists, schedules and clears an undated VTODO', async () => {
+		const now = Temporal.Now.zonedDateTimeISO('UTC');
+		const window = {
+			from: now.subtract({ days: 2 }).toInstant().toString(),
+			to: now.add({ days: 4 }).toInstant().toString()
+		};
+		const item = await createCaldavItem(source, events.id, {
+			kind: 'task',
+			title: `Undated ${randomUUID()}`,
+			start: null,
+			end: null,
+			allDay: false
+		});
+		let etag = item.etag;
+		try {
+			expect(item.start).toBeNull();
+			expect(item.task?.timing).toBe('undated');
+			const listed = await fetchCaldavTasks(source, events, window);
+			expect(listed.some((task) => task.id === item.id)).toBe(true);
+
+			const start = now.add({ days: 1 }).toPlainDate();
+			const scheduled = await patchCaldavItem(source, item.id, {
+				scope: 'series',
+				etag,
+				allDay: true,
+				start: start.toString(),
+				end: start.add({ days: 1 }).toString()
+			});
+			etag = scheduled.etag;
+			expect(scheduled.start?.toString()).toBe(start.toString());
+			expect(scheduled.task?.timing).toBe('date');
+
+			const cleared = await patchCaldavItem(source, item.id, {
+				scope: 'series',
+				etag,
+				start: null,
+				end: null
+			});
+			etag = cleared.etag;
+			expect(cleared.start).toBeNull();
+			expect(cleared.task?.timing).toBe('undated');
+		} finally {
+			await deleteCaldavItem(source, item.id, etag);
+		}
+	});
+
+	it('completes a single recurring task occurrence with an override', async () => {
+		const uid = randomUUID();
+		const today = Temporal.Now.plainDateISO('UTC');
+		const first = today.subtract({ days: 1 }).toString().replaceAll('-', '');
+		const objectUrl = new URL(`calendar/${uid}.ics`, source.url).toString();
+		await client.createCalendarObject({
+			calendar: { url: new URL('calendar/', source.url).toString() },
+			filename: `${uid}.ics`,
+			iCalString: `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//ZKoyomi//Test//EN\r\nBEGIN:VTODO\r\nUID:${uid}\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;VALUE=DATE:${first}\r\nDUE;VALUE=DATE:${first}\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Recurring ${uid}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n`
+		});
+		try {
+			const window = {
+				from: today.subtract({ days: 2 }).toString() + 'T00:00:00Z',
+				to: today.add({ days: 4 }).toString() + 'T00:00:00Z'
+			};
+			const occurrences = (await fetchCaldavTasks(source, events, window))
+				.filter((task) => task.title === `Recurring ${uid}`)
+				.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+			expect(occurrences.length).toBeGreaterThan(2);
+			const target = occurrences[1];
+			const completed = await patchCaldavItem(source, target.id, {
+				scope: 'occurrence',
+				etag: target.etag,
+				status: 'COMPLETED'
+			});
+			expect(completed.task?.status).toBe('COMPLETED');
+			expect(completed.recurrence?.isException).toBe(true);
+
+			const [object] = await client.fetchCalendarObjects({
+				calendar: { url: new URL('calendar/', source.url).toString() },
+				objectUrls: [objectUrl],
+				useMultiGet: true
+			});
+			expect(String(object.data)).toContain('RECURRENCE-ID');
+			expect(String(object.data)).toContain('STATUS:COMPLETED');
+
+			const after = (await fetchCaldavTasks(source, events, window)).filter(
+				(task) => task.title === `Recurring ${uid}`
+			);
+			expect(
+				after.filter((task) => task.task?.status === 'COMPLETED')
+			).toHaveLength(1);
+			expect(after.some((task) => task.task?.status === 'NEEDS-ACTION')).toBe(
+				true
+			);
+		} finally {
+			const [object] = await client.fetchCalendarObjects({
+				calendar: { url: new URL('calendar/', source.url).toString() },
+				objectUrls: [objectUrl],
+				useMultiGet: true
+			});
+			if (object)
+				await client.deleteObject({ url: object.url, etag: object.etag });
 		}
 	});
 });

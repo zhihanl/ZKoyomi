@@ -46,7 +46,7 @@ The system SHALL keep the same accessibly labeled top-right toolbar Settings ent
 - **AND** the button follows date navigation and the view dropdown in the toolbar's visual and keyboard traversal order
 
 ### Requirement: General preference controls
-General SHALL offer first day of week, System/Light/Dark theme, display time zone including an automatic browser-zone option, and time snap interval. Initial defaults SHALL retain Monday week start, system theme, browser time zone, and 15-minute snapping. Preferences SHALL apply immediately and persist per browser.
+General SHALL offer first day of week, System/Light/Dark theme, display time zone including an automatic browser-zone option, time snap interval, and default task calendar. Initial defaults SHALL retain Monday week start, system theme, browser time zone, and 15-minute snapping. Preferences SHALL apply immediately and persist per browser.
 
 #### Scenario: Reload saved preferences
 - **WHEN** the user changes valid General preferences and reloads the app
@@ -55,6 +55,15 @@ General SHALL offer first day of week, System/Light/Dark theme, display time zon
 #### Scenario: Apply explicit theme
 - **WHEN** the user selects Light or Dark
 - **THEN** that theme overrides the operating system color scheme
+
+#### Scenario: Choose a default task calendar
+- **WHEN** the user selects a writable task-capable calendar as the default task calendar
+- **THEN** quick-add in Inbox, Today, and Tomorrow creates tasks in that calendar
+
+#### Scenario: Default task calendar unavailable
+- **WHEN** no default is saved, or the saved default no longer exists or is not writable
+- **THEN** the first writable task-capable calendar in sidebar order is used
+- **AND** the control shows the calendar in effect without reporting a preference error
 
 ### Requirement: Week and time preference application
 Changing week start SHALL update the visible week containing the focused date. Changing display time zone SHALL reproject timed items, headings, today, and the current-time indicator without changing stored item instants or all-day dates. The chosen snap interval SHALL apply consistently to creation, movement, resizing, and minimum resize length.

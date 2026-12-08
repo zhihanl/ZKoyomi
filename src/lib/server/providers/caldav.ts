@@ -9,7 +9,11 @@ import type {
 } from '../../calendar/types.js';
 import { decodeItemId } from '../../calendar/identity.js';
 import { HttpError, providerHttpError } from '../errors.js';
-import { parseCalendarObject } from '../ical/parse.js';
+import {
+	parseCalendarObject,
+	parseTaskObject,
+	type TaskWindow
+} from '../ical/parse.js';
 import {
 	createCalendarObject,
 	deleteCalendarOccurrence,
@@ -31,6 +35,10 @@ const calendarRefs = new Map<
 const caldavRangeCache = new Map<
 	string,
 	{ version: string; items: CalendarItem[] }
+>();
+const caldavTaskCache = new Map<
+	string,
+	{ version: string; window: string; items: CalendarItem[] }
 >();
 let generation = getSourceGeneration();
 let epoch = 0;
@@ -64,6 +72,7 @@ export function invalidateCaldav(): void {
 	handles.clear();
 	calendarRefs.clear();
 	caldavRangeCache.clear();
+	caldavTaskCache.clear();
 	generation = getSourceGeneration();
 	epoch += 1;
 }
@@ -290,6 +299,10 @@ function caldavTime(value: string): string {
 }
 
 function paddedInstant(value: CalendarItem['start'], days: number): string {
+	if (value === null)
+		return Temporal.Now.instant()
+			.add({ hours: days * 24 })
+			.toString();
 	if (value instanceof Temporal.PlainDate) {
 		return value.add({ days }).toZonedDateTime('UTC').toInstant().toString();
 	}
@@ -303,32 +316,8 @@ export async function fetchCaldavItems(
 	to: string
 ): Promise<CalendarItem[]> {
 	const startedAt = currentGeneration();
-	const reference = calendarRefs.get(calendar.id);
-	const handle = await loadHandle(source);
-	const remote = reference
-		? handle.calendars.find(
-				(candidate) =>
-					stableId(source.id, candidate.url) === reference.calendar.id
-			)
-		: handle.calendars.find(
-				(candidate) => stableId(source.id, candidate.url) === calendar.id
-			);
-	const actual =
-		remote ??
-		handle.calendars.find(
-			(candidate) => stableId(source.id, candidate.url) === calendar.id
-		);
-	if (!actual) throw new HttpError(404, 'CalDAV calendar not found');
+	const { handle, actual, version } = await calendarVersion(source, calendar);
 	const cacheKey = `${calendar.id}:${from}:${to}`;
-	const versionResponse = await handle.client.propfind({
-		url: actual.url,
-		depth: '0',
-		props: {
-			'cs:getctag': {},
-			'd:sync-token': {}
-		}
-	});
-	const version = JSON.stringify(versionResponse[0]?.props ?? versionResponse);
 	const cached = caldavRangeCache.get(cacheKey);
 	if (cached?.version === version) return cached.items;
 	const timeRange = { start: caldavTime(from), end: caldavTime(to) };
@@ -388,6 +377,98 @@ export async function fetchCaldavItems(
 	if (startedAt === currentGeneration())
 		caldavRangeCache.set(cacheKey, { version, items });
 	return items;
+}
+
+async function calendarVersion(
+	source: ServerSource,
+	calendar: Calendar
+): Promise<{ handle: CaldavHandle; actual: DAVCalendar; version: string }> {
+	const reference = calendarRefs.get(calendar.id);
+	const handle = await loadHandle(source);
+	const remote = reference
+		? handle.calendars.find(
+				(candidate) =>
+					stableId(source.id, candidate.url) === reference.calendar.id
+			)
+		: undefined;
+	const actual =
+		remote ??
+		handle.calendars.find(
+			(candidate) => stableId(source.id, candidate.url) === calendar.id
+		);
+	if (!actual) throw new HttpError(404, 'CalDAV calendar not found');
+	const versionResponse = await handle.client.propfind({
+		url: actual.url,
+		depth: '0',
+		props: {
+			'cs:getctag': {},
+			'd:sync-token': {}
+		}
+	});
+	const version = JSON.stringify(versionResponse[0]?.props ?? versionResponse);
+	return { handle, actual, version };
+}
+
+/**
+ * Fetches every VTODO in a calendar without a time range. Results are cached
+ * per calendar until the collection version or the occurrence window changes.
+ */
+export async function fetchCaldavTasks(
+	source: ServerSource,
+	calendar: Calendar,
+	window: TaskWindow
+): Promise<CalendarItem[]> {
+	if (!calendar.supports.tasks) return [];
+	const startedAt = currentGeneration();
+	const { handle, actual, version } = await calendarVersion(source, calendar);
+	const windowKey = `${window.from}/${window.to}`;
+	const cached = caldavTaskCache.get(calendar.id);
+	if (cached?.version === version && cached.window === windowKey)
+		return cached.items;
+	const objects = await handle.client.fetchCalendarObjects({
+		calendar: actual,
+		filters: [
+			{
+				'comp-filter': {
+					_attributes: { name: 'VCALENDAR' },
+					'comp-filter': { _attributes: { name: 'VTODO' } }
+				}
+			}
+		]
+	});
+	const items = objects.flatMap((object) =>
+		object.data
+			? parseTaskObject(
+					String(object.data),
+					calendar,
+					source,
+					object.url,
+					object.etag ?? null,
+					window
+				)
+			: []
+	);
+	if (startedAt === currentGeneration())
+		caldavTaskCache.set(calendar.id, { version, window: windowKey, items });
+	return items;
+}
+
+/** Parses a written object, including undated tasks outside any range. */
+function parseWrittenObject(
+	data: string,
+	calendar: Calendar,
+	source: ServerSource,
+	href: string,
+	etag: string | null,
+	from: string,
+	to: string
+): CalendarItem[] {
+	return [
+		...parseCalendarObject(data, calendar, source, href, etag, from, to),
+		...parseTaskObject(data, calendar, source, href, etag, { from, to }).filter(
+			(item) => item.start === null
+		)
+	];
 }
 
 async function findRemoteCalendar(
@@ -483,6 +564,12 @@ export async function patchCaldavItem(
 			component.name === 'vevent' ? 'event' : 'task',
 			'visibility'
 		);
+	if (patch.start === null || patch.end === null) {
+		if (component.name !== 'vtodo')
+			throw new HttpError(400, 'Only tasks can remove their dates');
+		if (component.hasProperty('rrule') || component.hasProperty('rdate'))
+			throw new HttpError(400, 'Recurring tasks cannot remove their dates');
+	}
 	const updatedData = patchCalendarObject(
 		String(object.data),
 		objectRef.uid,
@@ -530,7 +617,7 @@ export async function patchCaldavItem(
 			throw providerHttpError(deleted.status);
 		}
 		const destinationHref = new URL(filename, destination.url).toString();
-		const items = parseCalendarObject(
+		const items = parseWrittenObject(
 			updatedData,
 			targetCalendar,
 			source,
@@ -552,7 +639,7 @@ export async function patchCaldavItem(
 		headers: patch.etag ? { 'If-Match': patch.etag } : undefined
 	});
 	if (!response.ok) throw providerHttpError(response.status);
-	const items = parseCalendarObject(
+	const items = parseWrittenObject(
 		updatedData,
 		normalized,
 		source,
@@ -620,7 +707,10 @@ export async function createCaldavItem(
 		assertEventFieldWritable(normalized, draft.kind, 'availability');
 	if (draft.visibility !== undefined)
 		assertEventFieldWritable(normalized, draft.kind, 'visibility');
-	if (!draft.start || !draft.end)
+	if (
+		(!draft.start || !draft.end) &&
+		(draft.kind !== 'task' || draft.start || draft.end)
+	)
 		throw new HttpError(400, 'Draft start and end are required');
 	const uid = randomUUID();
 	const data = createCalendarObject(draft, uid);
@@ -632,14 +722,14 @@ export async function createCaldavItem(
 	});
 	if (!response.ok) throw providerHttpError(response.status);
 	const href = new URL(filename, calendar.url).toString();
-	const items = parseCalendarObject(
+	const items = parseWrittenObject(
 		data,
 		normalized,
 		source,
 		href,
 		response.headers.get('etag'),
-		paddedInstant(draft.start, -1),
-		paddedInstant(draft.end, 1)
+		paddedInstant(draft.start ?? null, -1),
+		paddedInstant(draft.end ?? null, 1)
 	);
 	if (!items[0])
 		throw new HttpError(502, 'Provider returned an unreadable calendar item');

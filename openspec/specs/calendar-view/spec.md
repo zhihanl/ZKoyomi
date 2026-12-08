@@ -55,7 +55,7 @@ The system SHALL lay out overlapping timed items side by side within the usable 
 - **THEN** items can expand into those free lanes without covering the creation gutter
 
 ### Requirement: Task placement on the calendar
-The system SHALL place CalDAV tasks on the calendar according to their date fields: tasks with a start date-time render as blocks, tasks with only a due date-time render as a block ending at the due time with the default task length, date-only tasks render in the all-day row, and undated tasks are not shown.
+The system SHALL place CalDAV tasks on the calendar according to their date fields: tasks with a start date-time render as blocks, tasks with only a due date-time render as a block ending at the due time with the default task length, date-only tasks render in the all-day row, and undated tasks are not shown on the grid but remain available to task views. Recurring tasks SHALL render each occurrence in the visible range.
 
 #### Scenario: Task with start and due date-times
 - **WHEN** a task has DTSTART 14:00 and DUE 15:00
@@ -80,6 +80,11 @@ The system SHALL place CalDAV tasks on the calendar according to their date fiel
 #### Scenario: Undated task
 - **WHEN** a task has no start or due value
 - **THEN** it is not shown on the calendar
+- **AND** it is retained and shown in the Inbox task view
+
+#### Scenario: Recurring task
+- **WHEN** a task repeats daily and the week view is shown
+- **THEN** one occurrence renders on each day of the visible week, and completing one occurrence does not complete the others
 
 ### Requirement: Task blocks show completion state
 The system SHALL render tasks with a checkbox and SHALL render completed tasks in a visually muted, struck-through style distinct from events.
@@ -374,7 +379,7 @@ The editor SHALL use a themed floating card with a calendar color swatch, a prom
 - **THEN** its block uses a dashed calendar-colored outline and translucent fill and shows its time range and title or draft label when space permits
 
 ### Requirement: Type-appropriate editor fields
-The editor SHALL place the calendar or task-list selector at its upper left and the entry type at its upper right. It SHALL show fields relevant to the entry type and supported by the selected provider, and SHALL preserve the entry's type when editing an existing item.
+The editor SHALL place the calendar or task-list selector at its upper left and the entry type at its upper right. It SHALL show fields relevant to the entry type and supported by the selected provider, and SHALL preserve the entry's type when editing an existing item. Tasks SHALL be able to have no date.
 
 #### Scenario: Switch draft type
 - **WHEN** the user switches a new draft between event and task
@@ -387,6 +392,14 @@ The editor SHALL place the calendar or task-list selector at its upper left and 
 #### Scenario: Existing task
 - **WHEN** the user opens a task
 - **THEN** task completion is available and event-only fields are not shown
+
+#### Scenario: Remove a task's date
+- **WHEN** the user clears the date of a task in the editor and saves
+- **THEN** the task is saved without start or due values, leaves the calendar grid, and appears in Inbox
+
+#### Scenario: Schedule an undated task
+- **WHEN** the user opens an undated task and sets a date
+- **THEN** the task is saved with that date and appears in the matching calendar and task views
 
 ### Requirement: Extended provider-backed entry details
 The system SHALL allow supported event and task details to be viewed, created, and edited: time zone, recurrence, location, participants, description, and reminders; events SHALL additionally support availability and visibility when available. Unsupported controls SHALL be identified or omitted, and unsupported values SHALL not be silently discarded.
@@ -500,11 +513,15 @@ The system SHALL show a secondary start-to-end time range beneath each timed eve
 - **AND** editable task completion controls remain operable
 
 ### Requirement: Application page title
-The calendar page SHALL use `ZKoyomi` as its browser page and tab title.
+Calendar and task pages SHALL use `ZKoyomi` as their browser page and tab title.
 
 #### Scenario: Navigate the calendar
 - **WHEN** the user changes the visible date range or calendar view
 - **THEN** the browser page title remains exactly `ZKoyomi` and the visible date heading reflects the selected range
+
+#### Scenario: Navigate task views
+- **WHEN** the user switches between task views
+- **THEN** the browser page title remains exactly `ZKoyomi`
 
 ### Requirement: Collapsible application sidebar
 The system SHALL display a sidebar extending to the top of the desktop application, containing the ZKoyomi home link, with the toolbar and calendar beside it. One toolbar toggle immediately before the date heading SHALL hide or reopen the sidebar and expose its expanded state accessibly.
@@ -540,18 +557,6 @@ On narrow screens the system SHALL offer the sidebar as an overlay drawer, initi
 - **WHEN** the user opens the drawer and changes a calendar visibility control
 - **THEN** the existing calendar visibility behavior applies and the drawer can still be closed
 
-### Requirement: Placeholder application view control
-The sidebar SHALL replace Create with a joined control labelled Calendar and Tasks. Calendar SHALL be identified as the current view, and both segments SHALL be presented as unavailable placeholders without switching views or creating entries.
-
-#### Scenario: Sidebar navigation placeholders
-- **WHEN** the sidebar is visible
-- **THEN** Calendar and Tasks appear together with Calendar identified as current and the unavailable state exposed accessibly
-- **AND** there is no separate Calendars heading or sidebar Create button
-
-#### Scenario: Placeholder activation
-- **WHEN** the user attempts to activate either placeholder
-- **THEN** the current calendar view and its state remain unchanged and no entry editor opens or provider write occurs
-
 ### Requirement: Creation without the sidebar Create button
 The system SHALL retain timed and all-day grid creation and the C keyboard shortcut after the sidebar Create button is removed.
 
@@ -575,3 +580,30 @@ All calendar toolbar buttons and the sidebar Calendar/Tasks control SHALL share 
 - **WHEN** the user hovers, focuses, or encounters a disabled calendar toolbar or sidebar view control in either theme
 - **THEN** its state is clearly distinguishable with consistent themed styling and visible keyboard focus where applicable
 - **AND** the styling change does not alter editor or settings dialog buttons
+
+### Requirement: Application view switch
+The sidebar SHALL show a joined Calendar/Tasks control that switches between the calendar grid and the task views and identifies the current view. Calendar SHALL show the calendar sidebar content and grid at `/`; Tasks SHALL show the task sidebar and the most recently used task view, defaulting to Today.
+
+#### Scenario: Switch to tasks
+- **WHEN** the user activates Tasks while the calendar grid is shown
+- **THEN** the task sidebar and Today view replace the calendar sidebar content and grid, and Tasks is identified as current
+
+#### Scenario: Return to the calendar
+- **WHEN** the user activates Calendar from a task view
+- **THEN** the calendar sidebar content and grid return with the previously displayed date, view mode, zoom, and calendar visibility unchanged
+
+#### Scenario: Keyboard operation
+- **WHEN** the user operates the view switch by keyboard
+- **THEN** both segments are focusable, show visible focus, and expose which view is current
+
+### Requirement: Calendar controls hidden in task views
+While a task view is shown, the toolbar SHALL keep the sidebar toggle and Settings, SHALL show the task view's title in place of the date heading, and SHALL hide date navigation, Today, and the view dropdown. Date navigation shortcuts SHALL be inactive, and C SHALL focus the quick-add input when one is offered.
+
+#### Scenario: Toolbar in a task view
+- **WHEN** the Tomorrow task view is shown
+- **THEN** the toolbar shows the sidebar toggle, the heading Tomorrow, and Settings, without date navigation or the view dropdown
+
+#### Scenario: Shortcuts in a task view
+- **WHEN** the user presses the Right arrow key or T outside an input in a task view
+- **THEN** the view does not change
+- **AND** pressing C focuses quick-add instead of opening a calendar draft

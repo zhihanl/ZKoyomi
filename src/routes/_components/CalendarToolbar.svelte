@@ -8,7 +8,8 @@
 		onGoToday,
 		onSettings,
 		settingsEnabled,
-		onViewModeChange
+		onViewModeChange,
+		taskTitle = null
 	}: {
 		viewMode: 'week' | 'three-day' | 'day';
 		rangeTitle: string;
@@ -19,6 +20,7 @@
 		onSettings: (event: MouseEvent) => void;
 		settingsEnabled: boolean;
 		onViewModeChange: (mode: 'week' | 'three-day' | 'day') => void;
+		taskTitle?: string | null;
 	} = $props();
 
 	function changeView(mode: string): void {
@@ -50,29 +52,31 @@
 				<path d="M9 4v16" />
 			</svg>
 		</button>
-		<h1>{rangeTitle}</h1>
+		<h1>{taskTitle ?? rangeTitle}</h1>
 	</div>
 	<nav class="toolbar-controls" aria-label="Calendar controls">
-		<div class="date-navigation" aria-label="Date navigation">
-			<button aria-label="Previous range" onclick={() => onNavigate(-1)}>
-				‹
-			</button>
-			<button class="today-button" onclick={onGoToday}>Today</button>
-			<button aria-label="Next range" onclick={() => onNavigate(1)}>›</button>
-		</div>
-		<select
-			class="view-select"
-			class:view-day={viewMode === 'day'}
-			class:view-three-day={viewMode === 'three-day'}
-			class:view-week={viewMode === 'week'}
-			aria-label="Calendar view"
-			value={viewMode}
-			onchange={(event) => changeView(event.currentTarget.value)}
-		>
-			<option value="day">Day</option>
-			<option value="three-day">3 days</option>
-			<option value="week">Week</option>
-		</select>
+		{#if taskTitle === null}
+			<div class="date-navigation" aria-label="Date navigation">
+				<button aria-label="Previous range" onclick={() => onNavigate(-1)}>
+					‹
+				</button>
+				<button class="today-button" onclick={onGoToday}>Today</button>
+				<button aria-label="Next range" onclick={() => onNavigate(1)}>›</button>
+			</div>
+			<select
+				class="view-select"
+				class:view-day={viewMode === 'day'}
+				class:view-three-day={viewMode === 'three-day'}
+				class:view-week={viewMode === 'week'}
+				aria-label="Calendar view"
+				value={viewMode}
+				onchange={(event) => changeView(event.currentTarget.value)}
+			>
+				<option value="day">Day</option>
+				<option value="three-day">3 days</option>
+				<option value="week">Week</option>
+			</select>
+		{/if}
 		<button
 			class="settings-button"
 			disabled={!settingsEnabled}

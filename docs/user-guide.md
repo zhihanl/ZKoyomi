@@ -8,9 +8,10 @@ The time axis uses 12-hour labels such as `1 PM`.
 
 Use the sidebar toggle immediately before the date to hide or reopen the
 sidebar. On narrow screens it opens a drawer over the calendar; use the same
-toggle or Escape to close it. The Calendar and Tasks buttons are placeholders:
-Calendar is the current view, and switching to a task list is not yet available.
-Connected calendars and their visibility controls remain in the sidebar.
+toggle or Escape to close it. Use the Calendar and Tasks links at the top of
+the sidebar to switch between the calendar grid and the task views. In
+Calendar mode the sidebar lists connected calendars and their visibility
+controls.
 
 Choose Day, 3 days, or Week from the Calendar view dropdown. Day and 3 days
 start at the focused date; three-day ranges show that date and the next two
@@ -28,6 +29,46 @@ crowded blocks prioritize the title; the complete title and range remain
 available on hover and to assistive technology. All-day entries remain
 date-based and do not show clock times.
 
+## Tasks
+
+Select Tasks in the sidebar to open the task views. The sidebar then lists
+Inbox, Today, and Tomorrow, followed by every calendar that supports tasks,
+grouped by source. Each view has its own address (for example `/tasks/today`),
+so back/forward and bookmarks work. Tasks reopens the last task view you used;
+Calendar returns to the grid with its date, view, zoom, scroll position, and
+calendar visibility unchanged. The toolbar's date navigation and view dropdown
+are hidden in task views. On narrow screens, choosing a view closes the drawer.
+
+- **Inbox** lists open tasks that have no date.
+- **Today** starts with a collapsible Overdue section, followed by today's
+  open tasks in time order. Timed tasks become overdue at their due time;
+  date-only tasks become overdue after their day ends.
+- **Tomorrow** lists tomorrow's open tasks in time order.
+- **A calendar** lists its open tasks: No date first, then one heading per
+  date.
+
+Inbox, Today, and Tomorrow show a count badge for their open tasks; Today's
+count description also includes the number of overdue tasks. Calendar
+visibility only affects the grid: every task calendar is included in task
+views.
+
+Tick a row's checkbox to complete or reopen it, or select the row to open it
+in the entry editor. Completing one occurrence of a recurring task completes
+only that occurrence, and each recurring series appears once per list.
+Read-only calendars show their tasks with a disabled checkbox.
+
+Today, Tomorrow, and calendar lists end with a collapsed Completed section.
+Today and Tomorrow show completed tasks scheduled for that day. A calendar list shows
+tasks completed in the last 30 days and loads older completed tasks as you
+scroll to the end of the section; use Retry if loading fails.
+
+Use the field at the top of a task view to quick-add a task: type a title
+and press Enter. Press C outside an input or dialog to focus it. Inbox adds
+an undated task, Today and Tomorrow add a task due that day, and a writable
+calendar list adds an undated task to that calendar. Inbox, Today, and
+Tomorrow add to the Default task list chosen in Settings; when it is unset or
+unavailable, the first writable task calendar is used.
+
 ## Entry editor
 
 Creating or opening an entry shows a floating editor near its calendar block
@@ -44,6 +85,11 @@ and visibility controls; these are event-only and are unavailable for CalDAV
 calendars. Blank location and description fields clear those values; omitted
 API patch fields preserve existing values. Existing entry types cannot be
 changed.
+
+Tasks can be undated. Select No date to clear a task's start and due times;
+the task moves to the Inbox and to its calendar's No date section. Clear No
+date to give the task a date again. No date is unavailable for read-only and
+recurring tasks.
 
 Google events expose time-zone, common recurrence, reminder, and participant
 controls where supported. Their time fields use the editor's selected zone;
@@ -72,7 +118,10 @@ shortcuts are suspended while it is open.
 General preferences apply immediately and persist only in the current
 browser. Defaults are Monday week start, System theme, Automatic browser time
 zone, and 15-minute snapping. Choose any weekday, System/Light/Dark, an IANA
-display time zone, or 5/10/15/30/60-minute snapping. A zone change changes
+display time zone, or 5/10/15/30/60-minute snapping. When a writable task
+calendar exists, Default task list chooses where Inbox, Today, and Tomorrow
+quick-add new tasks; each option shows the calendar and its source name.
+A zone change changes
 display, not stored event instants or all-day dates. Snapping applies to
 creation/movement/resizing; the minimum resize length is one interval.
 Existing zoom and visibility preferences are retained. Invalid saved

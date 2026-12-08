@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount, untrack, tick } from 'svelte';
+	import { onMount, untrack, tick, type Snippet } from 'svelte';
+	import { page } from '$app/state';
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
 	import CalendarToolbar from './CalendarToolbar.svelte';
@@ -8,14 +9,26 @@
 	import {
 		defaultPreferences,
 		readPreferences,
+		resolveDefaultTaskCalendar,
 		savePreferences,
 		validatePreferences,
 		type GeneralPreferences
 	} from '#lib/calendar/preferences.js';
 	import {
+		ApiResponseError,
+		applyItemPatch,
 		createItemStore,
-		getPrefetchRange
+		getPrefetchRange,
+		requestItemDelete,
+		requestItemPatch
 	} from '#lib/calendar/client-store.js';
+	import { createClock } from '#lib/calendar/tasks/clock.js';
+	import { taskCounts } from '#lib/calendar/tasks/derive.js';
+	import { createTaskStore } from '#lib/calendar/tasks/store.js';
+	import {
+		setTaskContext,
+		type QuickAddRequest
+	} from '#lib/calendar/tasks/context.js';
 	import {
 		layoutAllDayItems,
 		layoutTimedItems
@@ -46,6 +59,7 @@
 		CalendarViewMode,
 		EventAvailability,
 		EventVisibility,
+		ItemPatch,
 		RecurrenceRule,
 		Reminder,
 		Participant,
@@ -54,7 +68,18 @@
 		ZonedDateTime
 	} from '#lib/calendar/types.js';
 
+	let { children }: { children?: Snippet } = $props();
+
 	const itemStore = createItemStore();
+	const taskStore = createTaskStore();
+	const clock = createClock();
+	const tasksMode = $derived(page.url.pathname.startsWith('/tasks'));
+	/** Anything but the calendar grid route renders the routed page instead. */
+	const showGrid = $derived(page.route.id === '/');
+	let lastTaskView = $state<string>('today');
+	let clockNow = $state(Temporal.Now.instant());
+	let calendarsLoaded = $state(false);
+	let savedGridScroll: number | null = null;
 	let preferences = $state<GeneralPreferences>({ ...defaultPreferences });
 	const displayZone = $derived(
 		preferences.timeZone === 'auto'
@@ -107,6 +132,7 @@
 		end: string;
 	} | null>(null);
 	let editorAllDay = $state(false);
+	let editorNoDate = $state(false);
 	let editorCalendarId = $state('');
 	let editorKind = $state<'event' | 'task'>('event');
 	let editorCompleted = $state(false);
@@ -141,6 +167,24 @@
 	} | null = null;
 	let suppressClick = false;
 
+	const taskState = $state({
+		tasks: [] as CalendarItem[],
+		loading: false,
+		loaded: false,
+		error: null as string | null
+	});
+	const unsubscribeTasks = taskStore.state.subscribe((state) => {
+		taskState.tasks = state.tasks;
+		taskState.loading = state.loading;
+		taskState.loaded = state.loaded;
+		taskState.error = state.error;
+		if (selectedItem) {
+			selectedItem =
+				state.tasks.find((item) => item.id === selectedItem?.id) ??
+				selectedItem;
+		}
+	});
+
 	const unsubscribe = itemStore.state.subscribe((state) => {
 		itemState.items = state.items;
 		itemState.loading = state.loading;
@@ -151,6 +195,81 @@
 				state.items.find((item) => item.id === selectedItem?.id) ??
 				selectedItem;
 		}
+	});
+
+	const taskClock = $derived({ now: clockNow, zone: displayZone });
+	const taskCalendars = $derived(
+		calendars.filter((calendar) => calendar.supports.tasks)
+	);
+	const defaultTaskCalendar = $derived(
+		resolveDefaultTaskCalendar(calendars, preferences.defaultTaskCalendarId)
+	);
+	const sidebarTaskCounts = $derived(
+		taskState.loaded ? taskCounts(taskState.tasks, taskClock) : null
+	);
+	const currentTaskView = $derived(
+		page.route.id === '/tasks/[view=taskView]'
+			? (page.params.view ?? null)
+			: page.route.id === '/tasks/calendar/[id]'
+				? `calendar:${page.params.id}`
+				: null
+	);
+	const taskTitle = $derived.by(() => {
+		if (!tasksMode) return null;
+		if (page.route.id === '/tasks/[view=taskView]') {
+			const view = page.params.view;
+			return view === 'inbox'
+				? 'Inbox'
+				: view === 'tomorrow'
+					? 'Tomorrow'
+					: 'Today';
+		}
+		if (page.route.id === '/tasks/calendar/[id]') {
+			const calendar = taskCalendars.find(
+				(candidate) => candidate.id === page.params.id
+			);
+			return calendar?.name ?? (calendarsLoaded ? 'Task list not found' : '');
+		}
+		return 'Tasks';
+	});
+
+	setTaskContext({
+		get tasks() {
+			return taskState.tasks;
+		},
+		get loading() {
+			return taskState.loading;
+		},
+		get loaded() {
+			return taskState.loaded;
+		},
+		get error() {
+			return taskState.error;
+		},
+		get calendarsLoaded() {
+			return calendarsLoaded;
+		},
+		get calendars() {
+			return taskCalendars;
+		},
+		get sources() {
+			return sources;
+		},
+		get clock() {
+			return taskClock;
+		},
+		get defaultCalendar() {
+			return defaultTaskCalendar;
+		},
+		get editingItemId() {
+			return editorOpen ? (selectedItem?.id ?? null) : null;
+		},
+		reload: () => taskStore.load(),
+		openTask,
+		toggleCompletion: (item) => toggleTaskCompletion(item),
+		quickAdd,
+		loadCompleted: (calendarId, cursor) =>
+			taskStore.loadCompleted(calendarId, cursor)
 	});
 
 	const visibleRange = $derived.by(() => {
@@ -308,6 +427,7 @@
 				...calendar,
 				visible: savedVisibility[calendar.id] ?? calendar.visible
 			}));
+			calendarsLoaded = true;
 		} catch (error) {
 			visibilityError =
 				error instanceof Error
@@ -373,6 +493,7 @@
 				.map((calendar) => calendar.id)
 		);
 		itemStore.pruneCalendars(affected);
+		taskStore.pruneCalendars(affected);
 		sources = sources.filter((source) => source.id !== sourceId);
 		calendars = calendars.filter((calendar) => !affected.has(calendar.id));
 		if (selectedItem && affected.has(selectedItem.calendarId)) {
@@ -381,7 +502,10 @@
 			itemState.notice = 'The connection changed; its entry editor was closed.';
 		}
 		await loadCalendars();
-		await loadVisibleItems();
+		await Promise.all([
+			loadVisibleItems(),
+			taskStore.load().catch(() => undefined)
+		]);
 	}
 
 	function readVisibilityPreferences(): Record<string, boolean> {
@@ -481,23 +605,53 @@
 		editorReminders = item.reminders ?? [];
 		editorParticipants = item.participants ?? [];
 		editorAllDay = item.allDay;
-		editorStart = item.allDay
-			? (item.start as PlainDate).toString()
-			: toDisplayZone(item.start as ZonedDateTime, editorTimeZone)
-					.toPlainDateTime()
-					.toString()
-					.slice(0, 16);
-		editorEnd = item.allDay
-			? (item.end as PlainDate).toString()
-			: toDisplayZone(item.end as ZonedDateTime, editorTimeZone)
-					.toPlainDateTime()
-					.toString()
-					.slice(0, 16);
+		editorNoDate = item.start === null;
+		if (item.start === null || item.end === null) {
+			setDefaultEditorTimes(now.toPlainDate());
+		} else {
+			editorStart = item.allDay
+				? (item.start as PlainDate).toString()
+				: toDisplayZone(item.start as ZonedDateTime, editorTimeZone)
+						.toPlainDateTime()
+						.toString()
+						.slice(0, 16);
+			editorEnd = item.allDay
+				? (item.end as PlainDate).toString()
+				: toDisplayZone(item.end as ZonedDateTime, editorTimeZone)
+						.toPlainDateTime()
+						.toString()
+						.slice(0, 16);
+		}
 		editorCalendarId = item.calendarId;
 		editorKind = item.kind;
 		editorCompleted = item.task?.status === 'COMPLETED';
 		editorError = null;
 		editorOpen = true;
+		updateEditorPreview();
+	}
+
+	function openTask(item: CalendarItem, anchor: HTMLElement): void {
+		if (narrowScreen) sidebarOpen = false;
+		openItem(item);
+		editorAnchor = anchor;
+	}
+
+	/** Fills the editor's hidden time fields for an undated task. */
+	function setDefaultEditorTimes(date: PlainDate): void {
+		const start = date.toZonedDateTime({
+			timeZone: editorTimeZone,
+			plainTime: '09:00'
+		});
+		editorStart = start.toPlainDateTime().toString().slice(0, 16);
+		editorEnd = start
+			.add({ minutes: Math.max(30, snapMinutes) })
+			.toPlainDateTime()
+			.toString()
+			.slice(0, 16);
+	}
+
+	function changeEditorNoDate(noDate: boolean): void {
+		editorNoDate = noDate;
 		updateEditorPreview();
 	}
 
@@ -510,6 +664,7 @@
 		selectedItem = null;
 		editorAnchor = anchor;
 		editorAllDay = allDay;
+		editorNoDate = false;
 		editorKind = 'event';
 		editorCompleted = false;
 		editorTitle = '';
@@ -552,6 +707,7 @@
 
 	function changeEditorKind(kind: 'event' | 'task'): void {
 		editorKind = kind;
+		if (kind === 'event') editorNoDate = false;
 		const supportsKind = (calendar: Calendar) =>
 			kind === 'event' ? calendar.supports.events : calendar.supports.tasks;
 		const current = calendars.find(
@@ -575,6 +731,11 @@
 	}
 
 	function updateEditorPreview(): void {
+		if (editorNoDate && editorKind === 'task') {
+			editorDateError = null;
+			editorPreview = null;
+			return;
+		}
 		try {
 			if (editorAllDay) {
 				const start = Temporal.PlainDate.from(editorStart);
@@ -762,16 +923,21 @@
 					`Choose a writable calendar that supports ${editorKind}s.`
 				);
 			}
-			const start = editorAllDay
-				? Temporal.PlainDate.from(editorStart).toString()
-				: Temporal.PlainDateTime.from(editorStart)
-						.toZonedDateTime(editorTimeZone)
-						.toString();
-			const end = editorAllDay
-				? Temporal.PlainDate.from(editorEnd).toString()
-				: Temporal.PlainDateTime.from(editorEnd)
-						.toZonedDateTime(editorTimeZone)
-						.toString();
+			const undated = editorKind === 'task' && editorNoDate;
+			const start = undated
+				? null
+				: editorAllDay
+					? Temporal.PlainDate.from(editorStart).toString()
+					: Temporal.PlainDateTime.from(editorStart)
+							.toZonedDateTime(editorTimeZone)
+							.toString();
+			const end = undated
+				? null
+				: editorAllDay
+					? Temporal.PlainDate.from(editorEnd).toString()
+					: Temporal.PlainDateTime.from(editorEnd)
+							.toZonedDateTime(editorTimeZone)
+							.toString();
 			const eventDetails =
 				editorKind === 'event'
 					? {
@@ -797,7 +963,7 @@
 				if (!confirmed) return;
 			}
 			if (selectedItem) {
-				await itemStore.update(selectedItem.id, {
+				await updateItem(selectedItem, {
 					scope: 'series',
 					etag: selectedItem.etag,
 					title: editorTitle,
@@ -837,7 +1003,7 @@
 							}
 						: {}),
 					calendarId: editorCalendarId,
-					allDay: editorAllDay,
+					...(undated ? {} : { allDay: editorAllDay }),
 					start,
 					end,
 					...(selectedItem.task
@@ -845,13 +1011,13 @@
 						: {})
 				});
 			} else {
-				await itemStore.create({
+				const created = await itemStore.create({
 					calendarId: editorCalendarId,
 					title: editorTitle,
 					location: editorLocation || null,
 					description: editorDescription || null,
 					...eventDetails,
-					allDay: editorAllDay,
+					allDay: undated ? false : editorAllDay,
 					start,
 					end,
 					kind: editorKind,
@@ -859,6 +1025,7 @@
 						? { status: 'COMPLETED' }
 						: {})
 				});
+				taskStore.upsertLocal(created);
 			}
 			editorOpen = false;
 			selectedItem = null;
@@ -945,7 +1112,7 @@
 	}
 
 	function scrollToInitialPosition(): void {
-		if (!scrollElement || initialScrollApplied) return;
+		if (!scrollElement || initialScrollApplied || tasksMode) return;
 		const nowIsVisible =
 			Temporal.PlainDate.compare(
 				visibleRange.start.toPlainDate(),
@@ -1002,6 +1169,15 @@
 		) {
 			event.preventDefault();
 			void deleteSelectedItem();
+			return;
+		}
+		if (!showGrid) {
+			const quickAdd =
+				document.querySelector<HTMLInputElement>('[data-quick-add]');
+			if (event.key.toLowerCase() === 'c' && quickAdd) {
+				event.preventDefault();
+				quickAdd.focus();
+			}
 			return;
 		}
 		if (event.key.toLowerCase() === 't') goToday();
@@ -1063,33 +1239,124 @@
 		);
 	}
 
-	async function deleteSelectedItem(): Promise<void> {
-		if (!selectedItem) return;
+	/**
+	 * Saves a patch through whichever stores hold the item, so the grid and the
+	 * task views stay in step. Tasks outside the loaded grid range or without
+	 * dates only live in the task store.
+	 */
+	async function updateItem(
+		original: CalendarItem,
+		patch: ItemPatch
+	): Promise<CalendarItem> {
+		const tracked = original.task !== null;
+		if (tracked) taskStore.upsertLocal(applyItemPatch(original, patch));
 		try {
-			await itemStore.remove(selectedItem.id);
+			let saved: CalendarItem;
+			if (itemStore.has(original.id)) {
+				saved = await itemStore.update(original.id, patch);
+			} else {
+				saved = await requestItemPatch(
+					fetch,
+					original.id,
+					patch,
+					original.etag
+				);
+				itemStore.upsertLocal(saved);
+			}
+			if (tracked || saved.task) taskStore.upsertLocal(saved);
+			if (patch.scope === 'series' && original.recurrence) {
+				void taskStore.load().catch(() => undefined);
+			}
+			return saved;
+		} catch (error) {
+			if (tracked) taskStore.upsertLocal(original);
+			if (!itemStore.has(original.id)) {
+				itemState.notice =
+					error instanceof Error ? error.message : 'Could not save entry';
+			}
+			if (error instanceof ApiResponseError && error.conflict) {
+				void taskStore.load().catch(() => undefined);
+			}
+			throw error;
+		}
+	}
+
+	async function deleteSelectedItem(): Promise<void> {
+		const item = selectedItem;
+		if (!item) return;
+		const task = taskStore.find(item.id);
+		if (task) taskStore.removeLocal(item.id);
+		try {
+			if (itemStore.has(item.id)) await itemStore.remove(item.id);
+			else await requestItemDelete(fetch, item.id);
 			editorOpen = false;
 			selectedItem = null;
+			if (item.recurrence) void taskStore.load().catch(() => undefined);
 		} catch (error) {
+			if (task) taskStore.upsertLocal(task);
 			itemState.notice =
 				error instanceof Error ? error.message : 'Could not delete item';
+			if (error instanceof ApiResponseError && error.conflict) {
+				void taskStore.load().catch(() => undefined);
+			}
 		}
 	}
 
 	async function toggleTaskCompletion(
 		item: CalendarItem,
-		event: Event
+		event?: Event
 	): Promise<void> {
-		event.stopPropagation();
+		event?.stopPropagation();
 		if (!item.task || item.readOnly) return;
 		try {
-			await itemStore.update(item.id, {
-				scope: 'series',
+			await updateItem(item, {
+				scope: item.recurrence ? 'occurrence' : 'series',
 				etag: item.etag,
 				status: item.task.status === 'COMPLETED' ? 'NEEDS-ACTION' : 'COMPLETED'
 			});
 		} catch (error) {
 			itemState.notice =
 				error instanceof Error ? error.message : 'Could not update task';
+		}
+	}
+
+	async function quickAdd({
+		title,
+		calendarId,
+		date
+	}: QuickAddRequest): Promise<void> {
+		const placeholder: CalendarItem = {
+			id: `pending:${crypto.randomUUID()}`,
+			calendarId,
+			kind: 'task',
+			title,
+			allDay: date !== null,
+			start: date,
+			end: date?.add({ days: 1 }) ?? null,
+			readOnly: true,
+			etag: null,
+			recurrence: null,
+			task: {
+				status: 'NEEDS-ACTION',
+				completedAt: null,
+				timing: date ? 'date' : 'undated',
+				start: null,
+				due: date
+			}
+		};
+		taskStore.upsertLocal(placeholder);
+		try {
+			const created = await itemStore.create({
+				calendarId,
+				title,
+				kind: 'task',
+				allDay: date !== null,
+				start: date?.toString() ?? null,
+				end: date?.add({ days: 1 }).toString() ?? null
+			});
+			taskStore.upsertLocal(created);
+		} finally {
+			taskStore.removeLocal(placeholder.id);
 		}
 	}
 
@@ -1470,20 +1737,18 @@
 				}
 				if (values.itemId) {
 					const item = itemById(values.itemId);
-					void itemStore
-						.update(item.id, {
-							scope: effect.scope,
-							etag: item.etag,
-							allDay: values.allDay,
-							start: values.start,
-							end: values.end
-						})
-						.catch((error: unknown) => {
-							itemState.notice =
-								error instanceof Error
-									? error.message
-									: 'Could not save calendar item';
-						});
+					void updateItem(item, {
+						scope: effect.scope,
+						etag: item.etag,
+						allDay: values.allDay,
+						start: values.start,
+						end: values.end
+					}).catch((error: unknown) => {
+						itemState.notice =
+							error instanceof Error
+								? error.message
+								: 'Could not save calendar item';
+					});
 				} else {
 					void createPointerDraft(values);
 				}
@@ -1563,6 +1828,7 @@
 		editorKind = 'event';
 		editorCompleted = false;
 		editorAllDay = values.allDay;
+		editorNoDate = false;
 		editorStart = values.allDay
 			? values.start
 			: Temporal.ZonedDateTime.from(values.start)
@@ -1730,7 +1996,11 @@
 		focusDate = now.toPlainDate();
 		document.documentElement.dataset.theme = preferences.theme;
 		mounted = true;
-		void loadCalendars().catch(() => undefined);
+		const unsubscribeClock = clock.subscribe((instant) => (clockNow = instant));
+		void loadCalendars()
+			.catch(() => undefined)
+			.then(() => taskStore.load())
+			.catch(() => undefined);
 		if (
 			new URL(window.location.href).searchParams.get('settings') === 'sources'
 		) {
@@ -1763,11 +2033,13 @@
 		const pollTimer = window.setInterval(() => {
 			if (document.visibilityState === 'visible') {
 				void loadVisibleItems().catch(() => undefined);
+				if (taskState.loaded) void taskStore.load().catch(() => undefined);
 			}
 		}, 60_000);
 		const refreshOnFocus = () => {
 			if (document.visibilityState === 'visible') {
 				void loadVisibleItems().catch(() => undefined);
+				if (taskState.loaded) void taskStore.load().catch(() => undefined);
 			}
 		};
 		window.addEventListener('focus', refreshOnFocus);
@@ -1782,6 +2054,8 @@
 			window.removeEventListener('keydown', handleKeydown);
 			narrowQuery.removeEventListener('change', updateSidebarLayout);
 			document.removeEventListener('pointerdown', closeDrawerOutside);
+			unsubscribeClock();
+			unsubscribeTasks();
 			unsubscribe();
 		};
 	});
@@ -1800,6 +2074,28 @@
 		initialScrollApplied = false;
 		requestAnimationFrame(scrollToInitialPosition);
 	});
+
+	$effect(() => {
+		if (currentTaskView !== null) lastTaskView = currentTaskView;
+	});
+
+	$effect.pre(() => {
+		const hidden = !showGrid;
+		untrack(() => {
+			if (!scrollElement) return;
+			if (hidden) {
+				savedGridScroll = scrollElement.scrollTop;
+			} else if (savedGridScroll !== null) {
+				const restored = savedGridScroll;
+				savedGridScroll = null;
+				void tick().then(() => {
+					scrollElement.scrollTop = restored;
+				});
+			} else {
+				void tick().then(scrollToInitialPosition);
+			}
+		});
+	});
 </script>
 
 <svelte:head>
@@ -1813,10 +2109,17 @@
 <main class="calendar-app" class:sidebar-open={sidebarOpen}>
 	<div id="calendar-sidebar" class="sidebar-shell" hidden={!sidebarOpen}>
 		<CalendarSidebar
+			mode={tasksMode ? 'tasks' : 'calendar'}
+			currentView={currentTaskView}
+			{lastTaskView}
 			{sources}
 			{calendars}
+			taskCounts={sidebarTaskCounts}
 			{visibilityError}
 			onToggleCalendar={toggleCalendar}
+			onNavigate={() => {
+				if (narrowScreen) sidebarOpen = false;
+			}}
 		/>
 	</div>
 
@@ -1831,11 +2134,19 @@
 			onSettings={openSettings}
 			settingsEnabled={mounted}
 			onViewModeChange={(mode) => (viewMode = mode)}
+			taskTitle={showGrid ? null : (taskTitle ?? '')}
 		/>
 
+		{#if !showGrid}
+			{#if itemState.notice}
+				<div class="notice" role="status">{itemState.notice}</div>
+			{/if}
+			{@render children?.()}
+		{/if}
 		<section
 			class="calendar-panel"
 			aria-label="Calendar"
+			hidden={!showGrid}
 			bind:this={calendarPanel}
 			onpointerdown={handlePointerDown}
 			onpointermove={handlePointerMove}
@@ -2088,6 +2399,7 @@
 		{editorKind}
 		{editorCalendarId}
 		{editorAllDay}
+		{editorNoDate}
 		{editorStart}
 		{editorEnd}
 		{editorCompleted}
@@ -2107,6 +2419,7 @@
 		onKindChange={changeEditorKind}
 		onCalendarChange={changeEditorCalendar}
 		onAllDayChange={changeEditorAllDay}
+		onNoDateChange={changeEditorNoDate}
 		onStartChange={changeEditorStart}
 		onEndChange={changeEditorEnd}
 		onCompletedChange={(value) => (editorCompleted = value)}
@@ -2115,6 +2428,8 @@
 		<SettingsPanel
 			{preferences}
 			{preferenceError}
+			{calendars}
+			{sources}
 			initialSection={settingsSection}
 			onChange={changePreferences}
 			onClose={closeSettings}

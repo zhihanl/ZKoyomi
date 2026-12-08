@@ -393,6 +393,7 @@ export async function fetchGoogleItems(
 		from: string,
 		to: string
 	): boolean {
+		if (item.start === null || item.end === null) return false;
 		const fromInstant = Temporal.Instant.from(from);
 		const toInstant = Temporal.Instant.from(to);
 		const start =
@@ -457,6 +458,8 @@ export async function patchGoogleItem(
 	targetCalendar?: NormalizedCalendar
 ): Promise<CalendarItem> {
 	currentGeneration();
+	if (patch.start === null || patch.end === null)
+		throw new HttpError(400, 'Google events cannot remove their dates');
 	const locator = decodeItemId(id);
 	if (typeof locator.objectRef !== 'string')
 		throw new HttpError(400, 'Invalid Google item locator');

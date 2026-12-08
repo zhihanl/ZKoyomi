@@ -8,7 +8,10 @@ import {
 	patchCalendarObject,
 	createCalendarObject
 } from '#lib/server/ical/write.js';
-import { parseCalendarObject } from '#lib/server/ical/parse.js';
+import {
+	parseCalendarObject,
+	parseTaskObject
+} from '#lib/server/ical/parse.js';
 import type { ServerSource } from '#lib/server/sources.js';
 
 const fixture = resolve(
@@ -44,8 +47,8 @@ describe('CalDAV iCalendar mapping', () => {
 			'2026-03-09T00:00:00Z'
 		);
 		expect(event.start).toBeInstanceOf(Temporal.ZonedDateTime);
-		expect(event.start.toString()).toContain('America/New_York');
-		expect(event.end.toString()).toContain('America/New_York');
+		expect(event.start?.toString()).toContain('America/New_York');
+		expect(event.end?.toString()).toContain('America/New_York');
 		expect(event.etag).toBe('"dst-etag"');
 		expect(event.reminders).toEqual([{ method: 'popup', minutes: 15 }]);
 
@@ -60,8 +63,8 @@ describe('CalDAV iCalendar mapping', () => {
 			'2026-03-10T00:00:00Z'
 		);
 		expect(date.allDay).toBe(true);
-		expect(date.start.toString()).toBe('2026-03-08');
-		expect(date.end.toString()).toBe('2026-03-09');
+		expect(date.start?.toString()).toBe('2026-03-08');
+		expect(date.end?.toString()).toBe('2026-03-09');
 		const updated = patchCalendarObject(allDay, 'date', {
 			scope: 'series',
 			title: 'Date moved',
@@ -86,7 +89,7 @@ describe('CalDAV iCalendar mapping', () => {
 		const recurring = items.filter((item) => item.recurrence !== null);
 		expect(recurring).toHaveLength(3);
 		expect(
-			recurring.find((item) => item.recurrence?.isException)?.start.toString()
+			recurring.find((item) => item.recurrence?.isException)?.start?.toString()
 		).toContain('11:00');
 		expect(
 			items.find((item) => item.title === 'Start and due')?.task?.timing
@@ -102,8 +105,8 @@ describe('CalDAV iCalendar mapping', () => {
 		);
 		const dateTask = items.find((item) => item.title === 'Date task');
 		expect(dateTask?.task?.timing).toBe('date');
-		expect(dateTask?.start.toString()).toBe('2026-12-07');
-		expect(dateTask?.end.toString()).toBe('2026-12-10');
+		expect(dateTask?.start?.toString()).toBe('2026-12-07');
+		expect(dateTask?.end?.toString()).toBe('2026-12-10');
 		expect(items.some((item) => item.title === 'Undated')).toBe(false);
 	});
 
@@ -285,5 +288,129 @@ describe('CalDAV iCalendar mapping', () => {
 		expect(created).toContain('SUMMARY:Title\\, with\\; separators');
 		expect(created).toContain('LOCATION:Room\\, 4\\; east');
 		expect(created).toContain('DESCRIPTION:First line\\nSecond line');
+	});
+
+	it('gives each recurring event occurrence its own start and end', () => {
+		const series = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:daily\r\nDTSTART;TZID=America/New_York:20261207T090000\r\nDTEND;TZID=America/New_York:20261207T100000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Daily\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+		const items = parseCalendarObject(
+			series,
+			calendar,
+			source,
+			'https://calendar.example.test/daily.ics',
+			null,
+			'2026-12-07T00:00:00Z',
+			'2026-12-10T00:00:00Z'
+		);
+		expect(items.map((item) => item.start?.toString())).toEqual([
+			'2026-12-07T09:00:00-05:00[America/New_York]',
+			'2026-12-08T09:00:00-05:00[America/New_York]',
+			'2026-12-09T09:00:00-05:00[America/New_York]'
+		]);
+		expect(items[2].end?.toString()).toBe(
+			'2026-12-09T10:00:00-05:00[America/New_York]'
+		);
+	});
+
+	it('maps undated tasks and exposes task start and due values', () => {
+		const data = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:undated\r\nSUMMARY:Undated\r\nEND:VTODO\r\nBEGIN:VTODO\r\nUID:due\r\nDUE:20261207T110000Z\r\nSUMMARY:Due\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const tasks = parseTaskObject(
+			data,
+			calendar,
+			source,
+			'https://calendar.example.test/tasks.ics',
+			null,
+			{ from: '2026-12-06T00:00:00Z', to: '2026-12-08T00:00:00Z' }
+		);
+		const undated = tasks.find((item) => item.title === 'Undated');
+		expect(undated?.start).toBeNull();
+		expect(undated?.end).toBeNull();
+		expect(undated?.allDay).toBe(false);
+		expect(undated?.task?.timing).toBe('undated');
+		const due = tasks.find((item) => item.title === 'Due');
+		expect(due?.task?.start).toBeNull();
+		expect(due?.task?.due?.toString()).toBe('2026-12-07T11:00:00+00:00[UTC]');
+	});
+
+	it('limits recurring task occurrences around the task window', () => {
+		const data = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:daily\r\nDTSTART:20261201T090000Z\r\nDUE:20261201T100000Z\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Daily\r\nEND:VTODO\r\nBEGIN:VTODO\r\nUID:daily\r\nRECURRENCE-ID:20261203T090000Z\r\nDTSTART:20261203T090000Z\r\nDUE:20261203T100000Z\r\nSTATUS:COMPLETED\r\nCOMPLETED:20261203T100000Z\r\nSUMMARY:Daily\r\nEND:VTODO\r\nBEGIN:VTODO\r\nUID:done\r\nDTSTART:20261201T090000Z\r\nRRULE:FREQ=DAILY\r\nSTATUS:COMPLETED\r\nSUMMARY:Finished series\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const tasks = parseTaskObject(
+			data,
+			calendar,
+			source,
+			'https://calendar.example.test/daily.ics',
+			null,
+			{ from: '2026-12-06T00:00:00Z', to: '2026-12-08T00:00:00Z' }
+		);
+		expect(tasks.every((item) => item.title === 'Daily')).toBe(true);
+		expect(
+			tasks.map((item) => [
+				item.start?.toString().slice(0, 10),
+				item.task?.status
+			])
+		).toEqual([
+			['2026-12-05', 'NEEDS-ACTION'],
+			['2026-12-03', 'COMPLETED'],
+			['2026-12-06', 'NEEDS-ACTION'],
+			['2026-12-07', 'NEEDS-ACTION'],
+			['2026-12-08', 'NEEDS-ACTION']
+		]);
+		expect(tasks[0].task?.due?.toString()).toBe(
+			'2026-12-05T10:00:00+00:00[UTC]'
+		);
+		expect(tasks[1].recurrence?.isException).toBe(true);
+
+		const weekly = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:weekly\r\nDTSTART;VALUE=DATE:20261102\r\nDUE;VALUE=DATE:20261102\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const weeks = parseTaskObject(
+			weekly,
+			calendar,
+			source,
+			'https://calendar.example.test/weekly.ics',
+			null,
+			{ from: '2026-12-06T00:00:00Z', to: '2026-12-08T00:00:00Z' }
+		);
+		expect(weeks.map((item) => item.start?.toString())).toEqual([
+			'2026-11-30',
+			'2026-12-07',
+			'2026-12-14'
+		]);
+		expect(weeks[1].task?.due?.toString()).toBe('2026-12-07');
+		expect(weeks[1].end?.toString()).toBe('2026-12-08');
+	});
+
+	it('creates, clears and schedules undated tasks', () => {
+		const created = createCalendarObject(
+			{ kind: 'task', title: 'Someday', start: null, end: null },
+			'someday'
+		);
+		expect(created).toContain('BEGIN:VTODO');
+		expect(created).not.toMatch(/DTSTART|DUE|DURATION/);
+
+		const dated = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:dated\r\nDTSTART:20261207T090000Z\r\nDURATION:PT1H\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const cleared = patchCalendarObject(dated, 'dated', {
+			scope: 'series',
+			start: null,
+			end: null
+		});
+		expect(cleared).not.toMatch(/DTSTART|DUE|DURATION/);
+
+		const scheduled = patchCalendarObject(created, 'someday', {
+			scope: 'series',
+			start: '2026-12-08',
+			end: '2026-12-09'
+		});
+		expect(scheduled).toContain('DTSTART;VALUE=DATE:20261208');
+		expect(scheduled).toContain('DUE;VALUE=DATE:20261208');
+
+		const recurring = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:r\r\nDTSTART:20261207T090000Z\r\nRRULE:FREQ=DAILY\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		expect(() =>
+			patchCalendarObject(recurring, 'r', {
+				scope: 'series',
+				start: null,
+				end: null
+			})
+		).toThrow();
+		expect(() =>
+			patchCalendarObject(dated, 'dated', { scope: 'series', start: null })
+		).toThrow();
 	});
 });

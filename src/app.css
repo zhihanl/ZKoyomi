@@ -28,6 +28,7 @@
 	--border: rgb(40 41 37 / 12%);
 	--border-strong: rgb(40 41 37 / 20%);
 	--accent: #5366a4;
+	--danger: #b83a3a;
 	--hairline: 1px;
 	--radius-small: 4px;
 }
@@ -42,6 +43,7 @@
 	--border: rgb(237 237 235 / 12%);
 	--border-strong: rgb(237 237 235 / 20%);
 	--accent: #a2b3f2;
+	--danger: #f08c8c;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -56,6 +58,7 @@
 		--border: rgb(237 237 235 / 12%);
 		--border-strong: rgb(237 237 235 / 20%);
 		--accent: #a2b3f2;
+		--danger: #f08c8c;
 	}
 }
 

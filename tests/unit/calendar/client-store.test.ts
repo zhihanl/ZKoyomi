@@ -2,6 +2,7 @@ import { get } from 'svelte/store';
 import { Temporal } from 'temporal-polyfill';
 import { describe, expect, it, vi } from 'vitest';
 import {
+	applyItemPatch,
 	createItemStore,
 	getPrefetchRange,
 	mergeItemsById
@@ -53,6 +54,62 @@ describe('client item store helpers', () => {
 		);
 		expect(get(store.state).items).toEqual([other]);
 	});
+	it('keeps undated tasks out of the grid store and clears dates optimistically', async () => {
+		const scheduledTask: CalendarItem = {
+			...item('dated'),
+			kind: 'task',
+			task: {
+				status: 'NEEDS-ACTION',
+				completedAt: null,
+				timing: 'start-due',
+				start: item('dated').start,
+				due: item('dated').end
+			}
+		};
+		const undated: CalendarItem = {
+			...scheduledTask,
+			id: 'undated',
+			start: null,
+			end: null,
+			task: {
+				...scheduledTask.task!,
+				timing: 'undated',
+				start: null,
+				due: null
+			}
+		};
+		const store = createItemStore(
+			vi
+				.fn<typeof fetch>()
+				.mockResolvedValue(
+					new Response(JSON.stringify([scheduledTask, undated]))
+				)
+		);
+		await store.load({ from: 'from', to: 'to' });
+		expect(get(store.state).items.map((entry) => entry.id)).toEqual(['dated']);
+
+		const cleared = applyItemPatch(scheduledTask, {
+			scope: 'series',
+			etag: null,
+			start: null,
+			end: null
+		});
+		expect(cleared.start).toBeNull();
+		expect(cleared.task?.timing).toBe('undated');
+		store.upsertLocal(cleared);
+		expect(get(store.state).items).toEqual([]);
+
+		const dated = applyItemPatch(undated, {
+			scope: 'series',
+			etag: null,
+			allDay: true,
+			start: '2026-12-08',
+			end: '2026-12-09'
+		});
+		expect(dated.task?.timing).toBe('date');
+		expect(dated.task?.due?.toString()).toBe('2026-12-08');
+	});
+
 	it('fetches one visible range plus one range before and after', () => {
 		const start = Temporal.ZonedDateTime.from('2026-12-07T00:00+00:00[UTC]');
 		const end = start.add({ days: 7 });

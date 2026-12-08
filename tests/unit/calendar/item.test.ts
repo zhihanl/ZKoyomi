@@ -51,7 +51,9 @@ describe('CalendarItem JSON serialization', () => {
 			task: {
 				status: 'COMPLETED',
 				completedAt: Temporal.Instant.from('2026-03-08T10:00:00Z'),
-				timing: 'start-due'
+				timing: 'start-due',
+				start: timed.start,
+				due: timed.end
 			}
 		};
 		const described = {
@@ -78,6 +80,28 @@ describe('CalendarItem JSON serialization', () => {
 		).toThrow('availability');
 	});
 
+	it('round-trips undated tasks and rejects undated events', () => {
+		const undated: CalendarItem = {
+			...event(null, null),
+			kind: 'task',
+			task: {
+				status: 'NEEDS-ACTION',
+				completedAt: null,
+				timing: 'undated',
+				start: null,
+				due: null
+			}
+		};
+		const parsed = parseCalendarItem(serializeCalendarItem(undated));
+		expect(parsed.start).toBeNull();
+		expect(parsed.end).toBeNull();
+		expect(parsed.task?.timing).toBe('undated');
+		expect(() => assertCalendarItemInvariants(event(null, null))).toThrow();
+		expect(() =>
+			assertCalendarItemInvariants({ ...undated, allDay: true })
+		).toThrow();
+	});
+
 	it('rejects malformed or invariant-breaking item data', () => {
 		const invalid = event(
 			Temporal.ZonedDateTime.from('2026-03-08T09:00-06:00[America/Edmonton]'),
@@ -100,8 +124,10 @@ describe('CalendarItem invariants and provider correction', () => {
 			event(start, start.subtract({ minutes: 15 }))
 		);
 
-		expect(inverted.end.toString()).toBe(start.add({ minutes: 30 }).toString());
-		expect(zeroLength.end.toString()).toBe(
+		expect(inverted.end?.toString()).toBe(
+			start.add({ minutes: 30 }).toString()
+		);
+		expect(zeroLength.end?.toString()).toBe(
 			start.add({ minutes: 30 }).toString()
 		);
 		expect(zeroLength.allDay).toBe(false);
@@ -112,7 +138,7 @@ describe('CalendarItem invariants and provider correction', () => {
 		const corrected = correctCalendarItem(event(start, start, false));
 
 		expect(corrected.allDay).toBe(true);
-		expect(corrected.end.toString()).toBe('2026-12-08');
+		expect(corrected.end?.toString()).toBe('2026-12-08');
 		expect(() => assertCalendarItemInvariants(corrected)).not.toThrow();
 	});
 

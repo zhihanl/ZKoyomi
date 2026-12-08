@@ -56,19 +56,18 @@ test('collapses the desktop sidebar without changing calendar state', async ({
 	]) {
 		expect((await page.locator(selector).boundingBox())!.height).toBe(28);
 	}
-	const calendar = sidebar.getByRole('button', {
+	const calendar = sidebar.getByRole('link', {
 		name: 'Calendar',
 		exact: true
 	});
-	const tasks = sidebar.getByRole('button', { name: 'Tasks', exact: true });
-	await expect(calendar).toBeDisabled();
+	const tasks = sidebar.getByRole('link', { name: 'Tasks', exact: true });
 	await expect(calendar).toHaveAttribute('aria-current', 'page');
-	await expect(tasks).toBeDisabled();
+	await expect(tasks).not.toHaveAttribute('aria-current');
+	await expect(tasks).toHaveAttribute('href', '/tasks/today');
 	await expect(sidebar.getByRole('heading', { name: 'Calendars' })).toHaveCount(
 		0
 	);
-	await calendar.dispatchEvent('click');
-	await tasks.dispatchEvent('click');
+	await calendar.click();
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toHaveCount(0);
@@ -552,6 +551,9 @@ for (const mode of ['week', 'three-day', 'day'] as const) {
 
 		if (mode === 'three-day') {
 			await page.setViewportSize({ width: 1280, height: 800 });
+			await expect(
+				page.getByRole('complementary', { name: 'Calendars' })
+			).toBeVisible();
 			await page.locator('.time-scroll').evaluate((element) => {
 				element.scrollTop = 480;
 			});

@@ -27,6 +27,7 @@
 		editorKind,
 		editorCalendarId,
 		editorAllDay,
+		editorNoDate,
 		editorStart,
 		editorEnd,
 		editorCompleted,
@@ -46,6 +47,7 @@
 		onKindChange,
 		onCalendarChange,
 		onAllDayChange,
+		onNoDateChange,
 		onStartChange,
 		onEndChange,
 		onCompletedChange
@@ -66,6 +68,7 @@
 		editorKind: 'event' | 'task';
 		editorCalendarId: string;
 		editorAllDay: boolean;
+		editorNoDate: boolean;
 		editorStart: string;
 		editorEnd: string;
 		editorCompleted: boolean;
@@ -85,6 +88,7 @@
 		onKindChange: (value: 'event' | 'task') => void;
 		onCalendarChange: (value: string) => void;
 		onAllDayChange: (value: boolean) => void;
+		onNoDateChange: (value: boolean) => void;
 		onStartChange: (value: string) => void;
 		onEndChange: (value: string) => void;
 		onCompletedChange: (value: boolean) => void;
@@ -230,7 +234,7 @@
 
 	$effect(() => {
 		if (!open) return;
-		const previewInputs = [editorStart, editorEnd, editorAllDay];
+		const previewInputs = [editorStart, editorEnd, editorAllDay, editorNoDate];
 		void previewInputs;
 		void tick().then(positionPanel);
 	});
@@ -325,41 +329,57 @@
 			</label>
 
 			<section class="field-group" aria-label="Schedule">
-				<label class="field-row">
-					<span class="field-icon" aria-hidden="true">◷</span>
-					<span class="visually-hidden">Starts</span>
-					<input
-						aria-label="Starts"
-						type={editorAllDay ? 'date' : 'datetime-local'}
-						value={editorStart}
-						oninput={(event) => onStartChange(event.currentTarget.value)}
-						disabled={selectedItem?.readOnly ?? false}
-					/>
-				</label>
-				<label class="field-row">
-					<span class="field-icon" aria-hidden="true">↦</span>
-					<span class="visually-hidden">
-						Ends {editorAllDay ? '(exclusive)' : ''}
-					</span>
-					<input
-						aria-label={`Ends${editorAllDay ? ' (exclusive)' : ''}`}
-						type={editorAllDay ? 'date' : 'datetime-local'}
-						value={editorEnd}
-						oninput={(event) => onEndChange(event.currentTarget.value)}
-						disabled={selectedItem?.readOnly ?? false}
-					/>
-				</label>
-				<label class="field-row checkbox-row">
-					<span class="field-icon" aria-hidden="true">▦</span>
-					<input
-						type="checkbox"
-						checked={editorAllDay}
-						disabled={selectedItem?.readOnly ?? false}
-						onchange={(event) => onAllDayChange(event.currentTarget.checked)}
-					/>
-					<span>All day</span>
-				</label>
-				{#if !editorAllDay && selectedCalendar?.capabilities?.timeZone === 'read-write'}
+				{#if editorKind === 'task'}
+					<label class="field-row checkbox-row">
+						<span class="field-icon" aria-hidden="true">∅</span>
+						<input
+							type="checkbox"
+							checked={editorNoDate}
+							disabled={(selectedItem?.readOnly ?? false) ||
+								(selectedItem?.recurrence ?? null) !== null ||
+								editorRecurrence !== null}
+							onchange={(event) => onNoDateChange(event.currentTarget.checked)}
+						/>
+						<span>No date</span>
+					</label>
+				{/if}
+				{#if !editorNoDate || editorKind !== 'task'}
+					<label class="field-row">
+						<span class="field-icon" aria-hidden="true">◷</span>
+						<span class="visually-hidden">Starts</span>
+						<input
+							aria-label="Starts"
+							type={editorAllDay ? 'date' : 'datetime-local'}
+							value={editorStart}
+							oninput={(event) => onStartChange(event.currentTarget.value)}
+							disabled={selectedItem?.readOnly ?? false}
+						/>
+					</label>
+					<label class="field-row">
+						<span class="field-icon" aria-hidden="true">↦</span>
+						<span class="visually-hidden">
+							Ends {editorAllDay ? '(exclusive)' : ''}
+						</span>
+						<input
+							aria-label={`Ends${editorAllDay ? ' (exclusive)' : ''}`}
+							type={editorAllDay ? 'date' : 'datetime-local'}
+							value={editorEnd}
+							oninput={(event) => onEndChange(event.currentTarget.value)}
+							disabled={selectedItem?.readOnly ?? false}
+						/>
+					</label>
+					<label class="field-row checkbox-row">
+						<span class="field-icon" aria-hidden="true">▦</span>
+						<input
+							type="checkbox"
+							checked={editorAllDay}
+							disabled={selectedItem?.readOnly ?? false}
+							onchange={(event) => onAllDayChange(event.currentTarget.checked)}
+						/>
+						<span>All day</span>
+					</label>
+				{/if}
+				{#if !editorAllDay && !(editorNoDate && editorKind === 'task') && selectedCalendar?.capabilities?.timeZone === 'read-write'}
 					<label class="field-row">
 						<span class="field-icon" aria-hidden="true">◎</span>
 						<span class="visually-hidden">Time zone</span>

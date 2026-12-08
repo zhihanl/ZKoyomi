@@ -8,13 +8,16 @@ export interface GeneralPreferences {
 	theme: 'system' | 'light' | 'dark';
 	timeZone: string;
 	snapMinutes: number;
+	/** Quick-add destination; falls back to the first writable task calendar. */
+	defaultTaskCalendarId?: string | null;
 }
 export const defaultPreferences: GeneralPreferences = {
 	version: 1,
 	firstDayOfWeek: 1,
 	theme: 'system',
 	timeZone: 'auto',
-	snapMinutes: 15
+	snapMinutes: 15,
+	defaultTaskCalendarId: null
 };
 
 export function validatePreferences(value: unknown): GeneralPreferences {
@@ -35,7 +38,11 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 		!('timeZone' in value) ||
 		typeof value.timeZone !== 'string' ||
 		!('snapMinutes' in value) ||
-		!snapIntervals.some((step) => step === value.snapMinutes)
+		!snapIntervals.some((step) => step === value.snapMinutes) ||
+		('defaultTaskCalendarId' in value &&
+			value.defaultTaskCalendarId !== null &&
+			value.defaultTaskCalendarId !== undefined &&
+			typeof value.defaultTaskCalendarId !== 'string')
 	) {
 		throw new TypeError('General preferences are invalid');
 	}
@@ -51,7 +58,12 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 		firstDayOfWeek: value.firstDayOfWeek,
 		theme: value.theme,
 		timeZone: value.timeZone,
-		snapMinutes: Number(value.snapMinutes)
+		snapMinutes: Number(value.snapMinutes),
+		defaultTaskCalendarId:
+			'defaultTaskCalendarId' in value &&
+			typeof value.defaultTaskCalendarId === 'string'
+				? value.defaultTaskCalendarId
+				: null
 	};
 }
 
@@ -71,5 +83,22 @@ export function savePreferences(
 	storage.setItem(
 		preferenceKey,
 		JSON.stringify(validatePreferences(preferences))
+	);
+}
+
+/**
+ * The calendar quick-add uses outside calendar views: the preferred one when
+ * it is still writable and supports tasks, otherwise the first that is.
+ */
+export function resolveDefaultTaskCalendar<
+	T extends { id: string; readOnly: boolean; supports: { tasks: boolean } }
+>(calendars: readonly T[], preferredId: string | null | undefined): T | null {
+	const writable = calendars.filter(
+		(calendar) => calendar.supports.tasks && !calendar.readOnly
+	);
+	return (
+		writable.find((calendar) => calendar.id === preferredId) ??
+		writable[0] ??
+		null
 	);
 }

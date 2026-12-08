@@ -169,11 +169,23 @@ export function validatePatch(value: unknown): ServerItemPatch {
 			throw new HttpError(400, 'Patch allDay must be a boolean');
 		patch.allDay = value.allDay;
 	}
+	if ((value.start === null) !== (value.end === null)) {
+		throw new HttpError(
+			400,
+			'Patch start and end must both be null to remove a task date'
+		);
+	}
+	if (value.start === null) {
+		if (value.allDay !== undefined)
+			throw new HttpError(400, 'Patch allDay requires a start value');
+		patch.start = null;
+		patch.end = null;
+	}
 	for (const key of ['start', 'end'] as const) {
 		const candidate = value[key];
-		if (candidate !== undefined) {
+		if (candidate !== undefined && candidate !== null) {
 			if (typeof candidate !== 'string')
-				throw new HttpError(400, `Patch ${key} must be a string`);
+				throw new HttpError(400, `Patch ${key} must be a string or null`);
 			try {
 				if (/^\d{4}-\d{2}-\d{2}$/.test(candidate))
 					Temporal.PlainDate.from(candidate);
@@ -193,7 +205,7 @@ export function validatePatch(value: unknown): ServerItemPatch {
 		}
 		for (const dateTime of [patch.start, patch.end]) {
 			if (
-				dateTime !== undefined &&
+				dateTime != null &&
 				patch.allDay !== /^\d{4}-\d{2}-\d{2}$/.test(dateTime)
 			) {
 				throw new HttpError(
@@ -344,14 +356,28 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 			'Draft title must be a string up to 2000 characters'
 		);
 	}
-	if (typeof value.start !== 'string' || typeof value.end !== 'string') {
-		throw new HttpError(400, 'Draft start and end are required');
+	const undated =
+		value.kind === 'task' &&
+		(value.start === undefined || value.start === null) &&
+		(value.end === undefined || value.end === null);
+	if (
+		!undated &&
+		(typeof value.start !== 'string' || typeof value.end !== 'string')
+	) {
+		throw new HttpError(
+			400,
+			value.kind === 'task'
+				? 'Task drafts need both start and end, or neither'
+				: 'Draft start and end are required'
+		);
+	}
+	if (undated && value.allDay === true) {
+		throw new HttpError(400, 'Undated tasks cannot be all-day');
 	}
 	const patch = validatePatch({
 		scope: 'series',
 		etag: null,
-		start: value.start,
-		end: value.end,
+		...(undated ? {} : { start: value.start, end: value.end }),
 		...(value.location !== undefined ? { location: value.location } : {}),
 		...(value.description !== undefined
 			? { description: value.description }
@@ -373,13 +399,14 @@ export function validateDraft(value: unknown): Partial<CalendarItem> & {
 			? { notifyParticipants: value.notifyParticipants }
 			: {})
 	});
-	const start: CalendarDateTime = /^\d{4}-\d{2}-\d{2}$/.test(patch.start ?? '')
-		? Temporal.PlainDate.from(patch.start!)
-		: Temporal.ZonedDateTime.from(patch.start!);
-	const end: CalendarDateTime = /^\d{4}-\d{2}-\d{2}$/.test(patch.end ?? '')
-		? Temporal.PlainDate.from(patch.end!)
-		: Temporal.ZonedDateTime.from(patch.end!);
+	const parseDateTime = (text: string): CalendarDateTime =>
+		/^\d{4}-\d{2}-\d{2}$/.test(text)
+			? Temporal.PlainDate.from(text)
+			: Temporal.ZonedDateTime.from(text);
+	const start = patch.start ? parseDateTime(patch.start) : null;
+	const end = patch.end ? parseDateTime(patch.end) : null;
 	if (
+		start !== null &&
 		value.allDay !== undefined &&
 		(typeof value.allDay !== 'boolean' ||
 			value.allDay !== start instanceof Temporal.PlainDate)

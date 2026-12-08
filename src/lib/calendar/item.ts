@@ -1,5 +1,11 @@
 import { Temporal } from 'temporal-polyfill';
-import type { CalendarItem, PlainDate, ZonedDateTime } from './types.js';
+import type {
+	CalendarDateTime,
+	CalendarItem,
+	PlainDate,
+	ScheduledItem,
+	ZonedDateTime
+} from './types.js';
 
 const DEFAULT_TIMED_DURATION_MINUTES = 30;
 
@@ -73,7 +79,8 @@ function parseTask(value: unknown): CalendarItem['task'] {
 		'start-duration',
 		'start-only',
 		'due-only',
-		'date'
+		'date',
+		'undated'
 	] as const;
 	const status = value.status;
 	const timing = value.timing;
@@ -98,8 +105,26 @@ function parseTask(value: unknown): CalendarItem['task'] {
 	return {
 		status: status as (typeof statuses)[number],
 		timing: timing as (typeof timings)[number],
-		completedAt
+		completedAt,
+		start: optionalDateTime(value.start, 'task.start'),
+		due: optionalDateTime(value.due, 'task.due')
 	};
+}
+
+function optionalDateTime(
+	value: unknown,
+	label: string
+): CalendarDateTime | null {
+	if (value === null || value === undefined) return null;
+	if (typeof value !== 'string')
+		throw new TypeError(`Calendar item ${label} must be a string or null`);
+	return /^\d{4}-\d{2}-\d{2}$/.test(value)
+		? Temporal.PlainDate.from(value)
+		: Temporal.ZonedDateTime.from(value);
+}
+
+export function isScheduledItem(item: CalendarItem): item is ScheduledItem {
+	return item.start !== null && item.end !== null;
 }
 
 function parseReminders(value: unknown): CalendarItem['reminders'] {
@@ -190,6 +215,22 @@ function compareDates(
 }
 
 export function assertCalendarItemInvariants(item: CalendarItem): void {
+	if ((item.kind === 'task') !== (item.task !== null)) {
+		throw new TypeError(
+			'Calendar item task data must be present exactly when kind is "task"'
+		);
+	}
+	if (item.start === null || item.end === null) {
+		if (item.kind !== 'task' || item.start !== item.end) {
+			throw new TypeError(
+				'Only tasks may omit dates, and they must omit both start and end'
+			);
+		}
+		if (item.allDay) {
+			throw new TypeError('Undated tasks cannot be all-day');
+		}
+		return;
+	}
 	const startIsDate = isPlainDate(item.start);
 	const endIsDate = isPlainDate(item.end);
 	if (
@@ -209,11 +250,6 @@ export function assertCalendarItemInvariants(item: CalendarItem): void {
 	if (compareDates(item.start, item.end) <= 0) {
 		throw new RangeError('Calendar item end must be after start');
 	}
-	if ((item.kind === 'task') !== (item.task !== null)) {
-		throw new TypeError(
-			'Calendar item task data must be present exactly when kind is "task"'
-		);
-	}
 }
 
 export function correctCalendarItem(
@@ -229,6 +265,11 @@ export function correctCalendarItem(
 		);
 	}
 
+	if (item.start === null || item.end === null) {
+		const undated = { ...item, allDay: false, start: null, end: null };
+		assertCalendarItemInvariants(undated);
+		return undated;
+	}
 	const startIsDate = isPlainDate(item.start);
 	const endIsDate = isPlainDate(item.end);
 	if (
@@ -264,14 +305,16 @@ export function serializeCalendarItem(item: CalendarItem): string {
 	assertCalendarItemInvariants(item);
 	return JSON.stringify({
 		...item,
-		start: item.start.toString(),
-		end: item.end.toString(),
+		start: item.start?.toString() ?? null,
+		end: item.end?.toString() ?? null,
 		task:
 			item.task === null
 				? null
 				: {
 						...item.task,
-						completedAt: item.task.completedAt?.toString() ?? null
+						completedAt: item.task.completedAt?.toString() ?? null,
+						start: item.task.start?.toString() ?? null,
+						due: item.task.due?.toString() ?? null
 					}
 	});
 }
@@ -307,8 +350,14 @@ export function parseCalendarItem(json: string): CalendarItem {
 		kind: parsed.kind,
 		title: requiredString(parsed, 'title'),
 		allDay: parsed.allDay,
-		start: dateFromString(requiredString(parsed, 'start')),
-		end: dateFromString(requiredString(parsed, 'end')),
+		start:
+			parsed.start === null
+				? null
+				: dateFromString(requiredString(parsed, 'start')),
+		end:
+			parsed.end === null
+				? null
+				: dateFromString(requiredString(parsed, 'end')),
 		readOnly: parsed.readOnly,
 		etag: parsed.etag,
 		recurrence: parseRecurrence(parsed.recurrence),

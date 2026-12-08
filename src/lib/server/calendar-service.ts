@@ -4,6 +4,7 @@ import {
 	createCaldavItem,
 	deleteCaldavItem,
 	fetchCaldavItems,
+	fetchCaldavTasks,
 	listCaldavCalendars,
 	patchCaldavItem
 } from './providers/caldav.js';
@@ -16,6 +17,16 @@ import {
 	patchGoogleItem
 } from './providers/google.js';
 import { providerCache } from './cache.js';
+import {
+	COMPLETED_PAGE_SIZE,
+	MAX_COMPLETED_PAGE_SIZE,
+	RECENT_COMPLETED_DAYS,
+	compareCompletion,
+	completionKey,
+	isBeforeCursor,
+	isCompletedTask
+} from '../calendar/tasks/history.js';
+import type { TaskWindow } from './ical/parse.js';
 import {
 	getSources,
 	getSourceGeneration,
@@ -129,6 +140,136 @@ export async function getItems(
 			true
 		);
 	return results.flat();
+}
+
+/**
+ * The recurring-task window. It uses UTC day boundaries so the provider cache
+ * key changes once a day, and spans every zone's yesterday through tomorrow.
+ */
+export function taskWindow(now: Temporal.Instant): TaskWindow {
+	const today = now.toZonedDateTimeISO('UTC').toPlainDate();
+	const at = (date: Temporal.PlainDate) =>
+		date.toZonedDateTime('UTC').toInstant().toString();
+	return {
+		from: at(today.subtract({ days: 2 })),
+		to: at(today.add({ days: 4 }))
+	};
+}
+
+async function loadCalendarTasks(
+	source: ServerSource,
+	calendar: Calendar,
+	window: TaskWindow
+): Promise<CalendarItem[]> {
+	if (source.provider !== 'caldav' || !calendar.supports.tasks) return [];
+	return providerCache.get(
+		providerKey(
+			source,
+			`${getSourceGeneration()}:tasks:${calendar.id}:${window.from}:${window.to}`
+		),
+		() => fetchCaldavTasks(source, calendar, window)
+	);
+}
+
+function inWindow(item: CalendarItem, window: TaskWindow): boolean {
+	const date = item.task?.due ?? item.task?.start;
+	if (!date) return false;
+	const instant =
+		date instanceof Temporal.PlainDate
+			? date.toZonedDateTime('UTC').toInstant()
+			: date.toInstant();
+	return (
+		Temporal.Instant.compare(instant, Temporal.Instant.from(window.from)) >=
+			0 &&
+		Temporal.Instant.compare(instant, Temporal.Instant.from(window.to)) < 0
+	);
+}
+
+/**
+ * Returns the task snapshot: open tasks and occurrences, plus tasks completed
+ * recently or scheduled inside the recurring-task window.
+ */
+export async function getTasks(
+	now: Temporal.Instant = Temporal.Now.instant()
+): Promise<CalendarItem[]> {
+	const generation = getSourceGeneration();
+	const window = taskWindow(now);
+	const recent = now.subtract({ hours: RECENT_COMPLETED_DAYS * 24 });
+	const [{ calendars }, sources] = await Promise.all([
+		getCalendarList(),
+		getSources()
+	]);
+	const results = await Promise.all(
+		calendars.map((calendar) => {
+			const source = sources.find((entry) => entry.id === calendar.sourceId);
+			return source ? loadCalendarTasks(source, calendar, window) : [];
+		})
+	);
+	if (generation !== getSourceGeneration())
+		throw new HttpError(
+			409,
+			'Connections changed while loading tasks. Refresh and retry.',
+			true
+		);
+	return results
+		.flat()
+		.filter(
+			(item) =>
+				!isCompletedTask(item) ||
+				Temporal.Instant.compare(completionKey(item), recent) >= 0 ||
+				inWindow(item, window)
+		);
+}
+
+export interface CompletedTaskQuery {
+	calendarId: string;
+	before: Temporal.Instant;
+	beforeId: string | null;
+	limit: number;
+}
+
+/** Parses completed-history query parameters. */
+export function parseCompletedTaskQuery(
+	params: URLSearchParams
+): CompletedTaskQuery {
+	const calendarId = params.get('calendarId');
+	if (!calendarId)
+		throw new HttpError(400, 'Query parameter "calendarId" is required');
+	const beforeValue = params.get('before');
+	if (!beforeValue)
+		throw new HttpError(400, 'Query parameter "before" is required');
+	let before: Temporal.Instant;
+	try {
+		before = Temporal.Instant.from(beforeValue);
+	} catch {
+		throw new HttpError(400, 'Query parameter "before" must be an instant');
+	}
+	const limitValue = params.get('limit');
+	const limit = limitValue === null ? COMPLETED_PAGE_SIZE : Number(limitValue);
+	if (!Number.isInteger(limit) || limit < 1 || limit > MAX_COMPLETED_PAGE_SIZE)
+		throw new HttpError(
+			400,
+			`Query parameter "limit" must be an integer from 1 to ${MAX_COMPLETED_PAGE_SIZE}`
+		);
+	return { calendarId, before, beforeId: params.get('beforeId'), limit };
+}
+
+/** Returns one page of a calendar's completed tasks, newest first. */
+export async function getCompletedTasks(
+	query: CompletedTaskQuery,
+	now: Temporal.Instant = Temporal.Now.instant()
+): Promise<CalendarItem[]> {
+	const { source, calendar } = await sourceForCalendarId(query.calendarId);
+	if (!calendar.supports.tasks) throw new HttpError(404, 'Task list not found');
+	const tasks = await loadCalendarTasks(source, calendar, taskWindow(now));
+	return tasks
+		.filter(
+			(item) =>
+				isCompletedTask(item) &&
+				isBeforeCursor(item, query.before, query.beforeId)
+		)
+		.sort(compareCompletion)
+		.slice(0, query.limit);
 }
 
 async function sourceForCalendarId(calendarId: string): Promise<{

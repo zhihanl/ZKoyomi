@@ -1,0 +1,213 @@
+# task-views Specification
+
+## Purpose
+
+Provide task-focused lists — Inbox, Today, Tomorrow, and per-calendar lists — for reviewing, completing, and adding CalDAV tasks independently of the calendar grid.
+
+## Requirements
+
+### Requirement: Task view navigation
+When Tasks is selected, the sidebar SHALL show Inbox, Today, and Tomorrow buttons, a divider, then one link per calendar that supports tasks, grouped by source. Activating an entry SHALL replace the main content with that task view and identify the entry as current. Calendar-grid visibility SHALL NOT affect which calendars are listed.
+
+#### Scenario: Open the task sidebar
+- **WHEN** the user activates Tasks in the sidebar view switch
+- **THEN** the sidebar below the switch shows Inbox, Today, Tomorrow, a divider, and each task-capable calendar with its color and name
+- **AND** calendars without task support and calendar visibility checkboxes are not shown
+
+#### Scenario: Select a task view
+- **WHEN** the user activates Today in the task sidebar
+- **THEN** the main content shows the Today view and Today is identified as current
+
+#### Scenario: Calendar hidden on the grid
+- **WHEN** a task-capable calendar is hidden in the calendar view
+- **THEN** it is still listed in the task sidebar and its tasks still appear in task views
+
+#### Scenario: Select a task view in the narrow-screen drawer
+- **WHEN** the user selects a task view from the open narrow-screen drawer
+- **THEN** the drawer closes and the selected task view is shown
+
+#### Scenario: No task-capable calendars
+- **WHEN** no connected calendar supports tasks
+- **THEN** the task views explain that no task lists are available and offer no quick-add
+
+### Requirement: Addressable task routes
+Task views SHALL be addressable at `/tasks/inbox`, `/tasks/today`, `/tasks/tomorrow`, and `/tasks/calendar/<calendar id>`, and `/tasks` SHALL open Today. Selecting a view SHALL update the URL, and browser back and forward SHALL restore the corresponding view.
+
+#### Scenario: Load a task view directly
+- **WHEN** the user opens `/tasks/inbox`
+- **THEN** Tasks is current in the view switch and the Inbox view is shown
+
+#### Scenario: Browser history
+- **WHEN** the user moves from Today to a calendar list and presses browser back
+- **THEN** the Today view is shown and identified as current
+
+#### Scenario: Unknown task calendar
+- **WHEN** the user opens a task calendar route for a calendar that does not exist or does not support tasks
+- **THEN** the view reports that the task list was not found and the task sidebar remains usable
+
+### Requirement: Inbox view
+The Inbox view SHALL list every open task without a start or due value from all task-capable calendars.
+
+#### Scenario: Undated task in Inbox
+- **WHEN** a task-capable calendar contains an open task with no start or due value
+- **THEN** the task appears in Inbox with its calendar color
+
+#### Scenario: Dated task excluded from Inbox
+- **WHEN** an open task has a due date
+- **THEN** it does not appear in Inbox
+
+### Requirement: Today view
+The Today view SHALL list open tasks scheduled for the current date in the display time zone: tasks due today, or starting today when they have no due value. Tasks already overdue SHALL appear only in the Overdue section.
+
+#### Scenario: Task due later today
+- **WHEN** an open task is due today at 16:00 and the current time is 10:00
+- **THEN** it appears in the Today list
+
+#### Scenario: Task with only a start today
+- **WHEN** an open task starts today at 09:00 and has no due value
+- **THEN** it is scheduled for today
+
+#### Scenario: Task starting today but due later
+- **WHEN** an open task starts today and is due on a later date
+- **THEN** it does not appear in Today
+
+### Requirement: Overdue tasks
+A timed open task SHALL be overdue once its due time, or its start time when it has no due value, has passed. A date-only open task SHALL be overdue once its date has ended in the display time zone. Today SHALL show overdue tasks in a collapsible Overdue section above today's tasks, ordered oldest first, and SHALL hide the section when nothing is overdue.
+
+#### Scenario: Timed task passes its due time
+- **WHEN** an open task is due today at 14:00 and the current time reaches 14:00 while Today is shown
+- **THEN** the task moves from the Today list to the Overdue section without a reload
+
+#### Scenario: Date-only task due today
+- **WHEN** an open date-only task is due today
+- **THEN** it remains in the Today list until the date ends
+
+#### Scenario: Collapse overdue tasks
+- **WHEN** the user collapses the Overdue section
+- **THEN** its tasks are hidden, its header still shows the overdue count, and its expanded state is exposed accessibly
+
+#### Scenario: Task overdue from an earlier day
+- **WHEN** an open task was due three days ago
+- **THEN** it appears in the Overdue section with its due date shown
+
+### Requirement: Tomorrow view
+The Tomorrow view SHALL list open tasks scheduled for the next date using the same scheduling rule as Today, without an Overdue section.
+
+#### Scenario: Task due tomorrow
+- **WHEN** an open task is due tomorrow at 10:00
+- **THEN** it appears in Tomorrow and not in Today
+
+### Requirement: Chronological task ordering
+Today and Tomorrow SHALL list date-only tasks first, then timed tasks by scheduled time, breaking ties by title. Timed tasks SHALL show their time in the display time zone.
+
+#### Scenario: Mixed task order
+- **WHEN** today has a date-only task, a task due at 16:00, and a task due at 09:30
+- **THEN** the list shows the date-only task, then the 09:30 task, then the 16:00 task
+
+### Requirement: Calendar task list
+A calendar's task view SHALL list that calendar's open tasks in sections: undated tasks first, then one section per scheduled date in ascending order. Overdue tasks SHALL be marked as overdue.
+
+#### Scenario: Grouped calendar list
+- **WHEN** a calendar has an undated task and tasks due today and next Monday
+- **THEN** the view shows the undated section first, followed by today's and next Monday's sections
+
+### Requirement: Completed tasks section
+Today, Tomorrow, and calendar task views SHALL end with a Completed section that is collapsed by default and shows its count. Today and Tomorrow SHALL include completed tasks scheduled for that date. Calendar views SHALL include that calendar's tasks completed in the last 30 days, newest first.
+
+#### Scenario: Expand completed tasks
+- **WHEN** the user expands the Completed section in Today
+- **THEN** today's completed tasks appear muted and struck through with checked completion controls
+
+#### Scenario: Complete a task in a list
+- **WHEN** the user checks an open task in a task view
+- **THEN** the task moves into the Completed section immediately and the count updates
+
+#### Scenario: Reopen a completed task
+- **WHEN** the user unchecks a task in the Completed section
+- **THEN** the task returns to its open section
+
+### Requirement: Older completed history
+In a calendar task view, when the user scrolls to the end of an expanded Completed section, the system SHALL load the next older page of completed tasks until none remain. A failed page load SHALL show an inline retry without removing loaded tasks.
+
+#### Scenario: Load older completed tasks
+- **WHEN** the expanded Completed section has been scrolled to its end and older completed tasks exist
+- **THEN** the next older page is appended in completion order
+
+#### Scenario: End of history
+- **WHEN** no older completed tasks remain
+- **THEN** no further loading is attempted
+
+#### Scenario: History load fails
+- **WHEN** loading an older page fails
+- **THEN** a retry control appears and already loaded completed tasks remain visible
+
+### Requirement: Task count badges
+Inbox, Today, and Tomorrow SHALL show the number of open tasks in each view, hiding a zero count. Today's count SHALL include overdue tasks, and SHALL be visually emphasized when any task is overdue.
+
+#### Scenario: Overdue badge
+- **WHEN** there are two overdue tasks and three tasks for today
+- **THEN** Today's badge shows 5 with overdue emphasis and an accessible description
+
+### Requirement: Task list interaction
+Each task row SHALL show a completion checkbox, title, calendar color, and its date or time where relevant. Activating a row SHALL open the entry editor for that task. Read-only tasks SHALL NOT offer editable controls.
+
+#### Scenario: Edit from a task list
+- **WHEN** the user activates a task row
+- **THEN** the entry editor opens anchored to that row and saved changes are reflected in every task view
+
+#### Scenario: Read-only task row
+- **WHEN** a task belongs to a read-only calendar
+- **THEN** its completion control is disabled and the editor does not permit changes
+
+### Requirement: Quick-add task
+Each task view with a writable destination SHALL show a quick-add input at the top. Submitting a title SHALL create a task: undated from Inbox and calendar views, date-only on the view's date from Today and Tomorrow. It SHALL go to the viewed calendar in calendar views and to the default task calendar elsewhere.
+
+#### Scenario: Add to Inbox
+- **WHEN** the user types a title in Inbox quick-add and presses Enter
+- **THEN** an undated task is created in the default task calendar, appears in Inbox, and the input clears and stays focused
+
+#### Scenario: Add to Tomorrow
+- **WHEN** the user submits a title from Tomorrow quick-add
+- **THEN** a date-only task due tomorrow is created and appears in Tomorrow
+
+#### Scenario: Add to a calendar list
+- **WHEN** the user submits a title from a calendar task view
+- **THEN** an undated task is created in that calendar
+
+#### Scenario: Quick-add failure
+- **WHEN** the provider rejects a quick-added task
+- **THEN** the task is not shown, an error is reported, and the typed title is restored
+
+#### Scenario: Read-only calendar list
+- **WHEN** the viewed calendar is read-only
+- **THEN** quick-add is not offered
+
+### Requirement: Recurring tasks in task views
+Today and Tomorrow SHALL show each recurring task occurrence scheduled for that date. The Overdue section SHALL show only the most recent missed occurrence of each recurring series. Calendar task lists SHALL show one entry per series: its most recent missed occurrence when overdue, otherwise its next open occurrence.
+
+#### Scenario: Daily recurring task
+- **WHEN** a daily task series has an occurrence each day
+- **THEN** one occurrence appears in Today and one in Tomorrow
+
+#### Scenario: Missed recurring occurrences
+- **WHEN** a daily recurring task has open occurrences from the past five days
+- **THEN** Overdue shows only the most recent missed occurrence of that series
+
+#### Scenario: Recurring task in a calendar list
+- **WHEN** a calendar has a weekly recurring task with no missed occurrences
+- **THEN** its task list shows only the next open occurrence of that series
+
+#### Scenario: Complete one occurrence
+- **WHEN** the user completes today's occurrence of a daily recurring task
+- **THEN** only that occurrence moves to Completed and tomorrow's occurrence remains open
+
+### Requirement: Task views load and refresh
+Task views SHALL show loading and error states, and SHALL reflect task creation, edits, completion changes, and deletions made from any view or the calendar grid without a full reload.
+
+#### Scenario: Task list load fails
+- **WHEN** tasks cannot be loaded
+- **THEN** the view shows an error with a retry control and the sidebar remains usable
+
+#### Scenario: Change on the calendar grid
+- **WHEN** the user completes a task on the calendar grid and then opens Today
+- **THEN** Today shows the task as completed
