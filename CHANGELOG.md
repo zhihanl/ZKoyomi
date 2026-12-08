@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 <!-- openspec-archive: 2026-12-07-add-caldav-recurrence-and-indicators -->
 
 ### add-caldav-recurrence-and-indicators
