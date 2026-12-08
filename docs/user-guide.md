@@ -15,6 +15,15 @@ controls. Calendars not assigned to a group appear first, without a heading.
 Use **Add group** at the bottom to create a named group. Groups can mix calendars
 from any connection.
 
+In Calendar mode, the month card above the groups lets you choose a day to
+focus in the grid without changing the current view. Its arrows browse months
+without moving the grid; select the month and year to open a date picker for
+a quick jump. The card follows the configured first weekday and display time
+zone. Drag an editable grid event or task onto a day in the card to move its
+start to that date while keeping its time, duration, and all-day status. A
+multi-day entry starts on the chosen date. Recurring entries still ask which
+occurrences to change.
+
 Drag anywhere on a calendar row or group header except its eye or **...**
 button to reorder it. Calendars can move between groups and the ungrouped area;
 empty and collapsed groups accept drops. An empty ungrouped area takes no space

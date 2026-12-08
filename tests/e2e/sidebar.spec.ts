@@ -768,9 +768,12 @@ test.describe('touch sidebar', () => {
 		await page.setViewportSize({ width: 375, height: 500 });
 		await page.goto('/');
 		await page.getByRole('button', { name: 'Open sidebar' }).tap();
-		const from = (await page
-			.getByRole('button', { name: 'Together', exact: true })
-			.boundingBox())!;
+		const group = page.getByRole('button', { name: 'Together', exact: true });
+		await group.scrollIntoViewIfNeeded();
+		const initialScroll = await page
+			.locator('.sidebar-shell')
+			.evaluate((element) => element.scrollTop);
+		const from = (await group.boundingBox())!;
 		const session = await page.context().newCDPSession(page);
 		try {
 			await session.send('Input.dispatchTouchEvent', {
@@ -794,7 +797,7 @@ test.describe('touch sidebar', () => {
 						.locator('.sidebar-shell')
 						.evaluate((element) => element.scrollTop)
 				)
-				.toBeGreaterThan(0);
+				.toBeGreaterThan(initialScroll);
 			expect(state.revision).toBe(0);
 			await expect(
 				page.getByRole('button', { name: 'Together', exact: true })

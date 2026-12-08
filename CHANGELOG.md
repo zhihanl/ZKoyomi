@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-08-sidebar-mini-calendar -->
+
+### sidebar-mini-calendar
+
+- Add a month calendar card above calendar groups in Calendar view.
+- Allow independent month browsing, date selection, and a header date picker for quick jumps.
+- Allow dragging editable grid events and tasks onto dates in the card while preserving their schedules.
+
+Out of scope: a full month grid view or mini calendar in Tasks.
+
+[Archived proposal](openspec/changes/archive/2026-12-08-sidebar-mini-calendar/proposal.md)
+
 <!-- openspec-archive: 2026-12-08-overhaul-calendar-sidebar -->
 
 ### overhaul-calendar-sidebar

@@ -210,6 +210,7 @@
 		target: PointerTarget;
 	} | null = null;
 	let suppressClick = false;
+	let miniDropDate = $state<string | null>(null);
 
 	const taskState = $state({
 		tasks: [] as CalendarItem[],
@@ -744,6 +745,7 @@
 			return;
 		}
 		event?.stopPropagation();
+		if (narrowScreen) sidebarOpen = false;
 		selectedItem = item;
 		editorAnchor =
 			event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
@@ -1859,6 +1861,52 @@
 		return null;
 	}
 
+	function miniDateAt(point: { x: number; y: number }): PlainDate | null {
+		const element = document
+			.elementFromPoint(point.x, point.y)
+			?.closest<HTMLElement>('[data-mini-date]');
+		return element?.dataset.miniDate
+			? Temporal.PlainDate.from(element.dataset.miniDate)
+			: null;
+	}
+
+	function sidebarMoveValues(
+		gesture: Extract<PointerState, { phase: 'active' }>,
+		date: PlainDate
+	) {
+		if (gesture.operation !== 'move' || gesture.target.kind !== 'item')
+			return null;
+		const item = itemById(gesture.target.itemId);
+		if (item.readOnly || !item.start || !item.end) return null;
+		if (item.allDay) {
+			const start = item.start as PlainDate;
+			const end = item.end as PlainDate;
+			return {
+				itemId: item.id,
+				allDay: true,
+				start: date.toString(),
+				end: date.add({ days: end.since(start).days }).toString(),
+				dayIndex: 0,
+				title: item.title,
+				calendarId: item.calendarId
+			};
+		}
+		const start = toDisplayZone(item.start as ZonedDateTime, displayZone);
+		const end = toDisplayZone(item.end as ZonedDateTime, displayZone);
+		const nextStart = date
+			.toPlainDateTime(start.toPlainTime())
+			.toZonedDateTime(displayZone);
+		return {
+			itemId: item.id,
+			allDay: false,
+			start: nextStart.toString(),
+			end: nextStart.add(end.since(start, { largestUnit: 'hours' })).toString(),
+			dayIndex: 0,
+			title: item.title,
+			calendarId: item.calendarId
+		};
+	}
+
 	function pointerTargetAt(event: PointerEvent): PointerTarget | null {
 		const element = document.elementFromPoint(event.clientX, event.clientY);
 		if (element instanceof HTMLInputElement && element.type === 'checkbox')
@@ -2105,13 +2153,22 @@
 					}
 				}
 			} else if (effect.type === 'start' || effect.type === 'preview') {
-				const values = gestureValues(effect.gesture);
+				const miniDate = miniDateAt(effect.gesture.current);
+				const miniValues = miniDate
+					? sidebarMoveValues(effect.gesture, miniDate)
+					: null;
+				miniDropDate = miniValues ? miniDate!.toString() : null;
+				const values = miniValues ? null : gestureValues(effect.gesture);
 				pointerPreview = values;
 			} else if (effect.type === 'commit') {
 				stopEdgeAutoScroll();
 				suppressClick = true;
 				window.setTimeout(() => (suppressClick = false), 0);
-				const values = gestureValues(effect.gesture);
+				const miniDate = miniDateAt(effect.gesture.current);
+				const values =
+					(miniDate && sidebarMoveValues(effect.gesture, miniDate)) ??
+					gestureValues(effect.gesture);
+				miniDropDate = null;
 				pointerPreview = null;
 				if (!values) {
 					itemState.notice = 'Could not determine the drop position';
@@ -2144,6 +2201,7 @@
 			} else if (effect.type === 'cancel') {
 				stopEdgeAutoScroll();
 				pointerPreview = null;
+				miniDropDate = null;
 			}
 		}
 	}
@@ -2167,6 +2225,11 @@
 			autoScrollFrame = null;
 			if (pointerState.phase !== 'active' || pointerClientY === null) return;
 			const bounds = scrollElement.getBoundingClientRect();
+			if (
+				pointerState.current.x < bounds.left ||
+				pointerState.current.x >= bounds.right
+			)
+				return;
 			const edgeSize = 48;
 			let delta = 0;
 			if (pointerClientY < bounds.top + edgeSize) {
@@ -2371,7 +2434,8 @@
 				event.target instanceof Element &&
 				!event.target.closest(
 					'#calendar-sidebar, [aria-controls="calendar-sidebar"]'
-				)
+				) &&
+				!event.target.closest('[data-item-id]')
 			) {
 				sidebarOpen = false;
 			}
@@ -2534,6 +2598,25 @@
 			{presentationError}
 			presentationBusy={presentationBusy || presentationRevision === null}
 			{effectiveTheme}
+			{focusDate}
+			today={now.toPlainDate()}
+			{firstDayOfWeek}
+			{displayZone}
+			dropDate={miniDropDate}
+			onSelectDate={(date) => {
+				focusDate = date;
+				initialScrollApplied = false;
+				if (narrowScreen) {
+					sidebarOpen = false;
+					void tick().then(() =>
+						document
+							.querySelector<HTMLButtonElement>(
+								'[aria-controls="calendar-sidebar"]'
+							)
+							?.focus()
+					);
+				}
+			}}
 			onMutation={changePresentation}
 			onSetVisibility={setCalendarVisibility}
 			onToggleCalendar={toggleCalendar}

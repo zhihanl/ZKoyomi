@@ -10,6 +10,8 @@
 		type PresentationMutation
 	} from '#lib/calendar/presentation.js';
 	import SidebarActions from './SidebarActions.svelte';
+	import MiniCalendar from './MiniCalendar.svelte';
+	import type { PlainDate } from '#lib/calendar/types.js';
 
 	let {
 		mode,
@@ -23,6 +25,12 @@
 		presentationError,
 		presentationBusy,
 		effectiveTheme,
+		focusDate,
+		today,
+		firstDayOfWeek,
+		displayZone,
+		dropDate,
+		onSelectDate,
 		onToggleCalendar,
 		onSetVisibility,
 		onMutation,
@@ -39,6 +47,12 @@
 		presentationError: string | null;
 		presentationBusy: boolean;
 		effectiveTheme: 'light' | 'dark';
+		focusDate: PlainDate;
+		today: PlainDate;
+		firstDayOfWeek: number;
+		displayZone: string;
+		dropDate: string | null;
+		onSelectDate: (date: PlainDate) => void;
 		onToggleCalendar: (id: string) => void;
 		onSetVisibility: (ids: string[], visible: boolean) => void;
 		onMutation: (mutation: PresentationMutation) => Promise<boolean>;
@@ -571,6 +585,16 @@
 			Tasks
 		</a>
 	</nav>
+	{#if mode === 'calendar'}
+		<MiniCalendar
+			{focusDate}
+			{today}
+			{firstDayOfWeek}
+			{displayZone}
+			{dropDate}
+			onSelect={onSelectDate}
+		/>
+	{/if}
 	{#if mode === 'tasks'}
 		<nav aria-label="Task views">
 			<ul>

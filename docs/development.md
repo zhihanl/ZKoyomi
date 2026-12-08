@@ -44,9 +44,10 @@ Pass test paths to run a focused selection, for example
 server disables authentication; negative authentication tests use mocks.
 Format changed files with `just format <paths>`.
 
-Run browser tests with `just test-e2e`, or every check and test suite with
-`just validate`. Run app-based recipes sequentially: they share the development
-dependency volume.
+Run browser tests with `just test-e2e`, or pass test paths for a focused run,
+for example `just test-e2e tests/e2e/mini-calendar.spec.ts`. Run every check and
+test suite with `just validate`. Run app-based recipes sequentially: they share
+the development dependency volume.
 
 ## Repository layout
 

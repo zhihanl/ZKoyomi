@@ -30,8 +30,8 @@ lint:
 	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'npm ci && npm run lint'
 
 # Run the serial Playwright suite in its Docker image.
-test-e2e:
-	docker compose --project-directory . -f docker/compose.dev.yaml --profile test run --rm e2e
+test-e2e *args:
+	docker compose --project-directory . -f docker/compose.dev.yaml --profile test run --rm e2e sh -c 'npm ci && npm run test:e2e -- {{args}}'
 
 # Run all project checks and test suites.
 validate:
