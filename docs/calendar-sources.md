@@ -8,6 +8,15 @@ ignored by git because it may contain provider credentials. It must be a JSON
 array; each entry has a stable `id`, a `provider` (`caldav` or `google`), and a
 display `name`.
 
+Choose CalDAV or Google Calendar to open that provider's connections. Use the
+rename icon next to a connection name to edit it in place; click away or press
+Enter to save. Use **Choose calendars** to open the color-coded list; changes
+are saved immediately for everyone. Reopen it to re-enable a disabled
+calendar. Use the x icon to remove a connection after confirmation. To change
+CalDAV connection details, remove and re-add the
+connection; the new connection has a new identity and does not inherit its
+previous selections. Removal never deletes remote data.
+
 For the seeded development Radicale server, the app uses
 `CALDAV_URL=http://radicale:5232/` as a development source when
 `data/sources.json` is absent. To configure it explicitly, create:
@@ -53,3 +62,9 @@ deployment changes. Writes use restrictive file permissions and atomic
 same-directory replacement; ensure the app user can write the mounted data
 directory and the filesystem supports file/directory flushing. Credentials
 remain plaintext server-side in this file: protect mounted data and backups.
+
+Each connection can store `disabledCalendarIds`, a list of source-qualified
+calendar IDs disabled for everyone using the app. An absent or empty list
+enables every discovered calendar, including calendars discovered later.
+Temporarily unavailable disabled calendars retain their selection. These IDs
+are managed through Sources and are separate from browser-local grid visibility.

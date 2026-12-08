@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-08-overhaul-source-settings -->
+
+### overhaul-source-settings
+
+- Show CalDAV and Google Calendar provider buttons in Sources and reveal only the selected provider's settings.
+- Separate connections visually and replace the Edit button with a small accessible rename icon. Existing CalDAV connection details are changed by removing and re-adding the connection; Google reconnect remains available.
+- Add a multi-select dropdown per connection for enabling or disabling its calendars app-wide. The same dropdown includes disabled calendars for re-enabling, and newly discovered calendars are enabled by default.
+- Exclude disabled calendars and their items from calendar and task views, selectors, and normal item operations without deleting remote data. Preserve the existing per-browser grid visibility controls for enabled calendars.
+- Persist selections safely, reconcile active views, report discovery and save failures, and retain existing source and calendar visibility preferences.
+
+[Archived proposal](openspec/changes/archive/2026-12-08-overhaul-source-settings/proposal.md)
+
 ## [0.3.0] - 2026-12-08
 
 <!-- openspec-archive: 2026-12-07-add-caldav-recurrence-and-indicators -->

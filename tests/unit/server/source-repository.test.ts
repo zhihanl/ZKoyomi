@@ -79,6 +79,38 @@ describe('source repository', () => {
 		);
 		expect(safeSource(stored[0]).hasPassword).toBe(true);
 	});
+	it('persists source-scoped selections without losing absent calendars or credentials', async () => {
+		const repository = createSourceRepository(file);
+		const initial = await repository.read();
+		expect(initial.sources[0].disabledCalendarIds).toBeUndefined();
+		const saved = await repository.setCalendarSelection(
+			initial.revision,
+			'one',
+			[{ id: 'caldav:one:YWJj', enabled: false }]
+		);
+		await expect(
+			repository.setCalendarSelection(initial.revision, 'one', [])
+		).rejects.toMatchObject({ status: 409 });
+		await expect(
+			repository.setCalendarSelection(saved.revision, 'one', [
+				{ id: 'caldav:other:YWJj', enabled: false }
+			])
+		).rejects.toMatchObject({ status: 400 });
+		const updated = await repository.setCalendarSelection(
+			saved.revision,
+			'one',
+			[{ id: 'caldav:one:ZGVm', enabled: false }]
+		);
+		expect(updated.sources[0]).toMatchObject({
+			...source,
+			disabledCalendarIds: ['caldav:one:YWJj', 'caldav:one:ZGVm']
+		});
+		const renamed = await repository.rename(updated.revision, 'one', 'Renamed');
+		expect(renamed.sources[0].disabledCalendarIds).toEqual([
+			'caldav:one:YWJj',
+			'caldav:one:ZGVm'
+		]);
+	});
 	it('rejects concurrent stale saves and reports persistence failures without changing committed data', async () => {
 		const repository = createSourceRepository(file);
 		const { revision } = await repository.read();
@@ -153,7 +185,8 @@ describe('source repository', () => {
 			provider: 'google' as const,
 			name: 'Google',
 			accessToken: 'old',
-			refreshToken: 'refresh'
+			refreshToken: 'refresh',
+			disabledCalendarIds: ['google:google:YWJj']
 		};
 		await fs.writeFile(file, JSON.stringify([google]));
 		const repository = createSourceRepository(file);
@@ -162,6 +195,7 @@ describe('source repository', () => {
 			expiry_date: 1000
 		});
 		expect(refreshed.refreshToken).toBe('refresh');
+		expect(refreshed.disabledCalendarIds).toEqual(google.disabledCalendarIds);
 		const replacement = await repository.updateTokens(refreshed, {
 			access_token: 'newer',
 			refresh_token: 'replacement'

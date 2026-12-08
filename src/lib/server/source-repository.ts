@@ -289,6 +289,46 @@ export function createSourceRepository(
 					throw new HttpError(404, 'Connection not found');
 				return sources.filter((source) => source.id !== id);
 			}),
+		rename: (revision: string, id: string, name: string) =>
+			mutate(revision, (sources) => {
+				if (!name.trim())
+					throw new HttpError(400, 'Connection name is required');
+				if (!sources.some((source) => source.id === id))
+					throw new HttpError(404, 'Connection not found');
+				return sources.map((source) =>
+					source.id === id ? { ...source, name: name.trim() } : source
+				);
+			}),
+		setCalendarSelection: (
+			revision: string,
+			id: string,
+			selection: { id: string; enabled: boolean }[]
+		) =>
+			mutate(revision, (sources) => {
+				const source = sources.find((entry) => entry.id === id);
+				if (!source) throw new HttpError(404, 'Connection not found');
+				const prefix = `${source.provider}:${source.id}:`;
+				const seen = new Set<string>();
+				const disabled = new Set(source.disabledCalendarIds ?? []);
+				for (const calendar of selection) {
+					if (
+						typeof calendar.id !== 'string' ||
+						!calendar.id.startsWith(prefix) ||
+						!/^[A-Za-z0-9_-]+$/.test(calendar.id.slice(prefix.length)) ||
+						typeof calendar.enabled !== 'boolean' ||
+						seen.has(calendar.id)
+					)
+						throw new HttpError(400, 'Calendar selection is invalid');
+					seen.add(calendar.id);
+					if (calendar.enabled) disabled.delete(calendar.id);
+					else disabled.add(calendar.id);
+				}
+				return sources.map((entry) =>
+					entry.id === id
+						? { ...entry, disabledCalendarIds: [...disabled].sort() }
+						: entry
+				);
+			}),
 		updateTokens: (
 			original: ServerSource,
 			tokens: {

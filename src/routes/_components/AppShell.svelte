@@ -111,6 +111,9 @@
 	let sources = $state<Source[]>([]);
 	let calendars = $state<Calendar[]>([]);
 	let visibilityError = $state<string | null>(null);
+	let calendarLoadVersion = 0;
+	let calendarStateVersion = 0;
+	const calendarInvalidatedAt = $state<Record<string, number>>({});
 	let viewMode = $state<CalendarViewMode>('week');
 	const firstDayOfWeek = $derived(preferences.firstDayOfWeek);
 	let focusDate = $state(Temporal.Now.zonedDateTimeISO().toPlainDate());
@@ -419,6 +422,7 @@
 	}
 
 	async function loadCalendars(): Promise<void> {
+		const version = ++calendarLoadVersion;
 		try {
 			const response = await fetch('/api/calendars');
 			const payload: unknown = await response.json();
@@ -442,15 +446,26 @@
 			) {
 				throw new TypeError('Calendars API returned an invalid response');
 			}
+			if (version !== calendarLoadVersion) return;
+			const nextCalendars = payload.calendars as Calendar[];
+			const nextIds = new Set(nextCalendars.map((calendar) => calendar.id));
+			pruneCalendarState(
+				new Set(
+					calendars
+						.filter((calendar) => !nextIds.has(calendar.id))
+						.map((calendar) => calendar.id)
+				)
+			);
 			sources = payload.sources as Source[];
 			visibilityError = null;
 			const savedVisibility = readVisibilityPreferences();
-			calendars = (payload.calendars as Calendar[]).map((calendar) => ({
+			calendars = nextCalendars.map((calendar) => ({
 				...calendar,
 				visible: savedVisibility[calendar.id] ?? calendar.visible
 			}));
 			calendarsLoaded = true;
 		} catch (error) {
+			if (version !== calendarLoadVersion) return;
 			visibilityError =
 				error instanceof Error
 					? error.message
@@ -507,27 +522,35 @@
 		}
 	}
 
-	async function refreshSources(sourceId?: string): Promise<void> {
+	function pruneCalendarState(affected: ReadonlySet<string>): void {
+		if (!affected.size) return;
+		calendarStateVersion += 1;
+		for (const id of affected) calendarInvalidatedAt[id] = calendarStateVersion;
 		cancelInteraction();
+		itemStore.pruneCalendars(affected);
+		taskStore.pruneCalendars(affected);
+		calendars = calendars.filter((calendar) => !affected.has(calendar.id));
+		historyVersion += 1;
+		if (
+			(selectedItem && affected.has(selectedItem.calendarId)) ||
+			(editorOpen && affected.has(editorCalendarId))
+		) {
+			editorOpen = false;
+			selectedItem = null;
+			itemState.notice = 'The connection changed; its entry editor was closed.';
+		}
+	}
+
+	async function refreshSources(sourceId?: string): Promise<void> {
 		const affected = new Set(
 			calendars
 				.filter((calendar) => !sourceId || calendar.sourceId === sourceId)
 				.map((calendar) => calendar.id)
 		);
-		itemStore.pruneCalendars(affected);
-		taskStore.pruneCalendars(affected);
+		pruneCalendarState(affected);
 		sources = sources.filter((source) => source.id !== sourceId);
-		calendars = calendars.filter((calendar) => !affected.has(calendar.id));
-		if (selectedItem && affected.has(selectedItem.calendarId)) {
-			editorOpen = false;
-			selectedItem = null;
-			itemState.notice = 'The connection changed; its entry editor was closed.';
-		}
 		await loadCalendars();
-		await Promise.all([
-			loadVisibleItems(),
-			taskStore.load().catch(() => undefined)
-		]);
+		await Promise.all([loadVisibleItems(), taskStore.load()]);
 	}
 
 	function readVisibilityPreferences(): Record<string, boolean> {
@@ -572,11 +595,12 @@
 		try {
 			localStorage.setItem(
 				'zkoyomi.calendarVisibility',
-				JSON.stringify(
-					Object.fromEntries(
+				JSON.stringify({
+					...readVisibilityPreferences(),
+					...Object.fromEntries(
 						calendars.map((calendar) => [calendar.id, calendar.visible])
 					)
-				)
+				})
 			);
 			visibilityError = null;
 		} catch (error) {
@@ -1465,6 +1489,9 @@
 		original: CalendarItem,
 		patch: ItemPatch
 	): Promise<CalendarItem> {
+		const startedAt = calendarStateVersion;
+		const isCurrent = (calendarId: string) =>
+			(calendarInvalidatedAt[calendarId] ?? 0) <= startedAt;
 		const tracked = original.task !== null;
 		if (tracked) taskStore.upsertLocal(applyItemPatch(original, patch));
 		try {
@@ -1478,8 +1505,16 @@
 					patch,
 					original.etag
 				);
+				if (!isCurrent(original.calendarId) || !isCurrent(saved.calendarId))
+					throw new Error(
+						'Connection changed while saving. Reload the calendar.'
+					);
 				itemStore.upsertLocal(saved);
 			}
+			if (!isCurrent(original.calendarId) || !isCurrent(saved.calendarId))
+				throw new Error(
+					'Connection changed while saving. Reload the calendar.'
+				);
 			if (saved.id !== original.id) {
 				itemStore.removeLocal(original.id);
 				taskStore.removeLocal(original.id);
@@ -1489,7 +1524,8 @@
 				await refreshRecurringViews();
 			return saved;
 		} catch (error) {
-			if (tracked) taskStore.upsertLocal(original);
+			if (tracked && isCurrent(original.calendarId))
+				taskStore.upsertLocal(original);
 			if (
 				isRecurring(original) &&
 				detachesOccurrence(patch) &&
@@ -1521,6 +1557,7 @@
 			seriesEtag: item.seriesEtag
 		};
 		const task = taskStore.find(item.id);
+		const startedAt = calendarStateVersion;
 		if (task) taskStore.removeLocal(item.id);
 		try {
 			if (itemStore.has(item.id)) await itemStore.remove(item.id, options);
@@ -1529,7 +1566,8 @@
 			selectedItem = null;
 			if (isRecurring(item)) await refreshRecurringViews();
 		} catch (error) {
-			if (task) taskStore.upsertLocal(task);
+			if (task && (calendarInvalidatedAt[item.calendarId] ?? 0) <= startedAt)
+				taskStore.upsertLocal(task);
 			itemState.notice =
 				error instanceof Error ? error.message : 'Could not delete item';
 			if (error instanceof ApiResponseError && error.conflict) {
@@ -2269,14 +2307,20 @@
 		}, 60_000);
 		const pollTimer = window.setInterval(() => {
 			if (document.visibilityState === 'visible') {
-				void loadVisibleItems().catch(() => undefined);
-				if (taskState.loaded) void taskStore.load().catch(() => undefined);
+				void refreshOnFocus();
 			}
 		}, 60_000);
-		const refreshOnFocus = () => {
+		const refreshOnFocus = async () => {
 			if (document.visibilityState === 'visible') {
-				void loadVisibleItems().catch(() => undefined);
-				if (taskState.loaded) void taskStore.load().catch(() => undefined);
+				try {
+					await loadCalendars();
+					await Promise.all([
+						loadVisibleItems(),
+						...(taskState.loaded ? [taskStore.load()] : [])
+					]);
+				} catch {
+					// The stores and calendar loader expose their own errors.
+				}
 			}
 		};
 		window.addEventListener('focus', refreshOnFocus);

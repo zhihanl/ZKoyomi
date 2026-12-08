@@ -29,8 +29,9 @@ There is no application sign-in or per-user source ownership. The app rejects
 cross-origin settings mutations in addition to proxy authentication; arbitrary
 forwarded hosts are not trusted for OAuth redirects. CalDAV endpoints may be
 private-network servers, so only trusted administrators should manage sources.
-For development the default origin is `http://localhost:5173`; configure
-`ORIGIN` if accessing the dev app at another origin.
+For development the default OAuth origin is `http://localhost:5173`. Source
+settings also accept `http://127.0.0.1:5173` when `ORIGIN` is unset. Configure
+`ORIGIN` to use another OAuth origin or to restrict settings to a single origin.
 
 See [self-hosting](./self-hosting.md) for deployment instructions.
 

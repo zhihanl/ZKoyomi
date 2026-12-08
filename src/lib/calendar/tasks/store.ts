@@ -39,6 +39,7 @@ export function createTaskStore(fetcher: FetchLike = fetch) {
 	});
 	let loadVersion = 0;
 	let localVersion = 0;
+	let pruneVersion = 0;
 
 	async function load(): Promise<void> {
 		const startedAt = ++loadVersion;
@@ -100,6 +101,7 @@ export function createTaskStore(fetcher: FetchLike = fetch) {
 	/** Drops tasks from calendars whose connection changed. */
 	function pruneCalendars(calendarIds: ReadonlySet<string>): void {
 		loadVersion += 1;
+		pruneVersion += 1;
 		state.update((current) => ({
 			...current,
 			loading: false,
@@ -113,6 +115,7 @@ export function createTaskStore(fetcher: FetchLike = fetch) {
 		cursor: CompletedCursor,
 		limit = COMPLETED_PAGE_SIZE
 	): Promise<CalendarItem[]> {
+		const startedAt = pruneVersion;
 		const params = new URLSearchParams({
 			calendarId,
 			before: cursor.before.toString(),
@@ -136,6 +139,8 @@ export function createTaskStore(fetcher: FetchLike = fetch) {
 					'Could not load completed tasks'
 				)
 			);
+		if (startedAt !== pruneVersion)
+			throw new Error('Task history changed. Reload the task list.');
 		return parseItems(payload);
 	}
 

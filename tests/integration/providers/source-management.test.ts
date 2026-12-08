@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Temporal } from 'temporal-polyfill';
 import { createSourceRepository } from '#lib/server/source-repository.js';
-import { getCalendarList, getItems } from '#lib/server/calendar-service.js';
+import {
+	getCalendarList,
+	getItems,
+	getSourceCalendars
+} from '#lib/server/calendar-service.js';
 import { listCaldavCalendars } from '#lib/server/providers/caldav.js';
 import { publishSources } from '#lib/server/sources.js';
 
@@ -46,7 +50,28 @@ describe.skipIf(!process.env.CALDAV_URL)('live source reconciliation', () => {
 			expect(new Set(list.calendars.map((calendar) => calendar.id)).size).toBe(
 				2
 			);
-			await repository.mutate(updated.revision, () => []);
+			const first = list.calendars.find(
+				(calendar) => calendar.sourceId === source.id
+			)!;
+			const disabled = await repository.setCalendarSelection(
+				updated.revision,
+				source.id,
+				[{ id: first.id, enabled: false }]
+			);
+			expect(
+				(await getCalendarList()).calendars.map((entry) => entry.id)
+			).not.toContain(first.id);
+			expect(await getSourceCalendars(source.id)).toMatchObject([
+				{ id: first.id, enabled: false }
+			]);
+			expect(await listCaldavCalendars(source)).toHaveLength(1);
+			const enabled = await repository.setCalendarSelection(
+				disabled.revision,
+				source.id,
+				[{ id: first.id, enabled: true }]
+			);
+			expect((await getCalendarList()).calendars).toHaveLength(2);
+			await repository.mutate(enabled.revision, () => []);
 			expect((await getCalendarList()).calendars).toEqual([]);
 			const now = Temporal.Now.instant();
 			expect(

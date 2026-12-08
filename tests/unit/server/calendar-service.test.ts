@@ -5,7 +5,11 @@ import { google } from 'googleapis';
 import { encodeItemId } from '#lib/calendar/identity.js';
 import {
 	clearCalendarCachesForTests,
+	createItem,
+	deleteItem,
 	getCalendarList,
+	getItems,
+	getSourceCalendars,
 	getCompletedTasks,
 	getTasks,
 	parseCompletedTaskQuery,
@@ -82,6 +86,154 @@ describe('same-source calendar patch validation', () => {
 		await expect(
 			patchItem('not-an-item-id', { scope: 'series', etag: null })
 		).rejects.toThrow('Invalid item id');
+	});
+});
+
+describe('connection calendar discovery', () => {
+	it('lists disabled Google calendars independently of other connections', async () => {
+		const disabledId = `google:one:${Buffer.from('private').toString('base64url')}`;
+		setSourcesForTests([
+			{ ...source1, disabledCalendarIds: [disabledId] },
+			source2
+		]);
+		setGoogleClientFactoryForTests(
+			(source) =>
+				({
+					calendarList: {
+						list: vi.fn().mockImplementation(() => {
+							if (source.id === 'two') throw new Error('unavailable');
+							return Promise.resolve({
+								data: {
+									items: [
+										{ id: 'private', summary: 'Private' },
+										{ id: 'new', summary: 'New' }
+									]
+								}
+							});
+						})
+					}
+				}) as unknown as ReturnType<typeof google.calendar>
+		);
+		expect(await getSourceCalendars('one')).toMatchObject([
+			{ id: disabledId, name: 'Private', enabled: false },
+			{ name: 'New', enabled: true }
+		]);
+		await expect(getSourceCalendars('two')).rejects.toThrow(
+			'Unable to list Google calendars'
+		);
+		await expect(getSourceCalendars('missing')).rejects.toThrow(
+			'Connection not found'
+		);
+	});
+
+	it('includes disabled CalDAV calendars in management discovery', async () => {
+		const url = 'https://calendar.example/tasks/';
+		const id = `caldav:dav:${Buffer.from(url).toString('base64url')}`;
+		setSourcesForTests([
+			{
+				id: 'dav',
+				provider: 'caldav',
+				name: 'DAV',
+				url: 'https://calendar.example/',
+				calendars: [{ name: 'Tasks', url: 'tasks/', components: ['VTODO'] }],
+				disabledCalendarIds: [id]
+			}
+		]);
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([]);
+		expect(await getSourceCalendars('dav')).toMatchObject([
+			{ id, name: 'Tasks', enabled: false }
+		]);
+	});
+});
+
+describe('disabled calendars', () => {
+	it('does not fetch items or tasks from a disabled CalDAV calendar', async () => {
+		const url = 'https://calendar.example/tasks/';
+		const id = `caldav:dav:${Buffer.from(url).toString('base64url')}`;
+		setSourcesForTests([
+			{
+				id: 'dav',
+				provider: 'caldav',
+				name: 'DAV',
+				url: 'https://calendar.example/',
+				calendars: [
+					{ name: 'Tasks', url: 'tasks/', components: ['VEVENT', 'VTODO'] }
+				],
+				disabledCalendarIds: [id]
+			}
+		]);
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([]);
+		const fetchObjects = vi.spyOn(DAVClient.prototype, 'fetchCalendarObjects');
+		expect(await getItems('2026-12-01', '2026-12-02')).toEqual([]);
+		expect(await getTasks()).toEqual([]);
+		expect(fetchObjects).not.toHaveBeenCalled();
+	});
+
+	it('excludes disabled calendars from reads and rejects stale item operations', async () => {
+		const id = `google:one:${Buffer.from('private').toString('base64url')}`;
+		setSourcesForTests([{ ...source1, disabledCalendarIds: [id] }]);
+		const list = vi.fn().mockResolvedValue({
+			data: {
+				items: [{ id: 'private', summary: 'Private', accessRole: 'writer' }]
+			}
+		});
+		const events = { list: vi.fn() };
+		setGoogleClientFactoryForTests(
+			() =>
+				({ calendarList: { list }, events }) as unknown as ReturnType<
+					typeof google.calendar
+				>
+		);
+		const itemId = encodeItemId({
+			calendarId: id,
+			objectRef: 'event-1',
+			recurrenceId: null
+		});
+		expect((await getCalendarList()).calendars).toEqual([]);
+		expect(await getItems('2026-12-01', '2026-12-02')).toEqual([]);
+		expect(await getTasks()).toEqual([]);
+		expect(events.list).not.toHaveBeenCalled();
+		await expect(
+			createItem(id, { title: 'No', kind: 'event' })
+		).rejects.toThrow('Calendar not found');
+		await expect(
+			patchItem(itemId, { scope: 'series', etag: null })
+		).rejects.toThrow('Calendar not found');
+		await expect(deleteItem(itemId)).rejects.toThrow('Calendar not found');
+		await expect(
+			getCompletedTasks({
+				calendarId: id,
+				before: Temporal.Now.instant(),
+				beforeId: null,
+				limit: 1
+			})
+		).rejects.toThrow('Calendar not found');
+		setSourcesForTests([source1]);
+		expect((await getCalendarList()).calendars).toHaveLength(1);
+	});
+
+	it('rejects moving an enabled item into a disabled calendar', async () => {
+		const disabled = `google:one:${Buffer.from('hidden').toString('base64url')}`;
+		setSourcesForTests([{ ...source1, disabledCalendarIds: [disabled] }]);
+		setGoogleClientFactoryForTests(
+			() =>
+				({
+					calendarList: {
+						list: vi.fn().mockResolvedValue({
+							data: { items: [{ id: 'shown' }, { id: 'hidden' }] }
+						})
+					}
+				}) as unknown as ReturnType<typeof google.calendar>
+		);
+		const [calendar] = (await getCalendarList()).calendars;
+		const itemId = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'event-1',
+			recurrenceId: null
+		});
+		await expect(
+			patchItem(itemId, { scope: 'series', etag: null, calendarId: disabled })
+		).rejects.toThrow('Calendar not found');
 	});
 });
 

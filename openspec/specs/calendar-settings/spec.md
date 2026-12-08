@@ -15,7 +15,7 @@ The system SHALL show a single settings cog button at the top-right of the calen
 
 #### Scenario: Navigate to sources
 - **WHEN** the user selects Sources in the settings sidebar
-- **THEN** the dialog shows CalDAV and Google Calendar configuration options
+- **THEN** the dialog shows CalDAV and Google Calendar provider buttons without showing either provider's settings until selected
 
 #### Scenario: Settings relocated to the toolbar
 - **WHEN** the calendar is visible at desktop or narrow-screen width
@@ -46,7 +46,7 @@ The system SHALL keep the same accessibly labeled top-right toolbar Settings ent
 - **AND** the button follows date navigation and the view dropdown in the toolbar's visual and keyboard traversal order
 
 ### Requirement: General preference controls
-General SHALL offer first day of week, System/Light/Dark theme, display time zone including an automatic browser-zone option, time snap interval, and default task calendar. Initial defaults SHALL retain Monday week start, system theme, browser time zone, and 15-minute snapping. Preferences SHALL apply immediately and persist per browser.
+General SHALL offer first day of week, System/Light/Dark theme, display time zone including an automatic browser-zone option, time snap interval, and default task calendar. Initial defaults SHALL retain Monday week start, system theme, browser time zone, and 15-minute snapping. Preferences SHALL apply immediately and persist per browser. Only enabled calendars SHALL be eligible as default task calendars.
 
 #### Scenario: Reload saved preferences
 - **WHEN** the user changes valid General preferences and reloads the app
@@ -61,8 +61,8 @@ General SHALL offer first day of week, System/Light/Dark theme, display time zon
 - **THEN** quick-add in Inbox, Today, and Tomorrow creates tasks in that calendar
 
 #### Scenario: Default task calendar unavailable
-- **WHEN** no default is saved, or the saved default no longer exists or is not writable
-- **THEN** the first writable task-capable calendar in sidebar order is used
+- **WHEN** no default is saved, or the saved default no longer exists, is disabled, or is not writable
+- **THEN** the first enabled writable task-capable calendar in sidebar order is used
 - **AND** the control shows the calendar in effect without reporting a preference error
 
 ### Requirement: Week and time preference application

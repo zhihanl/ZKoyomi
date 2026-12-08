@@ -52,9 +52,9 @@ are hidden in task views. On narrow screens, choosing a view closes the drawer.
   date.
 
 Inbox, Today, and Tomorrow show a count badge for their open tasks; Today's
-count description also includes the number of overdue tasks. Calendar
-visibility only affects the grid: every task calendar is included in task
-views.
+count description also includes the number of overdue tasks. Sidebar calendar
+visibility only affects the grid: every enabled task calendar is included in
+task views. Calendars disabled in Sources are excluded throughout the app.
 
 Tick a row's checkbox to complete or reopen it, or select the row to open it
 in the entry editor. Completing one occurrence of a recurring task completes
@@ -174,12 +174,25 @@ preferences or unavailable browser storage produce a visible warning; valid
 in-memory preferences remain usable.
 
 Sources manages multiple named CalDAV and Google Calendar connections shared
-by everyone using the app. CalDAV supports Basic, Digest, and Bearer
-authentication. Edit credentials using explicit Keep/Replace/Clear actions;
-stored secrets are never shown. Test connection checks the draft without
-saving it. Save applies configuration without a restart. Removal requires
-confirmation and only removes local configuration and cached data, never
-remote calendars, events, or tasks.
+by everyone using the app. Select a provider to show its connections and use
+the pencil icon next to a name to edit it in place. Click away or press Enter
+to save, or press Escape to cancel. To change an existing CalDAV URL
+or credentials, remove the connection and add it again; the replacement has a
+new identity and does not inherit the old connection's selections. CalDAV
+supports Basic, Digest, and Bearer authentication. Test connection checks the
+draft in the add-connection dialog without saving it. For Basic or Digest,
+enter a password if needed; leave it blank if none is required. Stored secrets
+are never shown.
+
+Use **Choose calendars** in a connection's box to open its color-coded list.
+Each selection is saved immediately; press Escape to close the list. Disabled
+calendars remain in that list for re-enabling
+but are hidden from calendar and task views and cannot be selected as
+destinations. Newly discovered calendars are enabled automatically. This
+selection applies to everyone; sidebar visibility choices remain per browser
+and apply only to the grid. The x icon opens a confirmation dialog before
+removing a connection. Removal only affects local configuration and cached
+data, never remote calendars, events, or tasks.
 
 Source mutations use configuration revisions. If another save wins, reload
 Sources before retrying the edit. A save can succeed while provider refresh

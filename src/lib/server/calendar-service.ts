@@ -56,16 +56,45 @@ function providerKey(source: ServerSource, range: string): string {
 	return `${source.id}:${source.provider}:${range}`;
 }
 
+async function discoverCalendars(source: ServerSource): Promise<Calendar[]> {
+	return source.provider === 'caldav'
+		? listCaldavCalendars(source)
+		: listGoogleCalendars(source);
+}
+
+export async function getSourceCalendars(
+	sourceId: string
+): Promise<{ id: string; name: string; color: string; enabled: boolean }[]> {
+	const generation = getSourceGeneration();
+	const source = (await getSources()).find((entry) => entry.id === sourceId);
+	if (!source) throw new HttpError(404, 'Connection not found');
+	const calendars = await discoverCalendars(source);
+	if (generation !== getSourceGeneration())
+		throw new HttpError(
+			409,
+			'Connections changed while loading calendars. Refresh and retry.',
+			true
+		);
+	const disabled = new Set(source.disabledCalendarIds ?? []);
+	return calendars.map(({ id, name, color }) => ({
+		id,
+		name,
+		color,
+		enabled: !disabled.has(id)
+	}));
+}
+
 async function loadCalendars(): Promise<CalendarListResponse> {
 	const generation = getSourceGeneration();
 	const sources = await getSources();
 	const calendars = (
 		await Promise.all(
-			sources.map((source) =>
-				source.provider === 'caldav'
-					? listCaldavCalendars(source)
-					: listGoogleCalendars(source)
-			)
+			sources.map(async (source) => {
+				const disabled = new Set(source.disabledCalendarIds ?? []);
+				return (await discoverCalendars(source)).filter(
+					(calendar) => !disabled.has(calendar.id)
+				);
+			})
 		)
 	).flat();
 	if (generation !== getSourceGeneration())

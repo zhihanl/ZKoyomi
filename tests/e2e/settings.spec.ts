@@ -95,21 +95,20 @@ test('reports a pending connection-save failure even after settings closes', asy
 			});
 	});
 	await page.goto('/');
+	await expect(page.getByText('Planning session')).toBeVisible();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
 	await page
-		.getByRole('button', { name: 'Edit Existing', exact: true })
+		.getByRole('button', { name: 'Rename Existing', exact: true })
 		.click();
-	await page.getByLabel('Connection name').fill('Renamed');
+	await page.getByLabel('Connection name for Existing').fill('Renamed');
 	const request = page.waitForRequest(
 		(request) =>
 			request.method() === 'POST' && request.url().endsWith('/api/sources')
 	);
-	await page
-		.getByRole('button', { name: 'Save connection', exact: true })
-		.click();
+	await page.getByRole('button', { name: 'Close settings' }).click();
 	await request;
-	await page.keyboard.press('Escape');
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	release();
 	await expect(
@@ -364,25 +363,49 @@ test('settings remains usable on mobile and reports invalid saved preferences', 
 	).toBeLessThanOrEqual(375);
 	await page.getByRole('button', { name: 'Sources', exact: true }).click();
 	await expect(
+		page.getByRole('button', { name: 'Sign in with Google', exact: true })
+	).toHaveCount(0);
+	const googleProvider = page.getByRole('button', {
+		name: 'Google Calendar',
+		exact: true
+	});
+	await expect(googleProvider).toBeEnabled();
+	await googleProvider.focus();
+	await page.keyboard.press('Enter');
+	await expect(
+		page.getByRole('button', { name: 'Sign in with Google', exact: true })
+	).toBeVisible();
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
+	await expect(
 		page.getByRole('heading', { name: 'CalDAV', exact: true })
 	).toBeVisible();
 	await expect(
 		page.getByRole('button', { name: 'Sign in with Google', exact: true })
-	).toBeVisible();
+	).toHaveCount(0);
 	await page.getByRole('button', { name: 'Add CalDAV connection' }).click();
-	await expectCompactControl(page.getByLabel('Connection name'));
-	await expectCompactControl(page.getByLabel('Authentication'));
-	await page
+	const addDialog = page.getByRole('dialog', { name: 'Add CalDAV connection' });
+	await expect(addDialog).toBeVisible();
+	await expectCompactControl(addDialog.getByLabel('Connection name'));
+	await expectCompactControl(addDialog.getByLabel('Authentication'));
+	await addDialog
 		.getByRole('button', { name: 'Save connection' })
 		.scrollIntoViewIfNeeded();
 	await expect(
-		page.getByRole('button', { name: 'Save connection' })
+		addDialog.getByRole('button', { name: 'Save connection' })
 	).toBeInViewport();
 	expect(
-		await dialog.evaluate(
-			(element) => element.scrollWidth <= element.clientWidth
-		)
+		await addDialog.evaluate((element) => {
+			const bounds = element.getBoundingClientRect();
+			return (
+				element.scrollWidth <= element.clientWidth &&
+				bounds.x >= 0 &&
+				bounds.right <= innerWidth &&
+				Math.abs(bounds.x + bounds.width / 2 - innerWidth / 2) < 1 &&
+				Math.abs(bounds.y + bounds.height / 2 - innerHeight / 2) < 1
+			);
+		})
 	).toBe(true);
+	await addDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await page.getByRole('button', { name: 'Close settings' }).click();
 	await expect(dialog).toHaveCount(0);
 });
@@ -491,17 +514,64 @@ test('manages multiple connections, preserves credentials on rename, and prunes 
 	];
 	let revision = 'one';
 	let removed = false;
+	let removalFailed = false;
+	let removalGate: Promise<void> | null = null;
+	let renameFailed = false;
+	let addFailed = false;
+	let testFailed = false;
+	let addGate: Promise<void> | null = null;
+	let renameRequests = 0;
+	let testedPassword: unknown;
 	await page.route('**/api/sources', async (route) => {
 		if (route.request().method() === 'POST') {
 			const body = route.request().postDataJSON();
 			expect(body.revision).toBe(revision);
+			if (body.rename) {
+				renameRequests++;
+				if (!body.rename.name.trim()) {
+					await route.fulfill({
+						status: 400,
+						json: { error: 'Connection name is required' }
+					});
+					return;
+				}
+				if (renameFailed) {
+					await route.fulfill({
+						status: 500,
+						json: { error: 'Rename failed' }
+					});
+					return;
+				}
+			}
 			if (body.removeId) {
+				if (removalFailed) {
+					await route.fulfill({
+						status: 500,
+						json: { error: 'Removal failed' }
+					});
+					return;
+				}
+				if (removalGate) await removalGate;
 				removed = true;
 				connections = connections.filter(
 					(source) => source.id !== body.removeId
 				);
+			} else if (body.rename) {
+				connections = connections.map((source) =>
+					source.id === body.rename.id
+						? { ...source, name: body.rename.name }
+						: source
+				);
 			} else {
-				expect(body.draft.password).toEqual({ action: 'keep' });
+				if (addFailed) {
+					await route.fulfill({ status: 500, json: { error: 'Add failed' } });
+					return;
+				}
+				if (addGate) await addGate;
+				expect(body.draft.password).toEqual({
+					action: 'replace',
+					value: ' example password '
+				});
 				const value = {
 					...body.draft,
 					id: body.draft.id ?? 'second',
@@ -521,9 +591,14 @@ test('manages multiple connections, preserves credentials on rename, and prunes 
 			json: { sources: connections, revision, googleEnabled: false }
 		});
 	});
-	await page.route('**/api/sources/test', (route) =>
-		route.fulfill({ json: { ok: true } })
-	);
+	await page.route('**/api/sources/test', (route) => {
+		testedPassword = route.request().postDataJSON().draft.password;
+		return route.fulfill(
+			testFailed
+				? { status: 502, json: { error: 'Test failed' } }
+				: { json: { ok: true } }
+		);
+	});
 	await page.route('**/api/calendars', async (route) => {
 		if (removed)
 			await route.fulfill({
@@ -536,45 +611,565 @@ test('manages multiple connections, preserves credentials on rename, and prunes 
 	await expect(page.getByText('Planning session')).toBeVisible();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
 	await page
-		.getByRole('button', { name: 'Edit Existing', exact: true })
+		.getByRole('button', { name: 'Rename Existing', exact: true })
 		.click();
-	await page.getByLabel('Connection name').fill('Renamed');
-	await page
-		.getByRole('button', { name: 'Save connection', exact: true })
-		.click();
+	const renameInput = page.getByLabel('Connection name for Existing');
+	await expect(renameInput).toBeFocused();
 	await expect(
-		page.getByRole('button', { name: 'Edit Renamed', exact: true })
+		page.getByRole('heading', { name: 'Rename connection' })
+	).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Save name' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+	await page.getByRole('heading', { name: 'CalDAV', exact: true }).click();
+	await expect(
+		page.getByRole('button', { name: 'Rename Existing' })
+	).toBeVisible();
+	expect(renameRequests).toBe(0);
+	await page.getByRole('button', { name: 'Rename Existing' }).click();
+	await renameInput.fill('Discarded');
+	await renameInput.press('Escape');
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await expect(page.getByText('Existing', { exact: true })).toBeVisible();
+	expect(renameRequests).toBe(0);
+	await page.getByRole('button', { name: 'Rename Existing' }).click();
+	await renameInput.fill('  ');
+	await page.getByRole('heading', { name: 'CalDAV', exact: true }).click();
+	await expect(page.getByRole('alert')).toContainText(
+		'Connection name is required'
+	);
+	await expect(renameInput).toHaveValue('  ');
+	await renameInput.fill('Renamed');
+	renameFailed = true;
+	await renameInput.press('Enter');
+	await expect(page.getByRole('alert')).toContainText('Rename failed');
+	await expect(renameInput).toHaveValue('Renamed');
+	renameFailed = false;
+	await renameInput.press('Enter');
+	await expect(
+		page.getByRole('button', { name: 'Rename Renamed', exact: true })
 	).toBeVisible();
 	await page
 		.getByRole('button', { name: 'Add CalDAV connection', exact: true })
 		.click();
-	await page.getByLabel('Connection name').fill('Second');
-	await page.getByLabel('CalDAV URL').fill('https://calendar.example/');
-	await page
-		.getByRole('button', { name: 'Test connection', exact: true })
-		.click();
+	const addDialog = page.getByRole('dialog', { name: 'Add CalDAV connection' });
+	await expect(addDialog).toBeVisible();
+	await expect(addDialog.getByLabel('Connection name')).toBeFocused();
+	await addDialog.getByLabel('Connection name').fill('Discarded');
+	const password = addDialog.getByLabel('Password', { exact: true });
+	await expect(password).toHaveAttribute('type', 'password');
+	await expect(addDialog.getByLabel('Password action')).toHaveCount(0);
+	await password.fill('discarded password');
+	await addDialog.getByLabel('Authentication').selectOption('Bearer');
+	await expect(password).toHaveCount(0);
+	await addDialog.getByLabel('Bearer token action').selectOption('replace');
+	await addDialog.getByLabel('Bearer token', { exact: true }).fill('temporary');
+	await page.keyboard.press('Escape');
+	await expect(addDialog).toHaveCount(0);
+	await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
 	await expect(
-		page.getByRole('status').filter({ hasText: 'test succeeded' })
-	).toBeVisible();
-	await page
-		.getByRole('button', { name: 'Save connection', exact: true })
-		.click();
+		page.getByRole('button', { name: 'Add CalDAV connection' })
+	).toBeFocused();
+	expect(connections).toHaveLength(1);
+	await page.getByRole('button', { name: 'Add CalDAV connection' }).click();
+	await expect(addDialog.getByLabel('Connection name')).toBeEmpty();
+	await expect(addDialog.getByLabel('Authentication')).toHaveValue('Basic');
+	await expect(password).toBeEmpty();
 	await expect(
-		page.getByRole('button', { name: 'Edit Second', exact: true })
+		addDialog.getByLabel('Bearer token', { exact: true })
+	).toHaveCount(0);
+	await addDialog.getByLabel('Connection name').fill('Second');
+	await addDialog.getByLabel('CalDAV URL').fill('https://calendar.example/');
+	testFailed = true;
+	await addDialog.getByRole('button', { name: 'Test connection' }).click();
+	await expect(addDialog.getByRole('alert')).toContainText('Test failed');
+	expect(testedPassword).toEqual({ action: 'keep' });
+	testFailed = false;
+	await password.fill(' example password ');
+	await addDialog.getByLabel('Authentication').selectOption('Digest');
+	await addDialog.getByRole('button', { name: 'Test connection' }).click();
+	await expect(
+		addDialog.getByRole('status').filter({ hasText: 'test succeeded' })
 	).toBeVisible();
+	expect(testedPassword).toEqual({
+		action: 'replace',
+		value: ' example password '
+	});
+	await addDialog.getByLabel('Authentication').selectOption('Bearer');
+	await addDialog.getByRole('button', { name: 'Test connection' }).click();
+	await expect(
+		addDialog.getByRole('button', { name: 'Test connection' })
+	).toBeEnabled();
+	expect(testedPassword).toEqual({ action: 'keep' });
+	await addDialog.getByLabel('Authentication').selectOption('Digest');
+	addFailed = true;
+	await addDialog.getByRole('button', { name: 'Save connection' }).click();
+	await expect(addDialog.getByRole('alert')).toContainText('Add failed');
+	await expect(addDialog.getByLabel('Connection name')).toHaveValue('Second');
+	addFailed = false;
+	let releaseAdd!: () => void;
+	addGate = new Promise<void>((resolve) => {
+		releaseAdd = resolve;
+	});
+	await addDialog.getByRole('button', { name: 'Save connection' }).click();
+	await expect(
+		addDialog.getByRole('button', { name: 'Save connection' })
+	).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await expect(addDialog).toBeVisible();
+	releaseAdd();
+	await expect(addDialog).toHaveCount(0);
+	await expect(
+		page.getByRole('button', { name: 'Rename Second', exact: true })
+	).toBeVisible();
+	const spacing = await page
+		.getByRole('region', { name: 'CalDAV connections' })
+		.evaluate((section) => {
+			const heading = section.querySelector('h4')!.getBoundingClientRect();
+			const connections = [...section.querySelectorAll('.connection')];
+			const first = connections[0].getBoundingClientRect();
+			const firstTitle = connections[0]
+				.querySelector('.connection-title')!
+				.getBoundingClientRect();
+			const firstActions = connections[0]
+				.querySelector('.actions')!
+				.getBoundingClientRect();
+			const second = connections[1].getBoundingClientRect();
+			const addButton = section
+				.querySelector(':scope > button')!
+				.getBoundingClientRect();
+			return [
+				first.top - heading.bottom,
+				firstTitle.top - first.top,
+				first.bottom - firstActions.bottom,
+				second.top - first.bottom,
+				addButton.top - second.bottom
+			];
+		});
+	expect(spacing).toEqual([12, 13, 13, 12, 12]);
+	const card = page.locator('.connection').filter({ hasText: 'Renamed' });
+	await expect(card).toHaveCSS('border-top-width', '1px');
+	const cardBounds = (await card.boundingBox())!;
+	const removeBounds = (await card
+		.getByRole('button', { name: 'Remove Renamed' })
+		.boundingBox())!;
+	expect(removeBounds.x + removeBounds.width).toBeLessThan(
+		cardBounds.x + cardBounds.width
+	);
+	expect(removeBounds.y).toBeLessThan(cardBounds.y + 16);
 	await page
 		.getByRole('button', { name: 'Remove Renamed', exact: true })
 		.click();
-	await page
-		.getByRole('button', { name: 'Confirm removal', exact: true })
-		.click();
+	const confirmation = page.getByRole('dialog', { name: 'Remove connection?' });
+	await expect(confirmation).toBeVisible();
+	await expect(
+		confirmation.getByText(
+			'Remote calendars, events, and tasks will not be deleted.'
+		)
+	).toBeVisible();
+	await expect(
+		confirmation.getByRole('button', { name: 'Cancel removal' })
+	).toBeFocused();
+	const centered = await confirmation.evaluate((dialog) => {
+		const bounds = dialog.getBoundingClientRect();
+		return [
+			bounds.x + bounds.width / 2 - innerWidth / 2,
+			bounds.y + bounds.height / 2 - innerHeight / 2
+		];
+	});
+	for (const offset of centered) expect(offset).toBeCloseTo(0, 0);
+	await page.keyboard.press('Escape');
+	await expect(confirmation).toHaveCount(0);
+	await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Remove Renamed' })
+	).toBeFocused();
+	expect(removed).toBe(false);
+	await page.getByRole('button', { name: 'Remove Renamed' }).click();
+	await confirmation.getByRole('button', { name: 'Cancel removal' }).click();
+	await expect(confirmation).toHaveCount(0);
+	expect(removed).toBe(false);
+	await page.getByRole('button', { name: 'Remove Renamed' }).click();
+	removalFailed = true;
+	await confirmation.getByRole('button', { name: 'Confirm removal' }).click();
+	await expect(confirmation.getByRole('alert')).toContainText('Removal failed');
+	expect(removed).toBe(false);
+	removalFailed = false;
+	let releaseRemoval!: () => void;
+	removalGate = new Promise<void>((resolve) => {
+		releaseRemoval = resolve;
+	});
+	await confirmation.getByRole('button', { name: 'Confirm removal' }).click();
+	await expect(
+		confirmation.getByRole('button', { name: 'Confirm removal' })
+	).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await expect(confirmation).toBeVisible();
+	releaseRemoval();
+	await expect(confirmation).toHaveCount(0);
 	await expect(
 		page
 			.getByRole('alert')
 			.filter({ hasText: 'Connection removed, but calendar refresh failed' })
 	).toBeVisible();
 	await expect(page.getByText('Planning session')).toHaveCount(0);
+});
+
+test('renames a Google connection inline on a narrow screen', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 320, height: 700 });
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let source = {
+		id: 'google-one',
+		provider: 'google',
+		name: 'Personal',
+		hasPassword: false,
+		hasAccessToken: true,
+		hasRefreshToken: true
+	};
+	await page.route('**/api/sources', async (route) => {
+		if (route.request().method() === 'POST') {
+			expect(route.request().postDataJSON()).toEqual({
+				revision: 'one',
+				rename: { id: 'google-one', name: 'Home' }
+			});
+			source = { ...source, name: 'Home' };
+			await gate;
+		}
+		await route.fulfill({
+			json: { sources: [source], revision: 'one', googleEnabled: true }
+		});
+	});
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({ json: { sources: [source], calendars: [] } })
+	);
+	await page.route('**/api/sources/calendars?*', (route) =>
+		route.fulfill({
+			json: {
+				revision: 'one',
+				calendars: Array.from({ length: 12 }, (_, index) => ({
+					id: `calendar-${index}`,
+					name: `A-very-long-calendar-name-without-spaces-${index}`,
+					color: '#123456',
+					enabled: true
+				}))
+			}
+		})
+	);
+	await page.route(/\/api\/(?:items|tasks)(?:\?.*)?$/, (route) =>
+		route.fulfill({ json: [] })
+	);
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page
+		.getByRole('button', { name: 'Google Calendar', exact: true })
+		.click();
+	await page.getByRole('button', { name: 'Rename Personal' }).click();
+	const input = page.getByLabel('Connection name for Personal');
+	await expect(input).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Save name' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+	expect(
+		await page
+			.getByRole('region', { name: 'Google Calendar connections' })
+			.evaluate((section) => section.scrollWidth <= section.clientWidth)
+	).toBe(true);
+	await input.fill('Home');
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
+	await expect(
+		page.getByRole('region', { name: 'CalDAV connections' })
+	).toBeVisible();
+	release();
+	await page
+		.getByRole('button', { name: 'Google Calendar', exact: true })
+		.click();
+	await expect(page.getByRole('button', { name: 'Rename Home' })).toBeVisible();
+	await page.getByRole('button', { name: 'Remove Home' }).click();
+	const confirmation = page.getByRole('dialog', { name: 'Remove connection?' });
+	expect(
+		await confirmation.evaluate((dialog) => {
+			const bounds = dialog.getBoundingClientRect();
+			return (
+				bounds.x >= 0 &&
+				bounds.right <= innerWidth &&
+				Math.abs(bounds.x + bounds.width / 2 - innerWidth / 2) < 1 &&
+				Math.abs(bounds.y + bounds.height / 2 - innerHeight / 2) < 1
+			);
+		})
+	).toBe(true);
+	await confirmation.getByRole('button', { name: 'Cancel removal' }).click();
+	await page.getByRole('button', { name: 'Choose calendars' }).click();
+	const choices = page.getByRole('group', { name: 'Calendars for Home' });
+	await expect(choices.getByRole('checkbox')).toHaveCount(12);
+	expect(
+		await choices.evaluate((group) => {
+			const list = group.querySelector('.calendar-list')!;
+			return {
+				scrolls: list.scrollHeight > list.clientHeight,
+				fits: group.scrollWidth <= group.clientWidth
+			};
+		})
+	).toEqual({ scrolls: true, fits: true });
+	await expect(choices.getByRole('button')).toHaveCount(0);
+});
+
+test('waits for a blur rename before reloading sources', async ({ page }) => {
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let reads = 0;
+	let revision = 'one';
+	let source = {
+		id: 'one',
+		provider: 'caldav',
+		name: 'Work',
+		hasPassword: false,
+		hasAccessToken: false,
+		hasRefreshToken: false
+	};
+	await page.route('**/api/sources', async (route) => {
+		if (route.request().method() === 'POST') {
+			await gate;
+			source = { ...source, name: 'Office' };
+			revision = 'two';
+		} else reads++;
+		await route.fulfill({
+			json: { sources: [source], revision, googleEnabled: false }
+		});
+	});
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({ json: { sources: [source], calendars: [] } })
+	);
+	await page.route(/\/api\/(?:items|tasks)(?:\?.*)?$/, (route) =>
+		route.fulfill({ json: [] })
+	);
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
+	await page.getByRole('button', { name: 'Rename Work' }).click();
+	await page.getByLabel('Connection name for Work').fill('Office');
+	await page.getByRole('button', { name: 'Reload Sources' }).click();
+	expect(reads).toBe(1);
+	release();
+	await expect.poll(() => reads).toBe(2);
+	await expect(
+		page.getByRole('button', { name: 'Rename Office' })
+	).toBeVisible();
+});
+
+test('selects and re-enables connection calendars without losing browser visibility', async ({
+	page
+}) => {
+	const source = {
+		id: 'one',
+		provider: 'caldav',
+		name: 'Work',
+		url: 'https://calendar.example/',
+		authMethod: 'Basic',
+		hasPassword: true,
+		hasAccessToken: false,
+		hasRefreshToken: false
+	};
+	const calendars = [
+		{ id: 'caldav:one:YQ', name: 'Alpha', color: '#123456', enabled: true },
+		{ id: 'caldav:one:Yg', name: 'Beta', color: '#ff8800', enabled: true }
+	];
+	let revision = 'one';
+	let discoveryFailed = false;
+	let conflict = false;
+	let calendarFailure = false;
+	let selectionGate: Promise<void> | null = null;
+	await page.addInitScript(() =>
+		localStorage.setItem(
+			'zkoyomi.general',
+			JSON.stringify({
+				version: 1,
+				firstDayOfWeek: 1,
+				theme: 'system',
+				timeZone: 'UTC',
+				snapMinutes: 15,
+				defaultTaskCalendarId: 'caldav:one:YQ'
+			})
+		)
+	);
+	await page.route('**/api/sources', async (route) => {
+		if (route.request().method() === 'POST') {
+			if (conflict) {
+				await route.fulfill({ status: 409, json: { error: 'Conflict' } });
+				return;
+			}
+			if (selectionGate) await selectionGate;
+			const body = route.request().postDataJSON();
+			expect(body.revision).toBe(revision);
+			for (const entry of body.calendarSelection.calendars) {
+				const calendar = calendars.find((value) => value.id === entry.id);
+				if (calendar) calendar.enabled = entry.enabled;
+			}
+			revision += 'x';
+		}
+		await route.fulfill({
+			json: { sources: [source], revision, googleEnabled: false }
+		});
+	});
+	await page.route('**/api/sources/calendars?*', (route) =>
+		route.fulfill(
+			discoveryFailed
+				? { status: 502, json: { error: 'Discovery failed' } }
+				: {
+						json: {
+							revision,
+							calendars
+						}
+					}
+		)
+	);
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill(
+			calendarFailure
+				? { status: 502, json: { error: 'Other provider unavailable' } }
+				: {
+						json: {
+							sources: [source],
+							calendars: calendars
+								.filter((calendar) => calendar.enabled)
+								.map((calendar) => ({
+									...calendar,
+									sourceId: 'one',
+									color: '#123456',
+									readOnly: false,
+									supports: { events: true, tasks: true },
+									visible: true
+								}))
+						}
+					}
+		)
+	);
+	await page.route(/\/api\/(?:items|tasks)(?:\?.*)?$/, (route) =>
+		route.fulfill({ json: [] })
+	);
+	await page.goto('/');
+	await page.getByRole('checkbox', { name: 'Alpha' }).uncheck();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
+	const name = page
+		.getByRole('region', { name: 'CalDAV connections' })
+		.getByText('Work', { exact: true });
+	const rename = page.getByRole('button', { name: 'Rename Work' });
+	const nameBounds = (await name.boundingBox())!;
+	const iconBounds = (await rename.boundingBox())!;
+	expect(iconBounds.x).toBeGreaterThanOrEqual(nameBounds.x + nameBounds.width);
+	expect(iconBounds.x - (nameBounds.x + nameBounds.width)).toBeLessThan(12);
+	await page.getByRole('button', { name: 'Choose calendars' }).click();
+	const choices = page.getByRole('group', { name: 'Calendars for Work' });
+	await expect(
+		page.getByRole('button', { name: 'Choose calendars' })
+	).toHaveAttribute('aria-expanded', 'true');
+	await expect(
+		choices.locator('.calendar-option').first().locator('.calendar-dot')
+	).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+	await expect(
+		choices.locator('.calendar-option').last().locator('.calendar-dot')
+	).toHaveCSS('background-color', 'rgb(255, 136, 0)');
+	await expect(choices.locator('.calendar-check')).toHaveCount(2);
+	const alpha = choices.getByRole('checkbox', { name: 'Alpha' });
+	const beta = choices.getByRole('checkbox', { name: 'Beta' });
+	await expect(choices.getByRole('button')).toHaveCount(0);
+	await rename.click();
+	const renameInput = page.getByLabel('Connection name for Work');
+	await renameInput.fill('New Work');
+	conflict = true;
+	await alpha.click();
+	await expect(page.getByRole('alert')).toContainText('Conflict');
+	await expect(alpha).toBeChecked();
+	conflict = false;
+	await renameInput.focus();
+	await renameInput.press('Escape');
+	let releaseSelection!: () => void;
+	selectionGate = new Promise<void>((resolve) => {
+		releaseSelection = resolve;
+	});
+	await alpha.focus();
+	await alpha.press('Space');
+	await expect(beta).toBeDisabled();
+	releaseSelection();
+	selectionGate = null;
+	await expect(alpha).toBeEnabled();
+	await expect(alpha).toBeFocused();
+	await expect(alpha).not.toBeChecked();
+	await expect(choices.locator('.calendar-check')).toHaveCount(1);
+	await alpha.press('Escape');
+	await expect(choices).toHaveCount(0);
+	await expect(
+		page.getByRole('button', { name: 'Choose calendars' })
+	).toBeFocused();
+	await page.getByRole('button', { name: 'Choose calendars' }).click();
+	await expect(alpha).not.toBeChecked();
+	await beta.uncheck();
+	await expect(beta).toBeEnabled();
+	await expect(alpha).not.toBeChecked();
+	await beta.check();
+	await expect(beta).toBeEnabled();
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Calendar selection saved' })
+	).toBeVisible();
+	await page.getByRole('button', { name: 'General', exact: true }).click();
+	await expect(page.getByLabel('Default task list')).toHaveValue(
+		'caldav:one:Yg'
+	);
+	await page.getByRole('button', { name: 'Close settings' }).click();
+	await page.getByRole('checkbox', { name: 'Beta' }).uncheck();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
+	await page.getByRole('button', { name: 'Choose calendars' }).click();
+	conflict = true;
+	await alpha.check();
+	await expect(page.getByRole('alert')).toContainText('Conflict');
+	await expect(alpha).toBeEnabled();
+	await expect(alpha).not.toBeChecked();
+	conflict = false;
+	await alpha.check();
+	await expect(alpha).toBeEnabled();
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Calendar selection saved' })
+	).toBeVisible();
+	await page.getByRole('button', { name: 'General', exact: true }).click();
+	await expect(page.getByLabel('Default task list')).toHaveValue(
+		'caldav:one:YQ'
+	);
+	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
+	discoveryFailed = true;
+	await page.getByRole('button', { name: 'Choose calendars' }).click();
+	await expect(page.getByRole('alert')).toContainText('Discovery failed');
+	await page.getByRole('button', { name: 'Close settings' }).click();
+	await expect(page.getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked();
+	await expect(page.getByRole('checkbox', { name: 'Beta' })).not.toBeChecked();
+	calendars[0].enabled = false;
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(page.getByRole('checkbox', { name: 'Alpha' })).toHaveCount(0);
+	discoveryFailed = false;
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
+	await page.getByRole('button', { name: 'Choose calendars' }).click();
+	calendarFailure = true;
+	await beta.uncheck();
+	await expect(page.getByRole('alert')).toContainText(
+		'Calendar selection saved, but calendar refresh failed'
+	);
+	await expect(beta).not.toBeChecked();
+	await page.getByRole('button', { name: 'Close settings' }).click();
+	await expect(page.getByRole('checkbox', { name: 'Beta' })).toHaveCount(0);
 });
 
 test('Google sign-in reports setup failures and returns to Sources with account feedback', async ({
@@ -640,6 +1235,9 @@ test('Google sign-in reports setup failures and returns to Sources with account 
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('button', { name: 'Sources', exact: true }).click();
+	await page
+		.getByRole('button', { name: 'Google Calendar', exact: true })
+		.click();
 	await page
 		.getByRole('button', { name: 'Sign in with Google', exact: true })
 		.click();

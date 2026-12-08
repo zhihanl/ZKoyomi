@@ -17,6 +17,10 @@ Both host ports are bound to localhost. Run `just dev-down` to stop services
 while retaining their volumes, or `just dev-reset` to remove the volumes and
 seeded Radicale data.
 
+With no `ORIGIN` configured, source settings also accept requests from
+http://127.0.0.1:5173. An explicitly configured `ORIGIN` remains the only
+allowed settings origin.
+
 Existing development volumes retain the previous `events` and `tasks`
 collections; they are not migrated or deleted. The default source points
 to `calendar/`, so entries in the old collections will not appear unless you

@@ -347,7 +347,7 @@ The system SHALL open an anchored entry editor when the user clicks an item, sho
 - **THEN** the editor closes
 
 ### Requirement: Calendar visibility and color
-The system SHALL list the connected calendars with their colors and SHALL let the user show or hide each calendar, persisting the choice. Each color marker SHALL remain circular and retain its size when a long calendar name constrains the row, regardless of provider.
+The system SHALL list enabled connected calendars with their colors and SHALL let the user show or hide each calendar on the grid, persisting the choice per browser. App-wide disabled calendars SHALL NOT appear in the sidebar. Each color marker SHALL remain circular and retain its size when a long calendar name constrains the row, regardless of provider.
 
 #### Scenario: Hide a calendar
 - **WHEN** the user hides a calendar in the calendar list
@@ -361,6 +361,10 @@ The system SHALL list the connected calendars with their colors and SHALL let th
 #### Scenario: Long CalDAV collection name
 - **WHEN** a CalDAV collection has a name wider than the available sidebar row
 - **THEN** its color marker remains circular and the visibility control remains usable
+
+#### Scenario: Re-enable a calendar
+- **WHEN** a calendar is re-enabled after being disabled app-wide
+- **THEN** its previous browser-local grid visibility choice is retained
 
 ### Requirement: Draft remains visible while editing
 The system SHALL display a distinct unsaved block for a calendar-created draft while its editor is open, including its selected time or all-day span, title, and calendar color. Changes to valid draft fields SHALL update the block without creating a provider item.

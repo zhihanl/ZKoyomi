@@ -43,7 +43,44 @@ export const POST: RequestHandler = async ({ request }) => {
 			throw new HttpError(400, 'Configuration revision is required');
 		if ('removeId' in body && typeof body.removeId === 'string')
 			await sourceRepository.remove(body.revision, body.removeId);
-		else if ('draft' in body)
+		else if ('rename' in body) {
+			const rename = body.rename;
+			if (
+				!rename ||
+				typeof rename !== 'object' ||
+				!('id' in rename) ||
+				typeof rename.id !== 'string' ||
+				!('name' in rename) ||
+				typeof rename.name !== 'string'
+			)
+				throw new HttpError(400, 'Connection name and ID are required');
+			await sourceRepository.rename(body.revision, rename.id, rename.name);
+		} else if ('calendarSelection' in body) {
+			const selection = body.calendarSelection;
+			if (
+				!selection ||
+				typeof selection !== 'object' ||
+				!('sourceId' in selection) ||
+				typeof selection.sourceId !== 'string' ||
+				!('calendars' in selection) ||
+				!Array.isArray(selection.calendars) ||
+				!selection.calendars.every(
+					(entry: unknown) =>
+						entry !== null &&
+						typeof entry === 'object' &&
+						'id' in entry &&
+						typeof entry.id === 'string' &&
+						'enabled' in entry &&
+						typeof entry.enabled === 'boolean'
+				)
+			)
+				throw new HttpError(400, 'Calendar selection is invalid');
+			await sourceRepository.setCalendarSelection(
+				body.revision,
+				selection.sourceId,
+				selection.calendars
+			);
+		} else if ('draft' in body)
 			await sourceRepository.save(body.revision, parseSourceDraft(body.draft));
 		else throw new HttpError(400, 'Connection configuration is required');
 		const { sources, revision } = await sourceRepository.read();

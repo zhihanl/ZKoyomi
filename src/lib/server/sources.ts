@@ -15,6 +15,7 @@ export interface ServerSource {
 	clientSecret?: string;
 	tokenExpiry?: number;
 	displayTimeZone?: string;
+	disabledCalendarIds?: string[];
 	calendars?: {
 		name: string;
 		url: string;
@@ -63,6 +64,23 @@ export function validateSources(value: unknown): ServerSource[] {
 			if (field !== undefined) {
 				if (typeof field !== 'string') {
 					throw new TypeError(`Source ${id}.${key} must be a string`);
+				}
+				if (entry.disabledCalendarIds !== undefined) {
+					const prefix = `${provider}:${id}:`;
+					if (
+						!Array.isArray(entry.disabledCalendarIds) ||
+						entry.disabledCalendarIds.some(
+							(calendarId) =>
+								typeof calendarId !== 'string' ||
+								!calendarId.startsWith(prefix) ||
+								!/^[A-Za-z0-9_-]+$/.test(calendarId.slice(prefix.length))
+						) ||
+						new Set(entry.disabledCalendarIds).size !==
+							entry.disabledCalendarIds.length
+					) {
+						throw new TypeError(`Source ${id}.disabledCalendarIds is invalid`);
+					}
+					source.disabledCalendarIds = entry.disabledCalendarIds;
 				}
 				source[key] = field;
 			}

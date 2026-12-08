@@ -31,7 +31,12 @@ export function appOrigin(): string {
 }
 
 export function requireSettingsOrigin(request: Request): void {
-	if (request.headers.get('origin') !== appOrigin())
+	const origin = request.headers.get('origin');
+	const developmentLoopback =
+		process.env.NODE_ENV !== 'production' &&
+		process.env.ORIGIN === undefined &&
+		origin === 'http://127.0.0.1:5173';
+	if (origin !== appOrigin() && !developmentLoopback)
 		throw new HttpError(403, 'Cross-origin settings requests are not allowed');
 }
 

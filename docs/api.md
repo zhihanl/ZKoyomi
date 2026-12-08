@@ -5,6 +5,7 @@
 The read API contracts are:
 
 - `GET /api/calendars` returns `{ "sources": Source[], "calendars": Calendar[] }`.
+  Calendars disabled in Sources are excluded from normal calendar and item APIs.
 - `GET /api/items?from=<ISO>&to=<ISO>` returns `CalendarItem[]`; `start`, `end`,
   `task.start`, `task.due`, and `task.completedAt` are serialized as Temporal
   strings. Undated tasks have `start` and `end` of `null`, `allDay: false`, and
@@ -37,6 +38,21 @@ strings. `DELETE /api/items/:id` returns `204 No Content` after deletion.
 Errors use a non-2xx status and JSON
 `{ "error": string, "conflict"?: true }`; provider precondition failures use
 HTTP 409 and set `conflict: true`.
+
+## Source calendar selection
+
+`GET /api/sources/calendars?sourceId=<id>` discovers a single connection and
+returns a revision and a `calendars` array with each calendar's `id`, `name`,
+`color`, and `enabled` state, including disabled calendars. Discovery failures
+are reported as errors, not empty lists. Use the returned revision when saving,
+since discovery can refresh provider credentials.
+
+`POST /api/sources` accepts `{ "revision": string, "calendarSelection":
+{ "sourceId": string, "calendars": [{ "id": string, "enabled": boolean }] } }`.
+It updates only the listed IDs, preserving selections for calendars absent from
+the request. Stale revisions return 409. Mutations require the configured
+same-origin request and return updated safe source metadata and revision. No
+provider calendar or item is deleted.
 
 ## Recurrence and action scope
 

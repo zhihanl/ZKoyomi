@@ -387,6 +387,20 @@ describe('task store', () => {
 		expect(store.find(first.id)).toBeUndefined();
 	});
 
+	it('rejects completed history that finishes after calendar pruning', async () => {
+		let resolve!: (response: Response) => void;
+		const store = createTaskStore(
+			vi.fn<typeof fetch>(() => new Promise((done) => (resolve = done)))
+		);
+		const pending = store.loadCompleted('calendar', {
+			before: Temporal.Now.instant(),
+			beforeId: null
+		});
+		store.pruneCalendars(new Set(['calendar']));
+		resolve(wire([task('old')]));
+		await expect(pending).rejects.toThrow('Task history changed');
+	});
+
 	it('requests completed history pages with the cursor and reports failures', async () => {
 		const done = task('done', { completedAt: '2026-12-01T09:00:00Z' });
 		const fetcher = vi
