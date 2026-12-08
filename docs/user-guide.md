@@ -4,12 +4,22 @@
 
 ## Calendar grid
 
+The time axis uses 12-hour labels such as `1 PM`.
+
+Use the sidebar toggle immediately before the date to hide or reopen the
+sidebar. On narrow screens it opens a drawer over the calendar; use the same
+toggle or Escape to close it. The Calendar and Tasks buttons are placeholders:
+Calendar is the current view, and switching to a task list is not yet available.
+Connected calendars and their visibility controls remain in the sidebar.
+
 Choose Day, 3 days, or Week from the Calendar view dropdown. Day and 3 days
 start at the focused date; three-day ranges show that date and the next two
 local calendar dates. Week ranges continue to follow the configured first
 weekday. Previous/next moves by the selected range, while Today keeps the
 current view. Use the clear 16px strip at the right edge of a timed day column
 to create an entry even when the rest of the column is occupied.
+You can also click or drag in the grid or all-day row, or press C outside an
+input or dialog to create an entry.
 
 Timed entries show a title and, when the block has room, a time range in the
 active display time zone (for example, `9:00am - 1:20pm`).

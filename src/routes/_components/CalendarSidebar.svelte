@@ -1,24 +1,26 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import type { Calendar, Source } from '#lib/calendar/types.js';
 
 	let {
 		sources,
 		calendars,
 		visibilityError,
-		onCreate,
 		onToggleCalendar
 	}: {
 		sources: Source[];
 		calendars: Calendar[];
 		visibilityError: string | null;
-		onCreate: () => void;
 		onToggleCalendar: (calendarId: string) => void;
 	} = $props();
 </script>
 
 <aside class="sidebar" aria-label="Calendars">
-	<button class="create-button" onclick={onCreate}>＋ Create</button>
-	<h2>Calendars</h2>
+	<a class="brand" href={resolve('/')} aria-label="ZKoyomi home">ZKoyomi</a>
+	<div class="view-switch" aria-label="Application views">
+		<button disabled aria-current="page">Calendar</button>
+		<button disabled>Tasks</button>
+	</div>
 	{#if visibilityError}
 		<p class="inline-error">{visibilityError}</p>
 	{/if}
@@ -44,43 +46,51 @@
 <style>
 	.sidebar {
 		display: flex;
+		min-height: 100%;
 		flex-direction: column;
 		border-right: 1px solid var(--border);
 		padding: 20px 14px;
 		background: var(--surface);
 	}
 
-	.sidebar h2 {
-		margin: 26px 0 14px 8px;
-		color: var(--text-muted);
-		font-size: 11px;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+	.brand {
+		margin: 0 8px 26px;
+		color: var(--text);
+		font-size: 18px;
+		font-weight: 650;
+		text-decoration: none;
 	}
 
-	button {
-		color: inherit;
-		font: inherit;
-	}
-
-	.create-button {
-		width: 100%;
+	.view-switch {
+		display: flex;
+		height: 28px;
+		overflow: hidden;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-small);
-		padding: 9px 14px;
+		margin-bottom: 26px;
 		background: var(--surface);
-		cursor: pointer;
-		text-align: left;
 	}
 
-	.create-button:hover {
+	.view-switch button {
+		min-width: 0;
+		flex: 1;
+		border: 0;
+		padding: 0 4px;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: 13px;
+		cursor: not-allowed;
+	}
+
+	.view-switch button + button {
+		border-left: 1px solid var(--border);
+	}
+
+	.view-switch button[aria-current='page'] {
 		background: var(--surface-raised);
-	}
-
-	.create-button:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+		color: var(--text);
+		font-weight: 600;
 	}
 
 	.calendar-source {
@@ -127,11 +137,5 @@
 		padding: 9px 14px;
 		color: #c34343;
 		font-size: 12px;
-	}
-
-	@media (max-width: 760px) {
-		.sidebar {
-			display: none;
-		}
 	}
 </style>

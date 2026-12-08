@@ -85,7 +85,7 @@ test('opening settings cancels an active gesture and an unsaved entry draft', as
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toHaveCount(0);
-	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
+	await page.keyboard.press('c');
 	await page.getByLabel('Title').fill('Unsaved draft');
 	await page.getByRole('button', { name: 'Settings', exact: true }).focus();
 	await page.keyboard.press('Enter');

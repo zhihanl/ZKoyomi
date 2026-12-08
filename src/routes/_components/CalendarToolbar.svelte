@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
-
 	let {
 		viewMode,
 		rangeTitle,
+		sidebarOpen,
+		onToggleSidebar,
 		onNavigate,
 		onGoToday,
 		onSettings,
@@ -12,6 +12,8 @@
 	}: {
 		viewMode: 'week' | 'three-day' | 'day';
 		rangeTitle: string;
+		sidebarOpen: boolean;
+		onToggleSidebar: () => void;
 		onNavigate: (direction: -1 | 1) => void;
 		onGoToday: () => void;
 		onSettings: (event: MouseEvent) => void;
@@ -28,7 +30,26 @@
 
 <header class="toolbar">
 	<div class="toolbar-heading">
-		<a class="brand" href={resolve('/')} aria-label="ZKoyomi home">ZKoyomi</a>
+		<button
+			class="sidebar-toggle"
+			aria-label={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}
+			aria-expanded={sidebarOpen}
+			aria-controls="calendar-sidebar"
+			onclick={onToggleSidebar}
+		>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.7"
+				aria-hidden="true"
+			>
+				<rect x="3" y="4" width="18" height="16" rx="2" />
+				<path d="M9 4v16" />
+			</svg>
+		</button>
 		<h1>{rangeTitle}</h1>
 	</div>
 	<nav class="toolbar-controls" aria-label="Calendar controls">
@@ -60,8 +81,8 @@
 			onclick={onSettings}
 		>
 			<svg
-				width="20"
-				height="20"
+				width="16"
+				height="16"
 				viewBox="0 0 24 24"
 				fill="none"
 				stroke="currentColor"
@@ -88,29 +109,16 @@
 		align-items: center;
 		gap: 16px;
 		border-bottom: 1px solid var(--border);
-		padding: 0 22px;
+		padding: 0 10px;
 		background: var(--surface);
 	}
 
 	.toolbar-heading {
-		position: relative;
 		display: flex;
 		min-width: 0;
 		flex: 1;
 		align-items: center;
-		padding-left: calc(var(--sidebar-width, 220px) - 22px);
-	}
-
-	.brand {
-		position: absolute;
-		top: 50%;
-		left: 0;
-		flex: 0 0 auto;
-		color: var(--text);
-		font-size: 18px;
-		font-weight: 650;
-		text-decoration: none;
-		transform: translateY(-50%);
+		gap: 10px;
 	}
 
 	h1 {
@@ -132,7 +140,7 @@
 
 	.date-navigation {
 		display: flex;
-		height: 34px;
+		height: 28px;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-small);
 		background: var(--surface);
@@ -147,6 +155,7 @@
 
 	.date-navigation button,
 	.view-select,
+	.sidebar-toggle,
 	.settings-button {
 		border: 1px solid var(--border);
 		border-radius: var(--radius-small);
@@ -155,7 +164,7 @@
 	}
 
 	.date-navigation button {
-		min-width: 34px;
+		min-width: 28px;
 		border: 0;
 		border-radius: 0;
 		padding: 0 8px;
@@ -166,48 +175,51 @@
 	}
 
 	.date-navigation button:first-child {
-		font-size: 20px;
+		font-size: 18px;
 		border-radius: var(--radius-small) 0 0 var(--radius-small);
 	}
 
 	.date-navigation button:last-child {
-		font-size: 20px;
+		font-size: 18px;
 		border-radius: 0 var(--radius-small) var(--radius-small) 0;
 	}
 
 	.date-navigation .today-button {
-		min-width: 58px;
+		min-width: 50px;
 		font-size: 13px;
 	}
 
 	.view-select {
 		flex: 0 0 auto;
-		height: 34px;
-		padding: 0 25px 0 9px;
+		height: 28px;
+		padding: 0 20px 0 9px;
 	}
 
 	.view-select.view-day {
-		width: 60px;
+		width: 63px;
 	}
 
 	.view-select.view-three-day {
-		width: 78px;
+		width: 81px;
 	}
 
 	.view-select.view-week {
-		width: 70px;
+		width: 73px;
 	}
 
-	.settings-button {
+	.settings-button,
+	.sidebar-toggle {
 		display: grid;
-		width: 34px;
-		height: 34px;
+		width: 28px;
+		height: 28px;
+		flex: 0 0 28px;
 		place-items: center;
 		padding: 0;
 	}
 
 	.date-navigation button:hover,
 	.view-select:hover,
+	.sidebar-toggle:hover,
 	.settings-button:hover:not(:disabled) {
 		background: var(--surface-raised);
 	}
@@ -226,17 +238,8 @@
 	}
 
 	@media (max-width: 760px) {
-		.brand {
-			display: none;
-		}
-
-		.toolbar-heading {
-			padding-left: 0;
-		}
-
 		.toolbar {
 			gap: 8px;
-			padding: 0 10px;
 		}
 
 		.toolbar-heading h1 {
@@ -245,31 +248,6 @@
 
 		.toolbar-controls {
 			gap: 5px;
-		}
-
-		.date-navigation button {
-			min-width: 30px;
-			padding: 0 5px;
-		}
-
-		.date-navigation .today-button {
-			min-width: 50px;
-		}
-
-		.view-select {
-			padding-right: 20px;
-		}
-
-		.view-select.view-day {
-			width: 55px;
-		}
-
-		.view-select.view-three-day {
-			width: 73px;
-		}
-
-		.view-select.view-week {
-			width: 65px;
 		}
 	}
 </style>

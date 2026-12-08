@@ -1,11 +1,222 @@
 import { expect, test } from '@playwright/test';
 import { Temporal } from 'temporal-polyfill';
 
+test.describe('time axis labels', () => {
+	test.use({ locale: 'en-CA' });
+
+	test('uses uppercase AM and PM without locale-specific punctuation', async ({
+		page
+	}) => {
+		await page.goto('/');
+		const labels = page.locator('.hour-label');
+		await expect(labels).toHaveCount(24);
+		await expect(labels.nth(0)).toHaveText('');
+		await expect(labels.nth(1)).toHaveText('1 AM');
+		await expect(labels.nth(11)).toHaveText('11 AM');
+		await expect(labels.nth(12)).toHaveText('12 PM');
+		await expect(labels.nth(13)).toHaveText('1 PM');
+		await expect(labels.nth(23)).toHaveText('11 PM');
+	});
+});
+
+test('collapses the desktop sidebar without changing calendar state', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1280, height: 900 });
+	let writes = 0;
+	await page.route(/\/api\/items(?:\?.*)?$/, async (route) => {
+		if (route.request().method() !== 'GET') writes += 1;
+		await route.continue();
+	});
+	await page.goto('/');
+	const sidebar = page.getByRole('complementary', { name: 'Calendars' });
+	await expect(
+		sidebar.getByRole('link', { name: 'ZKoyomi home' })
+	).toBeVisible();
+	const sidebarBox = (await sidebar.boundingBox())!;
+	const panelBox = (await page.locator('.calendar-panel').boundingBox())!;
+	const toolbarBox = (await page.locator('.toolbar').boundingBox())!;
+	expect(sidebarBox.y).toBe(0);
+	expect(sidebarBox.x + sidebarBox.width).toBeCloseTo(toolbarBox.x, 0);
+	expect(panelBox.x).toBeCloseTo(toolbarBox.x, 0);
+	const toggleBox = (await page
+		.getByRole('button', { name: 'Close sidebar' })
+		.boundingBox())!;
+	const dateBox = (await page.locator('.toolbar h1').boundingBox())!;
+	expect(toggleBox.x - toolbarBox.x).toBeCloseTo(
+		dateBox.x - toggleBox.x - toggleBox.width,
+		0
+	);
+	for (const selector of [
+		'.sidebar-toggle',
+		'.date-navigation',
+		'.view-select',
+		'.settings-button',
+		'.view-switch'
+	]) {
+		expect((await page.locator(selector).boundingBox())!.height).toBe(28);
+	}
+	const calendar = sidebar.getByRole('button', {
+		name: 'Calendar',
+		exact: true
+	});
+	const tasks = sidebar.getByRole('button', { name: 'Tasks', exact: true });
+	await expect(calendar).toBeDisabled();
+	await expect(calendar).toHaveAttribute('aria-current', 'page');
+	await expect(tasks).toBeDisabled();
+	await expect(sidebar.getByRole('heading', { name: 'Calendars' })).toHaveCount(
+		0
+	);
+	await calendar.dispatchEvent('click');
+	await tasks.dispatchEvent('click');
+	await expect(
+		page.getByRole('complementary', { name: 'Entry editor' })
+	).toHaveCount(0);
+	expect(writes).toBe(0);
+	const checkbox = sidebar.getByRole('checkbox', {
+		name: 'Calendar',
+		exact: true
+	});
+	await checkbox.uncheck();
+	const heading = await page.locator('.toolbar h1').innerText();
+	await page.getByRole('button', { name: 'Close sidebar' }).click();
+	const toggle = page.getByRole('button', { name: 'Open sidebar' });
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await expect(sidebar).toBeHidden();
+	expect(
+		(await page.locator('.calendar-panel').boundingBox())!.width
+	).toBeGreaterThan(panelBox.width);
+	await toggle.focus();
+	await page.keyboard.press('Enter');
+	await expect(
+		page.getByRole('button', { name: 'Close sidebar' })
+	).toHaveAttribute('aria-expanded', 'true');
+	await expect(checkbox).not.toBeChecked();
+	await expect(page.locator('.toolbar h1')).toHaveText(heading);
+	await expect(page.getByLabel('Calendar view')).toHaveValue('week');
+	await checkbox.check();
+});
+
+test('opens the mobile sidebar as a dismissible drawer', async ({ page }) => {
+	await page.setViewportSize({ width: 375, height: 800 });
+	await page.goto('/');
+	const sidebar = page.locator('#calendar-sidebar');
+	const toggle = page.getByRole('button', { name: 'Open sidebar' });
+	await expect(sidebar).toBeHidden();
+	await toggle.click();
+	await expect(sidebar).toBeVisible();
+	const toolbarBox = (await page.locator('.toolbar').boundingBox())!;
+	const drawerBox = (await sidebar.boundingBox())!;
+	const toggleBox = (await page
+		.getByRole('button', { name: 'Close sidebar' })
+		.boundingBox())!;
+	const dateBox = (await page.locator('.toolbar h1').boundingBox())!;
+	expect(toggleBox.x - toolbarBox.x).toBeCloseTo(
+		dateBox.x - toggleBox.x - toggleBox.width,
+		0
+	);
+	expect(drawerBox.y).toBeGreaterThanOrEqual(toolbarBox.y + toolbarBox.height);
+	expect(
+		await page.evaluate(() => document.documentElement.scrollWidth)
+	).toBeLessThanOrEqual(375);
+	const checkbox = sidebar.getByRole('checkbox', {
+		name: 'Calendar',
+		exact: true
+	});
+	await expect(checkbox).toBeVisible();
+	await checkbox.uncheck();
+	await page.keyboard.press('Escape');
+	await expect(sidebar).toBeHidden();
+	await expect(
+		page.getByRole('button', { name: 'Open sidebar' })
+	).toBeFocused();
+	await page.getByRole('button', { name: 'Open sidebar' }).click();
+	await expect(checkbox).not.toBeChecked();
+	await checkbox.check();
+	await page.getByRole('button', { name: 'Close sidebar' }).focus();
+	await page.keyboard.press('c');
+	await expect(
+		page.getByRole('complementary', { name: 'Entry editor' })
+	).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(
+		page.getByRole('complementary', { name: 'Entry editor' })
+	).toHaveCount(0);
+	await expect(sidebar).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(sidebar).toBeHidden();
+	await page.getByRole('button', { name: 'Open sidebar' }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await expect(sidebar).toBeHidden();
+	await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(
+		page.getByRole('button', { name: 'Settings', exact: true })
+	).toBeFocused();
+	await page.getByRole('button', { name: 'Open sidebar' }).click();
+	await page.locator('.toolbar h1').click();
+	await expect(sidebar).toBeHidden();
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await expect(sidebar).toBeVisible();
+	await checkbox.focus();
+	await page.setViewportSize({ width: 375, height: 800 });
+	await expect(sidebar).toBeHidden();
+	await expect(
+		page.getByRole('button', { name: 'Open sidebar' })
+	).toBeFocused();
+});
+
+test('scrolls long calendar lists within the mobile drawer', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 375, height: 600 });
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({
+			json: {
+				sources: [{ id: 'source', provider: 'caldav', name: 'Source' }],
+				calendars: Array.from({ length: 20 }, (_, index) => ({
+					id: `calendar-${index}`,
+					sourceId: 'source',
+					name: `Calendar ${index}`,
+					color: '#345678',
+					readOnly: false,
+					supports: { events: true, tasks: true },
+					visible: true
+				}))
+			}
+		})
+	);
+	await page.route(/\/api\/items(?:\?.*)?$/, (route) =>
+		route.fulfill({ json: [] })
+	);
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Open sidebar' }).click();
+	const sidebar = page.locator('#calendar-sidebar');
+	await expect(
+		sidebar.getByRole('checkbox', { name: 'Calendar 19' })
+	).toBeVisible();
+	expect(
+		await sidebar.evaluate(
+			(element) => element.scrollHeight > element.clientHeight
+		)
+	).toBe(true);
+	await sidebar
+		.getByRole('checkbox', { name: 'Calendar 19' })
+		.scrollIntoViewIfNeeded();
+	expect(
+		await sidebar.evaluate((element) => element.scrollTop)
+	).toBeGreaterThan(0);
+	await expect(
+		page.getByRole('button', { name: 'Close sidebar' })
+	).toBeVisible();
+});
+
 test('renders the seeded calendar and switches between calendar views', async ({
 	page
 }) => {
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await page.goto('/');
+	await expect(page).toHaveTitle('ZKoyomi');
 	await expect(page.locator('.day-heading')).toHaveCount(7);
 	const calendarList = page.getByRole('complementary', { name: 'Calendars' });
 	await expect(calendarList.getByRole('checkbox')).toHaveCount(1);
@@ -38,14 +249,17 @@ test('renders the seeded calendar and switches between calendar views', async ({
 	const view = page.getByLabel('Calendar view');
 	await expect(view).toHaveValue('week');
 	const weekWidth = (await view.boundingBox())!.width;
-	const headingBounds = (await page.locator('.toolbar h1').boundingBox())!;
+	const toggleBounds = (await page
+		.getByRole('button', { name: 'Close sidebar' })
+		.boundingBox())!;
 	const panelBounds = (await page.locator('.calendar-panel').boundingBox())!;
-	expect(headingBounds.x).toBeCloseTo(panelBounds.x, 0);
+	expect(toggleBounds.x).toBeGreaterThan(panelBounds.x);
 	await view.selectOption('day');
 	await expect(page.locator('.day-heading')).toHaveCount(1);
 	const dayWidth = (await view.boundingBox())!.width;
 	await view.selectOption('three-day');
 	await expect(page.locator('.day-heading')).toHaveCount(3);
+	await expect(page).toHaveTitle('ZKoyomi');
 	const threeDayWidth = (await view.boundingBox())!.width;
 	expect(dayWidth).toBeLessThan(weekWidth);
 	expect(weekWidth).toBeLessThan(threeDayWidth);
@@ -59,6 +273,7 @@ test('renders the seeded calendar and switches between calendar views', async ({
 	const initialHeading = await page.locator('h1').innerText();
 	await page.keyboard.press('ArrowRight');
 	await expect(page.locator('h1')).not.toHaveText(initialHeading);
+	await expect(page).toHaveTitle('ZKoyomi');
 	const movedHeading = await page.locator('h1').innerText();
 	await view.focus();
 	await page.keyboard.press('t');
@@ -293,8 +508,10 @@ for (const mode of ['week', 'three-day', 'day'] as const) {
 		if (mode === 'three-day') {
 			const panelBounds = await page.locator('.calendar-panel').boundingBox();
 			expect(panelBounds?.width).toBe(375);
-			const headingBounds = await page.locator('.toolbar h1').boundingBox();
-			expect(headingBounds?.x).toBeCloseTo(panelBounds!.x + 10, 0);
+			const toggleBounds = await page
+				.getByRole('button', { name: 'Open sidebar' })
+				.boundingBox();
+			expect(toggleBounds?.x).toBeCloseTo(panelBounds!.x + 10, 0);
 			await expect(
 				page
 					.getByRole('button', { name: /^Occupied task, / })
@@ -419,17 +636,12 @@ test('creates, edits, and deletes an entry through the calendar editor', async (
 	const editedTitle = `${title} updated`;
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
-	const createButton = page.getByRole('button', {
-		name: '＋ Create',
-		exact: true
-	});
-	await createButton.focus();
-	await page.keyboard.press('Enter');
+	await page.keyboard.press('c');
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toBeVisible();
 	await page.keyboard.press('Escape');
-	await createButton.click();
+	await page.keyboard.press('c');
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toBeVisible();
@@ -558,7 +770,7 @@ test('exposes Google event availability and visibility controls and saves them',
 	await expect(
 		page.getByRole('checkbox', { name: 'Google events' })
 	).toBeVisible();
-	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
+	await page.keyboard.press('c');
 	await page.getByLabel('Title').fill('Google event');
 	await page.getByLabel('Availability').selectOption('free');
 	await page.getByLabel('Visibility').selectOption('private');
@@ -621,7 +833,7 @@ test('keeps the editor draft visible and closes it from an outside click', async
 }) => {
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
-	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
+	await page.keyboard.press('c');
 
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
 	const draft = page.locator('[data-draft-preview]').first();
@@ -657,21 +869,22 @@ test('keeps the editor draft visible and closes it from an outside click', async
 	await expect(draft).toHaveCount(0);
 });
 
-test('uses a centered fallback for off-screen toolbar drafts and restores focus', async ({
+test('uses a centered fallback for off-screen keyboard drafts and restores focus', async ({
 	page
 }) => {
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
 	await page.getByRole('button', { name: 'Previous range' }).click();
-	const createButton = page.getByRole('button', {
-		name: '＋ Create',
-		exact: true
+	await page.locator('.time-scroll').evaluate((element) => {
+		element.scrollTop = element.scrollHeight;
 	});
-	await createButton.click();
+	const trigger = page.getByRole('button', { name: 'Previous range' });
+	await trigger.focus();
+	await page.keyboard.press('c');
 
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
 	await expect(editor).toBeVisible();
-	await expect(page.locator('[data-draft-preview]')).toHaveCount(0);
+	await expect(editor).toHaveAttribute('data-position-mode', 'fallback');
 	const bounds = await editor.boundingBox();
 	const viewport = page.viewportSize();
 	expect(bounds).not.toBeNull();
@@ -681,7 +894,7 @@ test('uses a centered fallback for off-screen toolbar drafts and restores focus'
 	).toBeLessThan(2);
 	await page.keyboard.press('Escape');
 	await expect(editor).toHaveCount(0);
-	await expect(createButton).toBeFocused();
+	await expect(trigger).toBeFocused();
 });
 
 test('uses a viewport fallback when an anchored entry scrolls away', async ({
@@ -732,7 +945,7 @@ test('rejects a draft type when no writable destination calendar supports it', a
 	);
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
-	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
+	await page.keyboard.press('c');
 	await page.getByLabel('Type').selectOption('task');
 	await expect(page.getByRole('alert')).toHaveText(
 		'No writable calendar supports tasks.'
@@ -759,7 +972,7 @@ test('keeps the editor open and shows an API error when creation fails', async (
 
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
-	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
+	await page.keyboard.press('c');
 	await page.getByLabel('Title').fill('Rejected entry');
 	await page.getByRole('button', { name: 'Save' }).click();
 
@@ -846,7 +1059,7 @@ test('saves entries scheduled more than a day in the past', async ({
 	const title = `Backdated event ${Date.now()}`;
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
-	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
+	await page.keyboard.press('c');
 	const dates = await page.evaluate(() => {
 		const start = new Date();
 		start.setDate(start.getDate() - 3);
@@ -963,7 +1176,7 @@ test('completes and deletes a task through the calendar', async ({ page }) => {
 	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
 	await page.goto('/');
 	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
-	await page.getByRole('button', { name: '＋ Create', exact: true }).click();
+	await page.keyboard.press('c');
 	await page.getByLabel('Title').fill(title);
 	await page.getByLabel('Type').selectOption('task');
 	await page

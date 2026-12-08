@@ -64,6 +64,8 @@
 	const snapMinutes = $derived(preferences.snapMinutes);
 	let preferenceError = $state<string | null>(null);
 	let settingsOpen = $state(false);
+	let sidebarOpen = $state(true);
+	let narrowScreen = $state(false);
 	let settingsSection = $state<'general' | 'sources'>('general');
 	let settingsTrigger: HTMLElement | null = null;
 	const itemState = $state({
@@ -329,6 +331,7 @@
 	}
 
 	function openSettings(event: MouseEvent): void {
+		if (narrowScreen) sidebarOpen = false;
 		cancelInteraction();
 		editorOpen = false;
 		selectedItem = null;
@@ -971,6 +974,18 @@
 			closeEditor();
 			return;
 		}
+		if (event.key === 'Escape' && narrowScreen && sidebarOpen) {
+			event.preventDefault();
+			sidebarOpen = false;
+			void tick().then(() =>
+				document
+					.querySelector<HTMLButtonElement>(
+						'[aria-controls="calendar-sidebar"]'
+					)
+					?.focus()
+			);
+			return;
+		}
 		const target = event.target;
 		if (
 			target instanceof HTMLElement &&
@@ -994,6 +1009,7 @@
 		else if (event.key === 'ArrowRight') navigate(1);
 		else if (event.key.toLowerCase() === 'w') viewMode = 'week';
 		else if (event.key.toLowerCase() === 'c') {
+			event.preventDefault();
 			const date =
 				dayDates.find((candidate) => candidate.toString() === today) ??
 				dayDates[0];
@@ -1668,6 +1684,40 @@
 	}
 
 	onMount(() => {
+		const narrowQuery = window.matchMedia('(max-width: 760px)');
+		const updateSidebarLayout = () => {
+			narrowScreen = narrowQuery.matches;
+			if (
+				narrowScreen &&
+				document
+					.getElementById('calendar-sidebar')
+					?.contains(document.activeElement)
+			) {
+				void tick().then(() =>
+					document
+						.querySelector<HTMLButtonElement>(
+							'[aria-controls="calendar-sidebar"]'
+						)
+						?.focus()
+				);
+			}
+			sidebarOpen = !narrowScreen;
+		};
+		updateSidebarLayout();
+		narrowQuery.addEventListener('change', updateSidebarLayout);
+		const closeDrawerOutside = (event: PointerEvent) => {
+			if (
+				narrowScreen &&
+				sidebarOpen &&
+				event.target instanceof Element &&
+				!event.target.closest(
+					'#calendar-sidebar, [aria-controls="calendar-sidebar"]'
+				)
+			) {
+				sidebarOpen = false;
+			}
+		};
+		document.addEventListener('pointerdown', closeDrawerOutside);
 		try {
 			preferences = readPreferences(localStorage);
 		} catch (error) {
@@ -1730,6 +1780,8 @@
 			stopEdgeAutoScroll();
 			window.removeEventListener('focus', refreshOnFocus);
 			window.removeEventListener('keydown', handleKeydown);
+			narrowQuery.removeEventListener('change', updateSidebarLayout);
+			document.removeEventListener('pointerdown', closeDrawerOutside);
 			unsubscribe();
 		};
 	});
@@ -1751,31 +1803,34 @@
 </script>
 
 <svelte:head>
-	<title>{rangeTitle} · ZKoyomi</title>
+	<title>ZKoyomi</title>
 	<meta
 		name="description"
 		content="A simple calendar and task app that brings your schedule together."
 	/>
 </svelte:head>
 
-<main class="calendar-app">
-	<CalendarToolbar
-		{viewMode}
-		{rangeTitle}
-		onNavigate={navigate}
-		onGoToday={goToday}
-		onSettings={openSettings}
-		settingsEnabled={mounted}
-		onViewModeChange={(mode) => (viewMode = mode)}
-	/>
-
-	<div class="workspace">
+<main class="calendar-app" class:sidebar-open={sidebarOpen}>
+	<div id="calendar-sidebar" class="sidebar-shell" hidden={!sidebarOpen}>
 		<CalendarSidebar
 			{sources}
 			{calendars}
 			{visibilityError}
-			onCreate={() => openDraft()}
 			onToggleCalendar={toggleCalendar}
+		/>
+	</div>
+
+	<div class="workspace">
+		<CalendarToolbar
+			{viewMode}
+			{rangeTitle}
+			{sidebarOpen}
+			onToggleSidebar={() => (sidebarOpen = !sidebarOpen)}
+			onNavigate={navigate}
+			onGoToday={goToday}
+			onSettings={openSettings}
+			settingsEnabled={mounted}
+			onViewModeChange={(mode) => (viewMode = mode)}
 		/>
 
 		<section
@@ -1920,10 +1975,7 @@
 								<div class="hour-label" style={`--hour:${hour}`}>
 									{hour === 0
 										? ''
-										: new Intl.DateTimeFormat(undefined, {
-												hour: 'numeric',
-												hour12: true
-											}).format(new Date(2000, 0, 1, hour))}
+										: `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}`}
 								</div>
 							{/if}
 						{/each}
@@ -2076,9 +2128,19 @@
 	.calendar-app {
 		--sidebar-width: 220px;
 		--px-per-min: 1;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		min-height: 100vh;
 		color: var(--text);
 		background: var(--surface-canvas);
+	}
+
+	.calendar-app.sidebar-open {
+		grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+	}
+
+	.sidebar-shell[hidden] {
+		display: none;
 	}
 
 	button {
@@ -2094,9 +2156,8 @@
 	}
 
 	.workspace {
-		display: grid;
-		min-height: calc(100vh - 65px);
-		grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+		min-width: 0;
+		min-height: 100vh;
 	}
 
 	.calendar-panel {
@@ -2464,8 +2525,19 @@
 	}
 
 	@media (max-width: 760px) {
-		.workspace {
+		.calendar-app.sidebar-open {
 			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.sidebar-shell {
+			position: fixed;
+			z-index: 6;
+			top: 64px;
+			bottom: 0;
+			left: 0;
+			width: min(var(--sidebar-width), 100vw);
+			overflow-y: auto;
+			box-shadow: 4px 0 16px #0003;
 		}
 
 		.day-heading-grid,
