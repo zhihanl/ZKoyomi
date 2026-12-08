@@ -10,8 +10,47 @@ Use the sidebar toggle immediately before the date to hide or reopen the
 sidebar. On narrow screens it opens a drawer over the calendar; use the same
 toggle or Escape to close it. Use the Calendar and Tasks links at the top of
 the sidebar to switch between the calendar grid and the task views. In
-Calendar mode the sidebar lists connected calendars and their visibility
-controls.
+Calendar mode the sidebar lists enabled calendars with their visibility
+controls. Calendars not assigned to a group appear first, without a heading.
+Use **Add group** at the bottom to create a named group. Groups can mix calendars
+from any connection.
+
+Drag anywhere on a calendar row or group header except its eye or **...**
+button to reorder it. Calendars can move between groups and the ungrouped area;
+empty and collapsed groups accept drops. An empty ungrouped area takes no space
+until dragging, when a drop target appears above the first group.
+With a calendar name or group name focused, press Alt+Space to start moving,
+use the arrow keys (or Home/End) to choose an insertion point, and press Space
+or Enter to save; Escape cancels. On touch devices, briefly hold a row before
+dragging; ordinary swipes scroll. Click a group name to collapse or expand its
+rows; this does not hide its calendar entries. Collapse is remembered in this
+browser.
+
+Hover or focus a calendar row to reveal an eye and **...** button on its right;
+on touch devices these controls remain available. Click the eye to show or hide
+that calendar on the grid, not its name. Hidden calendars have faded names and
+colour dots and a crossed-out eye. Group headers have the same controls: the
+group eye hides all enabled members if any is visible, or shows all if every
+member is hidden. Showing a group does not restore an earlier mixed selection.
+Visibility is remembered per browser, independently of group membership.
+
+The **...** menu opens to the right of its button when space permits.
+For calendars, it offers **Rename**, **Change colour**, and text identifying
+the owning connection. Rename edits the display name in place; Enter or leaving
+the field saves, and Escape cancels. Change colour opens a list of named swatches
+matched to the effective light/dark theme, with the selected choice marked.
+The same choice adapts when the theme changes; an untouched calendar keeps its
+provider colour. Choose **Use provider colour** to remove a colour override
+and follow the provider's colour again, without clearing a custom name.
+Read-only calendars can also be customised.
+
+Group menus offer **Rename** and **Delete**. Deleting a group moves all its
+calendars to the end of the ungrouped area in their existing order, preserving
+their visibility and customisations; it does not delete remote data.
+Groups, order, display names, and colour choices are shared across ZKoyomi
+browsers on refresh. They do not rename, recolour, or move remote calendars.
+Failed or conflicting saves report an error; review the refreshed sidebar
+before retrying a conflict.
 
 Choose Day, 3 days, or Week from the Calendar view dropdown. Day and 3 days
 start at the focused date; three-day ranges show that date and the next two
@@ -36,8 +75,12 @@ visible for completed tasks and read-only entries.
 ## Tasks
 
 Select Tasks in the sidebar to open the task views. The sidebar then lists
-Inbox, Today, and Tomorrow, followed by every calendar that supports tasks,
-grouped by source. Each view has its own address (for example `/tasks/today`),
+Inbox, Today, and Tomorrow, followed by every enabled calendar that supports tasks,
+using the same custom groups, order, names, colours, and menus as Calendar.
+Clicking a calendar's name opens its task list; the eye still controls only
+grid visibility, including all enabled members for group eyes. Moving calendars
+or deleting a group from Tasks also preserves calendars not shown in that mode.
+Each view has its own address (for example `/tasks/today`),
 so back/forward and bookmarks work. Tasks reopens the last task view you used;
 Calendar returns to the grid with its date, view, zoom, scroll position, and
 calendar visibility unchanged. The toolbar's date navigation and view dropdown

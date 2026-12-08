@@ -3,6 +3,13 @@
 	import { page } from '$app/state';
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
+	import {
+		emptyPresentation,
+		presentCalendars,
+		validatePresentation,
+		type PresentationMutation,
+		type PresentationSnapshot
+	} from '#lib/calendar/presentation.js';
 	import CalendarToolbar from './CalendarToolbar.svelte';
 	import EntryPanel from './EntryPanel.svelte';
 	import RecurrenceDialog from './RecurrenceDialog.svelte';
@@ -109,7 +116,23 @@
 	});
 
 	let sources = $state<Source[]>([]);
-	let calendars = $state<Calendar[]>([]);
+	let rawCalendars = $state<Calendar[]>([]);
+	let presentation = $state(emptyPresentation());
+	let presentationRevision = $state<string | null>(null);
+	let presentationError = $state<string | null>(null);
+	let presentationBusy = $state(false);
+	let presentationRequest = 0;
+	let systemDark = $state(false);
+	const effectiveTheme = $derived(
+		preferences.theme === 'system'
+			? systemDark
+				? 'dark'
+				: 'light'
+			: preferences.theme
+	);
+	const calendars = $derived(
+		presentCalendars(rawCalendars, presentation, effectiveTheme)
+	);
 	let visibilityError = $state<string | null>(null);
 	let calendarLoadVersion = 0;
 	let calendarStateVersion = 0;
@@ -459,7 +482,7 @@
 			sources = payload.sources as Source[];
 			visibilityError = null;
 			const savedVisibility = readVisibilityPreferences();
-			calendars = nextCalendars.map((calendar) => ({
+			rawCalendars = nextCalendars.map((calendar) => ({
 				...calendar,
 				visible: savedVisibility[calendar.id] ?? calendar.visible
 			}));
@@ -471,6 +494,86 @@
 					? error.message
 					: 'Could not load calendar sources';
 			throw error;
+		}
+	}
+
+	async function presentationResponse(
+		response: Response
+	): Promise<PresentationSnapshot> {
+		const payload: unknown = await response.json();
+		if (!response.ok) {
+			throw new Error(
+				typeof payload === 'object' &&
+					payload !== null &&
+					'error' in payload &&
+					typeof payload.error === 'string'
+					? payload.error
+					: `Could not load sidebar (HTTP ${response.status})`
+			);
+		}
+		if (
+			!payload ||
+			typeof payload !== 'object' ||
+			!('revision' in payload) ||
+			typeof payload.revision !== 'string' ||
+			!('presentation' in payload)
+		)
+			throw new TypeError('Sidebar API returned an invalid response');
+		return {
+			revision: payload.revision,
+			presentation: validatePresentation(payload.presentation)
+		};
+	}
+
+	async function loadPresentation(preserveError = false): Promise<void> {
+		if (presentationBusy && !preserveError) return;
+		const request = ++presentationRequest;
+		try {
+			const snapshot = await presentationResponse(
+				await fetch('/api/calendar-presentation')
+			);
+			if (request !== presentationRequest) return;
+			presentation = snapshot.presentation;
+			presentationRevision = snapshot.revision;
+			if (!preserveError) presentationError = null;
+		} catch (error) {
+			if (request !== presentationRequest) return;
+			presentationError =
+				error instanceof Error ? error.message : 'Could not load sidebar';
+		}
+	}
+
+	async function changePresentation(
+		mutation: PresentationMutation
+	): Promise<boolean> {
+		if (presentationBusy || !presentationRevision) {
+			presentationError = 'Sidebar is not ready to save. Refresh and retry.';
+			return false;
+		}
+		presentationBusy = true;
+		presentationError = null;
+		++presentationRequest;
+		try {
+			const response = await fetch('/api/calendar-presentation', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					revision: presentationRevision,
+					calendarIds: rawCalendars.map((calendar) => calendar.id),
+					mutation
+				})
+			});
+			const snapshot = await presentationResponse(response);
+			presentation = snapshot.presentation;
+			presentationRevision = snapshot.revision;
+			return true;
+		} catch (error) {
+			presentationError =
+				error instanceof Error ? error.message : 'Could not save sidebar';
+			await loadPresentation(true);
+			return false;
+		} finally {
+			presentationBusy = false;
 		}
 	}
 
@@ -529,7 +632,9 @@
 		cancelInteraction();
 		itemStore.pruneCalendars(affected);
 		taskStore.pruneCalendars(affected);
-		calendars = calendars.filter((calendar) => !affected.has(calendar.id));
+		rawCalendars = rawCalendars.filter(
+			(calendar) => !affected.has(calendar.id)
+		);
 		historyVersion += 1;
 		if (
 			(selectedItem && affected.has(selectedItem.calendarId)) ||
@@ -553,7 +658,9 @@
 		await Promise.all([loadVisibleItems(), taskStore.load()]);
 	}
 
-	function readVisibilityPreferences(): Record<string, boolean> {
+	function readVisibilityPreferences(
+		throwOnFailure = false
+	): Record<string, boolean> {
 		try {
 			const raw = localStorage.getItem('zkoyomi.calendarVisibility');
 			if (!raw) return {};
@@ -578,6 +685,7 @@
 			}
 			return result;
 		} catch (error) {
+			if (throwOnFailure) throw error;
 			visibilityError =
 				error instanceof Error
 					? error.message
@@ -587,21 +695,26 @@
 	}
 
 	function toggleCalendar(calendarId: string): void {
-		calendars = calendars.map((calendar) =>
-			calendar.id === calendarId
-				? { ...calendar, visible: !calendar.visible }
-				: calendar
-		);
+		const calendar = calendars.find((entry) => entry.id === calendarId);
+		if (calendar) setCalendarVisibility([calendarId], !calendar.visible);
+	}
+
+	function setCalendarVisibility(ids: string[], visible: boolean): void {
 		try {
+			const affected = new Set(ids);
+			const next = rawCalendars.map((calendar) =>
+				affected.has(calendar.id) ? { ...calendar, visible } : calendar
+			);
 			localStorage.setItem(
 				'zkoyomi.calendarVisibility',
 				JSON.stringify({
-					...readVisibilityPreferences(),
+					...readVisibilityPreferences(true),
 					...Object.fromEntries(
-						calendars.map((calendar) => [calendar.id, calendar.visible])
+						next.map((calendar) => [calendar.id, calendar.visible])
 					)
 				})
 			);
+			rawCalendars = next;
 			visibilityError = null;
 		} catch (error) {
 			visibilityError =
@@ -1371,6 +1484,7 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent): void {
+		if (event.defaultPrevented) return;
 		if (scopeDialog) return;
 		if (settingsOpen) return;
 		if (event.key === 'Escape' && pointerState.phase !== 'idle') {
@@ -2225,6 +2339,10 @@
 	}
 
 	onMount(() => {
+		const themeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+		const updateSystemTheme = () => (systemDark = themeQuery.matches);
+		updateSystemTheme();
+		themeQuery.addEventListener('change', updateSystemTheme);
 		const narrowQuery = window.matchMedia('(max-width: 760px)');
 		const updateSidebarLayout = () => {
 			narrowScreen = narrowQuery.matches;
@@ -2271,6 +2389,7 @@
 		focusDate = now.toPlainDate();
 		document.documentElement.dataset.theme = preferences.theme;
 		mounted = true;
+		void loadPresentation();
 		const unsubscribeClock = clock.subscribe((instant) => (clockNow = instant));
 		void loadCalendars()
 			.catch(() => undefined)
@@ -2313,7 +2432,7 @@
 		const refreshOnFocus = async () => {
 			if (document.visibilityState === 'visible') {
 				try {
-					await loadCalendars();
+					await Promise.all([loadCalendars(), loadPresentation()]);
 					await Promise.all([
 						loadVisibleItems(),
 						...(taskState.loaded ? [taskStore.load()] : [])
@@ -2334,6 +2453,7 @@
 			window.removeEventListener('focus', refreshOnFocus);
 			window.removeEventListener('keydown', handleKeydown);
 			narrowQuery.removeEventListener('change', updateSidebarLayout);
+			themeQuery.removeEventListener('change', updateSystemTheme);
 			document.removeEventListener('pointerdown', closeDrawerOutside);
 			unsubscribeClock();
 			unsubscribeTasks();
@@ -2410,6 +2530,12 @@
 			{calendars}
 			taskCounts={sidebarTaskCounts}
 			{visibilityError}
+			{presentation}
+			{presentationError}
+			presentationBusy={presentationBusy || presentationRevision === null}
+			{effectiveTheme}
+			onMutation={changePresentation}
+			onSetVisibility={setCalendarVisibility}
 			onToggleCalendar={toggleCalendar}
 			onNavigate={() => {
 				if (narrowScreen) sidebarOpen = false;

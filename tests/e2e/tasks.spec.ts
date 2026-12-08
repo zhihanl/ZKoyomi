@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 
 type Wire = {
 	id: string;
@@ -396,7 +397,7 @@ test('switches between the grid and addressable task views', async ({
 	await page.goto('/');
 	const calendars = page.getByRole('complementary', { name: 'Calendars' });
 	await expect(
-		calendars.getByRole('checkbox', { name: 'Work', exact: true })
+		calendars.getByRole('button', { name: 'Work visibility', exact: true })
 	).toBeVisible();
 	await page.getByLabel('Calendar view').selectOption('day');
 	await page.getByRole('button', { name: 'Next range' }).click();
@@ -409,8 +410,8 @@ test('switches between the grid and addressable task views', async ({
 		.poll(() => page.evaluate(() => localStorage.getItem('zkoyomi.pxPerMin')))
 		.not.toBeNull();
 	await calendars
-		.getByRole('checkbox', { name: 'Work', exact: true })
-		.uncheck();
+		.getByRole('button', { name: 'Work visibility', exact: true })
+		.click();
 	await page.locator('.time-scroll').evaluate((element) => {
 		element.scrollTop = 300;
 	});
@@ -443,7 +444,7 @@ test('switches between the grid and addressable task views', async ({
 	await expect(sidebar.getByRole('separator')).toBeVisible();
 	await expect(
 		sidebar.getByRole('heading', { name: 'Personal server' })
-	).toBeVisible();
+	).toHaveCount(0);
 	for (const name of ['Work', 'Shared chores', 'Errands']) {
 		await expect(
 			sidebar.getByRole('link', { name, exact: true })
@@ -472,8 +473,8 @@ test('switches between the grid and addressable task views', async ({
 	await expect(page.getByLabel('Calendar view')).toHaveValue('day');
 	await expect(page.locator('.time-grid')).toHaveCSS('--px-per-min', zoom);
 	await expect(
-		calendars.getByRole('checkbox', { name: 'Work', exact: true })
-	).not.toBeChecked();
+		calendars.getByRole('button', { name: 'Work visibility', exact: true })
+	).toHaveAttribute('aria-pressed', 'false');
 	expect(
 		await page.locator('.time-scroll').evaluate((element) => element.scrollTop)
 	).toBe(300);

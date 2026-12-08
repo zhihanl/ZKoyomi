@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 
 async function expectCompactControl(control: Locator) {
 	await expect(control).toHaveCSS('font-size', '12px');
@@ -123,7 +124,7 @@ test('opening settings cancels an active gesture and an unsaved entry draft', as
 }) => {
 	await page.goto('/');
 	await expect(
-		page.getByRole('checkbox', { name: 'Calendar', exact: true })
+		page.getByRole('button', { name: 'Calendar visibility', exact: true })
 	).toBeVisible();
 	const scroll = (await page.locator('.time-scroll').boundingBox())!;
 	const column = (await page.locator('.day-column').first().boundingBox())!;
@@ -204,7 +205,7 @@ test('uses non-default snapping for creation, movement, and minimum resizing', a
 	});
 	await page.goto('/');
 	await expect(
-		page.getByRole('checkbox', { name: 'Snap', exact: true })
+		page.getByRole('button', { name: 'Snap visibility', exact: true })
 	).toBeVisible();
 	await page.locator('.time-scroll').evaluate((element) => {
 		element.scrollTop = 480;
@@ -254,8 +255,10 @@ test('settings persists General preferences, contains focus, and suspends calend
 }) => {
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
-	await page.getByRole('checkbox', { name: 'Calendar' }).uncheck();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
+	await page.getByRole('button', { name: 'Calendar visibility' }).click();
 	await page.locator('.time-scroll').dispatchEvent('wheel', {
 		deltaY: 200,
 		ctrlKey: true,
@@ -312,8 +315,8 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await expect(page.locator('.day-heading span').first()).toHaveText('Sun');
 	await page.reload();
 	await expect(
-		page.getByRole('checkbox', { name: 'Calendar' })
-	).not.toBeChecked();
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toHaveAttribute('aria-pressed', 'false');
 	expect(
 		await page.evaluate(() => localStorage.getItem('zkoyomi.pxPerMin'))
 	).toBe(zoom);
@@ -1056,7 +1059,7 @@ test('selects and re-enables connection calendars without losing browser visibil
 		route.fulfill({ json: [] })
 	);
 	await page.goto('/');
-	await page.getByRole('checkbox', { name: 'Alpha' }).uncheck();
+	await page.getByRole('button', { name: 'Alpha visibility' }).click();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('button', { name: 'Sources', exact: true }).click();
 	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
@@ -1126,7 +1129,7 @@ test('selects and re-enables connection calendars without losing browser visibil
 		'caldav:one:Yg'
 	);
 	await page.getByRole('button', { name: 'Close settings' }).click();
-	await page.getByRole('checkbox', { name: 'Beta' }).uncheck();
+	await page.getByRole('button', { name: 'Beta visibility' }).click();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('button', { name: 'Sources', exact: true }).click();
 	await page.getByRole('button', { name: 'CalDAV', exact: true }).click();
@@ -1152,11 +1155,17 @@ test('selects and re-enables connection calendars without losing browser visibil
 	await page.getByRole('button', { name: 'Choose calendars' }).click();
 	await expect(page.getByRole('alert')).toContainText('Discovery failed');
 	await page.getByRole('button', { name: 'Close settings' }).click();
-	await expect(page.getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked();
-	await expect(page.getByRole('checkbox', { name: 'Beta' })).not.toBeChecked();
+	await expect(
+		page.getByRole('button', { name: 'Alpha visibility' })
+	).toHaveAttribute('aria-pressed', 'false');
+	await expect(
+		page.getByRole('button', { name: 'Beta visibility' })
+	).toHaveAttribute('aria-pressed', 'false');
 	calendars[0].enabled = false;
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-	await expect(page.getByRole('checkbox', { name: 'Alpha' })).toHaveCount(0);
+	await expect(
+		page.getByRole('button', { name: 'Alpha visibility' })
+	).toHaveCount(0);
 	discoveryFailed = false;
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('button', { name: 'Sources', exact: true }).click();
@@ -1164,12 +1173,14 @@ test('selects and re-enables connection calendars without losing browser visibil
 	await page.getByRole('button', { name: 'Choose calendars' }).click();
 	calendarFailure = true;
 	await beta.uncheck();
-	await expect(page.getByRole('alert')).toContainText(
-		'Calendar selection saved, but calendar refresh failed'
-	);
+	await expect(
+		page.getByRole('region', { name: 'Source settings' }).getByRole('alert')
+	).toContainText('Calendar selection saved, but calendar refresh failed');
 	await expect(beta).not.toBeChecked();
 	await page.getByRole('button', { name: 'Close settings' }).click();
-	await expect(page.getByRole('checkbox', { name: 'Beta' })).toHaveCount(0);
+	await expect(
+		page.getByRole('button', { name: 'Beta visibility' })
+	).toHaveCount(0);
 });
 
 test('Google sign-in reports setup failures and returns to Sources with account feedback', async ({

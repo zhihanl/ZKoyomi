@@ -1,7 +1,15 @@
 <script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import { on } from 'svelte/events';
 	import { resolve } from '$app/paths';
 	import type { Calendar, Source } from '#lib/calendar/types.js';
 	import type { TaskCounts } from '#lib/calendar/tasks/derive.js';
+	import {
+		reconcilePresentation,
+		type CalendarPresentation,
+		type PresentationMutation
+	} from '#lib/calendar/presentation.js';
+	import SidebarActions from './SidebarActions.svelte';
 
 	let {
 		mode,
@@ -11,30 +19,42 @@
 		calendars,
 		taskCounts,
 		visibilityError,
+		presentation,
+		presentationError,
+		presentationBusy,
+		effectiveTheme,
 		onToggleCalendar,
+		onSetVisibility,
+		onMutation,
 		onNavigate
 	}: {
 		mode: 'calendar' | 'tasks';
-		/** `inbox`, `today`, `tomorrow`, or `calendar:<id>` for the open task view. */
 		currentView: string | null;
-		/** The task view Tasks returns to, in the same form as `currentView`. */
 		lastTaskView: string;
 		sources: Source[];
 		calendars: Calendar[];
 		taskCounts: TaskCounts | null;
 		visibilityError: string | null;
-		onToggleCalendar: (calendarId: string) => void;
+		presentation: CalendarPresentation;
+		presentationError: string | null;
+		presentationBusy: boolean;
+		effectiveTheme: 'light' | 'dark';
+		onToggleCalendar: (id: string) => void;
+		onSetVisibility: (ids: string[], visible: boolean) => void;
+		onMutation: (mutation: PresentationMutation) => Promise<boolean>;
 		onNavigate: () => void;
 	} = $props();
-
-	const taskCalendars = $derived(
-		calendars.filter((calendar) => calendar.supports.tasks)
-	);
-	const taskSources = $derived(
-		sources.filter((source) =>
-			taskCalendars.some((calendar) => calendar.sourceId === source.id)
+	const organised = $derived(
+		reconcilePresentation(
+			presentation,
+			calendars.map((entry) => entry.id)
 		)
 	);
+	const byId = $derived(new Map(calendars.map((entry) => [entry.id, entry])));
+	const sections = $derived([
+		{ id: null, name: '', calendarIds: organised.ungrouped },
+		...organised.groups
+	]);
 	const views = $derived([
 		{
 			key: 'inbox' as const,
@@ -56,20 +76,482 @@
 		}
 	]);
 	const lastCalendarId = $derived(
-		lastTaskView.startsWith('calendar:')
-			? lastTaskView.slice('calendar:'.length)
-			: null
+		lastTaskView.startsWith('calendar:') ? lastTaskView.slice(9) : null
 	);
 	const lastNamedView = $derived(
 		views.find((view) => view.key === lastTaskView)?.key ?? 'today'
 	);
-	function countDescription(count: number, overdue: number): string {
-		const tasks = `${count} ${count === 1 ? 'task' : 'tasks'}`;
-		return overdue > 0 ? `${tasks}, ${overdue} overdue` : tasks;
+	let root: HTMLElement;
+	let addButton: HTMLButtonElement;
+	let editInput: HTMLInputElement;
+	let collapsed = $state<string[]>([]);
+	let localError = $state<string | null>(null);
+	let editing = $state<{
+		kind: 'calendar' | 'group' | 'create';
+		id: string;
+		value: string;
+	} | null>(null);
+	let savingEdit = false;
+	let announcement = $state('');
+	type Target = { groupId: string | null; beforeId: string | null };
+	type Moving = { kind: 'calendar' | 'group'; id: string; label: string };
+	let moving = $state<Moving | null>(null);
+	let target = $state<Target | null>(null);
+	let keyboardMove = $state(false);
+	let pointer: {
+		id: number;
+		x: number;
+		y: number;
+		moving: Moving;
+		row: HTMLElement;
+		touch: boolean;
+		touchReady: boolean;
+	} | null = null;
+	let touchTimer: ReturnType<typeof setTimeout> | null = null;
+	let suppressClick = false;
+	const collapseKey = 'zkoyomi.collapsedCalendarGroups';
+
+	function shown(ids: string[]) {
+		return ids.flatMap((id) => {
+			const calendar = byId.get(id);
+			return calendar && (mode === 'calendar' || calendar.supports.tasks)
+				? [calendar]
+				: [];
+		});
+	}
+	function groupVisible(ids: string[]): boolean | null {
+		const enabled = ids.flatMap((id) => (byId.get(id) ? [byId.get(id)!] : []));
+		return enabled.length ? enabled.some((entry) => entry.visible) : null;
+	}
+	function persistCollapse(next: string[]) {
+		try {
+			localStorage.setItem(collapseKey, JSON.stringify(next));
+			collapsed = next;
+			localError = null;
+		} catch (error) {
+			localError =
+				error instanceof Error
+					? error.message
+					: 'Could not save collapsed groups';
+		}
+	}
+	function toggleGroup(id: string) {
+		persistCollapse(
+			collapsed.includes(id)
+				? collapsed.filter((entry) => entry !== id)
+				: [...collapsed, id]
+		);
+	}
+	onMount(() => {
+		const stopTouchMove = on(
+			root,
+			'touchmove',
+			(event) => {
+				if (pointer?.touchReady) event.preventDefault();
+			},
+			{ passive: false }
+		);
+		const stopClick = on(
+			root,
+			'click',
+			(event) => {
+				if (!suppressClick || event.detail === 0) return;
+				event.preventDefault();
+				event.stopPropagation();
+				suppressClick = false;
+			},
+			{ capture: true }
+		);
+		try {
+			const raw: unknown = JSON.parse(
+				localStorage.getItem(collapseKey) ?? '[]'
+			);
+			if (!Array.isArray(raw) || !raw.every((id) => typeof id === 'string'))
+				throw new TypeError('Saved collapsed groups are invalid');
+			collapsed = raw;
+		} catch (error) {
+			localError =
+				error instanceof Error
+					? error.message
+					: 'Could not restore collapsed groups';
+		}
+		return () => {
+			stopTouchMove();
+			stopClick();
+			cancelPointer();
+		};
+	});
+	$effect(() => {
+		const groupIds = new Set(presentation.groups.map((group) => group.id));
+		// Do not prune saved collapse choices before shared state has loaded.
+		if (!presentationBusy && collapsed.some((id) => !groupIds.has(id))) {
+			persistCollapse(collapsed.filter((id) => groupIds.has(id)));
+		}
+	});
+	async function startEdit(
+		kind: 'calendar' | 'group' | 'create',
+		id: string,
+		value: string
+	) {
+		editing = { kind, id, value };
+		localError = null;
+		await tick();
+		editInput?.focus();
+		editInput?.select();
+	}
+	async function finishEdit() {
+		if (!editing || savingEdit) return;
+		const edit = editing;
+		if (!edit.value.trim()) {
+			localError = 'A nonempty name is required';
+			return;
+		}
+		savingEdit = true;
+		const success = await onMutation({
+			type:
+				edit.kind === 'create'
+					? 'create-group'
+					: edit.kind === 'group'
+						? 'rename-group'
+						: 'rename-calendar',
+			id: edit.id,
+			name: edit.value.trim()
+		});
+		savingEdit = false;
+		if (success && editing === edit) {
+			editing = null;
+			localError = null;
+			await tick();
+			if (edit.kind === 'create') addButton.focus();
+			else focusOptions(edit.id);
+		}
+	}
+	function focusOptions(id: string) {
+		root
+			?.querySelector<HTMLButtonElement>(
+				`[data-entry-id="${CSS.escape(id)}"] .row-actions button:last-child`
+			)
+			?.focus();
+	}
+	async function deleteGroup(id: string) {
+		if (await onMutation({ type: 'delete-group', id })) {
+			persistCollapse(collapsed.filter((entry) => entry !== id));
+			await tick();
+			addButton.focus();
+		} else focusOptions(id);
+	}
+	function editKeydown(event: KeyboardEvent) {
+		event.stopPropagation();
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			void finishEdit();
+		}
+		if (event.key === 'Escape' && !savingEdit) {
+			event.preventDefault();
+			const edit = editing;
+			editing = null;
+			localError = null;
+			void tick().then(() =>
+				edit?.kind === 'create'
+					? addButton.focus()
+					: edit && focusOptions(edit.id)
+			);
+		}
+	}
+	function targets(move: Moving): Target[] {
+		if (move.kind === 'group')
+			return [
+				...organised.groups
+					.filter((group) => group.id !== move.id)
+					.map((group) => ({ groupId: null, beforeId: group.id })),
+				{ groupId: null, beforeId: null }
+			];
+		return sections.flatMap((section) => [
+			...shown(section.calendarIds)
+				.filter((entry) => entry.id !== move.id)
+				.map((entry) => ({ groupId: section.id, beforeId: entry.id })),
+			{ groupId: section.id, beforeId: null }
+		]);
+	}
+	function announceTarget() {
+		if (!moving || !target) return;
+		const group = organised.groups.find(
+			(entry) => entry.id === target?.groupId
+		);
+		announcement = `${moving.label}: ${moving.kind === 'group' ? 'group position' : (group?.name ?? 'ungrouped')}, ${target.beforeId ? 'before ' + (byId.get(target.beforeId)?.name ?? organised.groups.find((entry) => entry.id === target?.beforeId)?.name) : 'at end'}. Space to save, Escape to cancel.`;
+	}
+	function focusRow(move: Moving) {
+		root
+			?.querySelector<HTMLElement>(
+				`[data-entry-id="${CSS.escape(move.id)}"] .row-target`
+			)
+			?.focus();
+	}
+	async function commitMove() {
+		if (!moving || !target) return;
+		const move = moving;
+		const destination = target;
+		moving = null;
+		target = null;
+		keyboardMove = false;
+		const success = await onMutation(
+			move.kind === 'group'
+				? { type: 'move-group', id: move.id, beforeId: destination.beforeId }
+				: { type: 'move-calendar', id: move.id, ...destination }
+		);
+		announcement = success
+			? `${move.label} moved.`
+			: `Could not move ${move.label}.`;
+		if (
+			success &&
+			destination.groupId &&
+			collapsed.includes(destination.groupId)
+		) {
+			root
+				.querySelector<HTMLButtonElement>(
+					`[data-entry-id="${CSS.escape(destination.groupId)}"] .disclosure`
+				)
+				?.focus();
+		} else {
+			await tick();
+			focusRow(move);
+		}
+	}
+	function handleMoveKey(event: KeyboardEvent, move: Moving) {
+		event.stopPropagation();
+		if (presentationBusy || editing) return;
+		if (event.key === ' ' || event.key === 'Enter') {
+			if (
+				!keyboardMove &&
+				!(event.altKey && event.key === ' ') &&
+				(move.kind === 'group' || mode === 'tasks')
+			)
+				return;
+			event.preventDefault();
+			if (moving && keyboardMove) void commitMove();
+			else {
+				moving = move;
+				keyboardMove = true;
+				const choices = targets(move);
+				if (move.kind === 'group') {
+					const index = organised.groups.findIndex(
+						(entry) => entry.id === move.id
+					);
+					target = choices[Math.min(index, choices.length - 1)];
+				} else {
+					const section = sections.find((entry) =>
+						entry.calendarIds.includes(move.id)
+					);
+					const entries = section ? shown(section.calendarIds) : [];
+					const next =
+						entries[entries.findIndex((entry) => entry.id === move.id) + 1];
+					target = { groupId: section?.id ?? null, beforeId: next?.id ?? null };
+				}
+				announceTarget();
+			}
+		} else if (
+			moving &&
+			keyboardMove &&
+			[
+				'ArrowDown',
+				'ArrowUp',
+				'ArrowRight',
+				'ArrowLeft',
+				'Home',
+				'End'
+			].includes(event.key)
+		) {
+			event.preventDefault();
+			const choices = targets(move);
+			const index = choices.findIndex(
+				(entry) =>
+					entry.groupId === target?.groupId &&
+					entry.beforeId === target?.beforeId
+			);
+			const forward = event.key === 'ArrowDown' || event.key === 'ArrowRight';
+			const next =
+				event.key === 'Home'
+					? 0
+					: event.key === 'End'
+						? choices.length - 1
+						: Math.max(
+								0,
+								Math.min(choices.length - 1, index + (forward ? 1 : -1))
+							);
+			target = choices[next];
+			announceTarget();
+		} else if (event.key === 'Escape' && moving) {
+			event.preventDefault();
+			moving = null;
+			target = null;
+			keyboardMove = false;
+			announcement = 'Move cancelled.';
+		}
+	}
+	function pointerDown(event: PointerEvent, move: Moving) {
+		if (!event.isPrimary || event.button !== 0) return;
+		suppressClick = false;
+		if (
+			presentationBusy ||
+			editing ||
+			!(event.currentTarget instanceof HTMLElement) ||
+			!(event.target instanceof Element) ||
+			event.target.closest('.row-actions, .sidebar-menu, input')
+		)
+			return;
+		event.stopPropagation();
+		pointer = {
+			id: event.pointerId,
+			x: event.clientX,
+			y: event.clientY,
+			moving: move,
+			row: event.currentTarget,
+			touch: event.pointerType === 'touch',
+			touchReady: false
+		};
+		if (pointer.touch) {
+			touchTimer = setTimeout(() => {
+				touchTimer = null;
+				if (pointer) {
+					pointer.touchReady = true;
+					suppressClick = true;
+				}
+			}, 300);
+		}
+	}
+	function pointerMove(event: PointerEvent) {
+		if (!pointer || event.pointerId !== pointer.id) return;
+		const distance = Math.hypot(
+			event.clientX - pointer.x,
+			event.clientY - pointer.y
+		);
+		if (pointer.touch && !pointer.touchReady) {
+			if (distance >= 5) cancelPointer();
+			return;
+		}
+		if (!moving && distance < 5) return;
+		if (!pointer.row.hasPointerCapture(event.pointerId))
+			pointer.row.setPointerCapture(event.pointerId);
+		moving = pointer.moving;
+		keyboardMove = false;
+		const element = document.elementFromPoint(event.clientX, event.clientY);
+		const entry = element?.closest<HTMLElement>('[data-drop-id]');
+		if (!entry || !root.contains(entry)) {
+			target = null;
+			return;
+		}
+		if (moving.kind === 'group') {
+			const section = entry.closest<HTMLElement>('[data-group-id]');
+			if (!section?.dataset.groupId || section.dataset.groupId === moving.id) {
+				target = null;
+				return;
+			}
+			const index = organised.groups.findIndex(
+				(group) => group.id === section.dataset.groupId
+			);
+			const after =
+				event.clientY >
+				section.getBoundingClientRect().top +
+					section.getBoundingClientRect().height / 2;
+			target = {
+				groupId: null,
+				beforeId: after
+					? (organised.groups[index + 1]?.id ?? null)
+					: section.dataset.groupId
+			};
+		} else {
+			const groupId = entry.dataset.groupId || null;
+			const id = entry.dataset.dropId || null;
+			if (id === moving.id) return;
+			if (
+				id &&
+				event.clientY >
+					entry.getBoundingClientRect().top +
+						entry.getBoundingClientRect().height / 2
+			) {
+				const section = sections.find((section) => section.id === groupId);
+				const ids = section
+					? shown(section.calendarIds)
+							.filter((entry) => entry.id !== moving?.id)
+							.map((entry) => entry.id)
+					: [];
+				target = { groupId, beforeId: ids[ids.indexOf(id) + 1] ?? null };
+			} else target = { groupId, beforeId: id };
+		}
+		const scroll = root.closest<HTMLElement>('.sidebar-shell');
+		if (scroll) {
+			const bounds = scroll.getBoundingClientRect();
+			if (event.clientY < bounds.top + 35) scroll.scrollTop -= 16;
+			if (event.clientY > bounds.bottom - 35) scroll.scrollTop += 16;
+		}
+	}
+	function pointerUp(event: PointerEvent) {
+		if (!pointer || pointer.id !== event.pointerId) return;
+		if (touchTimer !== null) clearTimeout(touchTimer);
+		touchTimer = null;
+		if (pointer.row.hasPointerCapture(event.pointerId))
+			pointer.row.releasePointerCapture(event.pointerId);
+		pointer = null;
+		if (moving && !keyboardMove) {
+			suppressClick = true;
+			if (target) void commitMove();
+			else {
+				moving = null;
+				target = null;
+			}
+		}
+	}
+	function cancelPointer() {
+		if (moving && !keyboardMove) suppressClick = true;
+		if (touchTimer !== null) clearTimeout(touchTimer);
+		touchTimer = null;
+		if (pointer?.row.hasPointerCapture(pointer.id))
+			pointer.row.releasePointerCapture(pointer.id);
+		pointer = null;
+		moving = null;
+		target = null;
+		keyboardMove = false;
+	}
+	function sidebarKeydown(event: KeyboardEvent) {
+		if (editing || moving) {
+			event.stopPropagation();
+			if (moving) event.preventDefault();
+			if (event.key === 'Escape' && moving) {
+				event.preventDefault();
+				cancelPointer();
+				announcement = 'Move cancelled.';
+			}
+		}
 	}
 </script>
 
-<aside class="sidebar" aria-label={mode === 'tasks' ? 'Tasks' : 'Calendars'}>
+<svelte:window
+	onpointermove={pointerMove}
+	onpointerup={pointerUp}
+	onpointercancel={cancelPointer}
+	onkeydown={sidebarKeydown}
+/>
+
+{#snippet nameInput()}
+	<input
+		bind:this={editInput}
+		class="name-input"
+		aria-label={editing?.kind === 'calendar' ? 'Calendar name' : 'Group name'}
+		value={editing?.value ?? ''}
+		disabled={presentationBusy}
+		oninput={(event) => {
+			if (editing) editing.value = event.currentTarget.value;
+		}}
+		onkeydown={editKeydown}
+		onblur={() => void finishEdit()}
+	/>
+{/snippet}
+
+<aside
+	bind:this={root}
+	class="sidebar"
+	aria-label={mode === 'tasks' ? 'Tasks' : 'Calendars'}
+>
 	<a class="brand" href={resolve('/')} aria-label="ZKoyomi home">ZKoyomi</a>
 	<nav class="view-switch" aria-label="Application views">
 		<a
@@ -90,7 +572,7 @@
 		</a>
 	</nav>
 	{#if mode === 'tasks'}
-		<nav class="task-nav" aria-label="Task views">
+		<nav aria-label="Task views">
 			<ul>
 				{#each views as view (view.key)}
 					<li>
@@ -110,93 +592,241 @@
 									{view.count}
 								</span>
 								<span class="visually-hidden">
-									({countDescription(view.count, view.overdue)})
+									({view.count}
+									{view.count === 1 ? 'task' : 'tasks'}{view.overdue > 0
+										? `, ${view.overdue} overdue`
+										: ''})
 								</span>
 							{/if}
 						</a>
 					</li>
 				{/each}
 			</ul>
-			{#if taskSources.length > 0}<hr />{/if}
-			{#each taskSources as source (source.id)}
-				<section class="calendar-source">
-					<h3>{source.name}</h3>
+		</nav>
+		{#if calendars.some((calendar) => calendar.supports.tasks) || organised.groups.length > 0}
+			<hr />
+		{/if}
+	{/if}
+	{#if visibilityError || presentationError || localError}
+		<p class="inline-error" role="alert">
+			{localError ?? presentationError ?? visibilityError}
+		</p>
+	{/if}
+	<div class="calendar-list" class:moving={moving !== null}>
+		{#each sections as section (section.id ?? 'ungrouped')}
+			<section
+				class="calendar-group"
+				class:empty={!section.id && shown(section.calendarIds).length === 0}
+				data-group-id={section.id ?? ''}
+				aria-label={section.id ? section.name : 'Ungrouped calendars'}
+			>
+				{#if section.id}
+					<div
+						class="sidebar-row group-header"
+						role="group"
+						aria-label={section.name}
+						data-entry-id={section.id}
+						data-drop-id=""
+						data-group-id={section.id}
+						class:drop-before={moving?.kind === 'group' &&
+							target?.beforeId === section.id}
+						onpointerdown={(event) =>
+							pointerDown(event, {
+								kind: 'group',
+								id: section.id!,
+								label: section.name
+							})}
+					>
+						{#if editing?.kind === 'group' && editing.id === section.id}
+							{@render nameInput()}
+						{:else}
+							<button
+								type="button"
+								class="disclosure row-target"
+								aria-expanded={!collapsed.includes(section.id)}
+								aria-keyshortcuts="Alt+Space"
+								onkeydown={(event) =>
+									handleMoveKey(event, {
+										kind: 'group',
+										id: section.id!,
+										label: section.name
+									})}
+								onclick={() => section.id && toggleGroup(section.id)}
+							>
+								<span>{section.name}</span>
+							</button>
+						{/if}
+						<SidebarActions
+							name={section.name}
+							group
+							visible={groupVisible(section.calendarIds)}
+							theme={effectiveTheme}
+							disabled={presentationBusy}
+							onToggle={() =>
+								onSetVisibility(
+									section.calendarIds.filter((id) => byId.has(id)),
+									!groupVisible(section.calendarIds)
+								)}
+							onRename={() =>
+								void startEdit('group', section.id!, section.name)}
+							onDelete={() => deleteGroup(section.id!)}
+						/>
+					</div>
+				{/if}
+				{#if !section.id || !collapsed.includes(section.id)}
 					<ul>
-						{#each taskCalendars.filter((calendar) => calendar.sourceId === source.id) as calendar (calendar.id)}
-							<li>
-								<a
-									class="task-link"
-									href={resolve('/tasks/calendar/[id]', { id: calendar.id })}
-									aria-current={currentView === `calendar:${calendar.id}`
-										? 'page'
-										: undefined}
-									onclick={onNavigate}
-								>
-									<span
-										class="calendar-dot"
-										style:--calendar-color={calendar.color}
-									></span>
-									<span class="task-link-label">{calendar.name}</span>
-								</a>
+						{#each shown(section.calendarIds) as calendar (calendar.id)}
+							<li
+								class="sidebar-row calendar-row"
+								data-entry-id={calendar.id}
+								data-drop-id={calendar.id}
+								data-group-id={section.id ?? ''}
+								class:drop-before={moving?.kind === 'calendar' &&
+									target?.beforeId === calendar.id}
+								onpointerdown={(event) =>
+									pointerDown(event, {
+										kind: 'calendar',
+										id: calendar.id,
+										label: calendar.name
+									})}
+							>
+								{#if editing?.kind === 'calendar' && editing.id === calendar.id}
+									{@render nameInput()}
+								{:else if mode === 'tasks'}
+									<a
+										class="calendar-target row-target"
+										href={resolve('/tasks/calendar/[id]', { id: calendar.id })}
+										draggable="false"
+										aria-keyshortcuts="Alt+Space"
+										aria-current={currentView === `calendar:${calendar.id}`
+											? 'page'
+											: undefined}
+										onkeydown={(event) =>
+											handleMoveKey(event, {
+												kind: 'calendar',
+												id: calendar.id,
+												label: calendar.name
+											})}
+										onclick={onNavigate}
+									>
+										<span
+											class="calendar-dot"
+											class:muted={!calendar.visible}
+											style:--calendar-color={calendar.color}
+										></span>
+										<span class="calendar-name" class:muted={!calendar.visible}>
+											{calendar.name}
+										</span>
+									</a>
+								{:else}
+									<button
+										type="button"
+										class="calendar-target row-target"
+										aria-label={`Move ${calendar.name}`}
+										aria-pressed={moving?.id === calendar.id}
+										aria-keyshortcuts="Alt+Space"
+										disabled={presentationBusy}
+										onkeydown={(event) =>
+											handleMoveKey(event, {
+												kind: 'calendar',
+												id: calendar.id,
+												label: calendar.name
+											})}
+									>
+										<span
+											class="calendar-dot"
+											class:muted={!calendar.visible}
+											style:--calendar-color={calendar.color}
+										></span>
+										<span class="calendar-name" class:muted={!calendar.visible}>
+											{calendar.name}
+										</span>
+									</button>
+								{/if}
+								<SidebarActions
+									name={calendar.name}
+									visible={calendar.visible}
+									theme={effectiveTheme}
+									disabled={presentationBusy}
+									sourceName={sources.find(
+										(source) => source.id === calendar.sourceId
+									)?.name ?? 'Unavailable connection'}
+									selectedColour={presentation.overrides[calendar.id]?.colour}
+									onToggle={() => onToggleCalendar(calendar.id)}
+									onRename={() =>
+										void startEdit('calendar', calendar.id, calendar.name)}
+									onColour={async (colour) => {
+										await onMutation({
+											type: 'colour-calendar',
+											id: calendar.id,
+											colour
+										});
+									}}
+								/>
 							</li>
 						{/each}
 					</ul>
-				</section>
-			{/each}
-		</nav>
-	{:else}
-		{#if visibilityError}
-			<p class="inline-error">{visibilityError}</p>
-		{/if}
-		{#each sources as source (source.id)}
-			<section class="calendar-source">
-				<h3>{source.name}</h3>
-				{#each calendars.filter((calendar) => calendar.sourceId === source.id) as calendar (calendar.id)}
-					<label class="calendar-toggle">
-						<input
-							type="checkbox"
-							checked={calendar.visible}
-							onchange={() => onToggleCalendar(calendar.id)}
-						/>
-						<span class="calendar-dot" style:--calendar-color={calendar.color}
-						></span>
-						<span>{calendar.name}</span>
-					</label>
-				{/each}
+				{/if}
+				<div
+					class="drop-end"
+					class:active={moving?.kind === 'calendar' &&
+						target?.groupId === section.id &&
+						target?.beforeId === null}
+					data-drop-id=""
+					data-group-id={section.id ?? ''}
+				>
+					{#if moving?.kind === 'calendar'}Move here{/if}
+				</div>
 			</section>
 		{/each}
-	{/if}
+		{#if moving?.kind === 'group' && target?.beforeId === null}<div
+				class="group-drop-end drop-before"
+			></div>{/if}
+	</div>
+	<div class="add-group">
+		{#if editing?.kind === 'create'}{@render nameInput()}{/if}
+		<button
+			bind:this={addButton}
+			type="button"
+			disabled={presentationBusy}
+			onclick={() => void startEdit('create', crypto.randomUUID(), '')}
+		>
+			+ Add group
+		</button>
+	</div>
+	<p class="visually-hidden" aria-live="polite" aria-atomic="true">
+		{announcement}
+	</p>
 </aside>
 
 <style>
 	.sidebar {
 		display: flex;
 		min-height: 100%;
+		box-sizing: border-box;
 		flex-direction: column;
 		border-right: 1px solid var(--border);
-		padding: 20px 14px;
+		padding: 20px 10px;
 		background: var(--surface);
 	}
-
 	.brand {
-		margin: 0 8px 26px;
+		margin: 0 12px 26px;
 		color: var(--text);
 		font-size: 18px;
 		font-weight: 650;
 		text-decoration: none;
 	}
-
 	.view-switch {
 		display: flex;
 		height: 28px;
+		flex: 0 0 28px;
 		box-sizing: border-box;
 		overflow: hidden;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-small);
-		margin-bottom: 26px;
+		margin: 0 4px 26px;
 		background: var(--surface);
 	}
-
 	.view-switch a {
 		display: flex;
 		min-width: 0;
@@ -208,56 +838,43 @@
 		font-size: 13px;
 		text-decoration: none;
 	}
-
 	.view-switch a + a {
 		border-left: 1px solid var(--border);
 	}
-
 	.view-switch a[aria-current='page'] {
 		background: var(--surface-raised);
 		color: var(--text);
 		font-weight: 600;
 	}
-
-	.view-switch a:focus-visible,
-	.task-link:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: -2px;
-	}
-
 	ul {
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
-
 	.task-link {
 		display: flex;
 		min-width: 0;
 		align-items: center;
 		gap: 8px;
 		border-radius: var(--radius-small);
-		padding: 7px 8px;
+		padding: 7px 12px;
 		color: var(--text);
 		font-size: 13px;
 		text-decoration: none;
 	}
-
-	.task-link:hover {
-		background: var(--surface-canvas);
-	}
-
+	.task-link:hover,
 	.task-link[aria-current='page'] {
 		background: var(--surface-canvas);
+	}
+	.task-link[aria-current='page'],
+	.calendar-target[aria-current='page'] .calendar-name {
 		font-weight: 600;
 	}
-
 	.task-link-label {
 		min-width: 0;
 		flex: 1;
 		overflow-wrap: anywhere;
 	}
-
 	.badge {
 		flex: 0 0 auto;
 		min-width: 18px;
@@ -270,48 +887,64 @@
 		font-weight: 600;
 		text-align: center;
 	}
-
 	.task-link[aria-current='page'] .badge {
 		background: var(--surface);
 	}
-
 	.badge.overdue,
 	.task-link[aria-current='page'] .badge.overdue {
 		background: var(--danger);
 		color: var(--surface);
 	}
-
 	hr {
-		margin: 14px 8px 18px;
+		margin: 14px 12px 18px;
 		border: 0;
 		border-top: 1px solid var(--border);
 	}
-
-	.calendar-source {
-		margin: 0 0 20px;
+	.calendar-list {
+		display: flex;
+		flex-direction: column;
 	}
-
-	.calendar-source h3 {
-		margin: 0 0 8px 8px;
-		font-size: 13px;
-		font-weight: 600;
+	.calendar-group {
+		margin: 0 0 8px;
 	}
-
-	.calendar-toggle {
+	.calendar-group.empty {
+		position: relative;
+		height: 0;
+		margin: 0;
+	}
+	.empty .drop-end {
+		position: absolute;
+		top: -20px;
+		left: 0;
+		right: 0;
+		visibility: hidden;
+	}
+	.moving .empty .drop-end {
+		visibility: visible;
+	}
+	.sidebar-row {
+		position: relative;
 		display: flex;
 		min-width: 0;
 		align-items: center;
-		gap: 8px;
-		padding: 7px 8px;
+		gap: 6px;
+		min-height: 34px;
+		border-radius: var(--radius-small);
+		padding: 2px 6px;
 		font-size: 13px;
-		cursor: pointer;
+		user-select: none;
 	}
-
-	.calendar-toggle input {
-		flex: 0 0 auto;
-		accent-color: var(--calendar-color);
+	.sidebar-row:hover,
+	.sidebar-row:focus-within {
+		background: var(--surface-canvas);
 	}
-
+	.calendar-name {
+		min-width: 0;
+		flex: 1;
+		overflow-wrap: anywhere;
+		color: var(--text);
+		text-decoration: none;
+	}
 	.calendar-dot {
 		flex: 0 0 9px;
 		width: 9px;
@@ -321,18 +954,102 @@
 		border-radius: 50%;
 		background: var(--calendar-color);
 	}
-
-	.calendar-toggle > span:last-child {
+	.muted {
+		opacity: 0.4;
+	}
+	.group-header {
+		font-weight: 600;
+	}
+	.row-target {
+		display: flex;
 		min-width: 0;
+		flex: 1;
+		align-items: center;
+		gap: 6px;
+		padding: 5px 0;
+		border: 0;
+		background: transparent;
+		color: var(--text);
+		text-align: left;
+		font: inherit;
+		text-decoration: none;
+		cursor: grab;
+	}
+	.disclosure span {
 		overflow-wrap: anywhere;
 	}
-
+	.drop-before::before {
+		content: '';
+		position: absolute;
+		top: -1px;
+		left: 0;
+		right: 0;
+		height: 2px;
+		background: var(--accent);
+	}
+	.group-drop-end {
+		position: relative;
+		min-height: 2px;
+	}
+	.drop-end {
+		min-height: 20px;
+		box-sizing: border-box;
+		border: 1px solid transparent;
+		color: var(--text-muted);
+		font-size: 11px;
+	}
+	.moving .drop-end {
+		padding: 0 18px;
+		border: 1px dashed var(--border-strong);
+		border-radius: var(--radius-small);
+	}
+	.drop-end.active {
+		background: var(--surface-canvas);
+		outline: 2px solid var(--accent);
+	}
+	.add-group {
+		margin-top: auto;
+		padding: 18px 8px 0;
+	}
+	.add-group > button {
+		border: 0;
+		border-radius: var(--radius-small);
+		padding: 6px 4px;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: 13px;
+		cursor: pointer;
+	}
+	.name-input {
+		width: 0;
+		min-width: 0;
+		flex: 1;
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius-small);
+		padding: 5px;
+		background: var(--surface);
+		color: var(--text);
+		font: inherit;
+	}
+	.add-group .name-input {
+		display: block;
+		width: 100%;
+		box-sizing: border-box;
+	}
 	.inline-error {
-		padding: 9px 14px;
+		padding: 8px;
+		margin: 0;
 		color: var(--danger);
 		font-size: 12px;
+		overflow-wrap: anywhere;
 	}
-
+	button:focus-visible,
+	a:focus-visible,
+	input:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
 	.visually-hidden {
 		position: absolute;
 		width: 1px;

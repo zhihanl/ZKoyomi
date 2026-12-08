@@ -53,7 +53,11 @@ itself, not the Docker host.
 
 The `zkoyomi-data` named volume persists connection settings and credentials,
 including Google tokens; protect and back it up. Calendar events and tasks
-remain on their remote providers. Stop the app with `docker compose down`;
+remain on their remote providers. Shared sidebar groups, order, display names,
+and colour choices are stored in `data/calendar-presentation.json` inside the
+same persistent data directory; include it in backups. It is created on the
+first sidebar customisation. Visibility and group collapse remain browser-local.
+Stop the app with `docker compose down`;
 do not add `--volumes` unless you intend to delete its saved configuration.
 To upgrade, update the image tag if pinned, then run `docker compose pull`
 followed by `docker compose up -d`.

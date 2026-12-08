@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { Temporal } from 'temporal-polyfill';
 
 test.describe('time axis labels', () => {
@@ -72,11 +72,11 @@ test('collapses the desktop sidebar without changing calendar state', async ({
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toHaveCount(0);
 	expect(writes).toBe(0);
-	const checkbox = sidebar.getByRole('checkbox', {
-		name: 'Calendar',
+	const checkbox = sidebar.getByRole('button', {
+		name: 'Calendar visibility',
 		exact: true
 	});
-	await checkbox.uncheck();
+	await checkbox.click();
 	const heading = await page.locator('.toolbar h1').innerText();
 	await page.getByRole('button', { name: 'Close sidebar' }).click();
 	const toggle = page.getByRole('button', { name: 'Open sidebar' });
@@ -90,10 +90,10 @@ test('collapses the desktop sidebar without changing calendar state', async ({
 	await expect(
 		page.getByRole('button', { name: 'Close sidebar' })
 	).toHaveAttribute('aria-expanded', 'true');
-	await expect(checkbox).not.toBeChecked();
+	await expect(checkbox).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.locator('.toolbar h1')).toHaveText(heading);
 	await expect(page.getByLabel('Calendar view')).toHaveValue('week');
-	await checkbox.check();
+	await checkbox.click();
 });
 
 test('opens the mobile sidebar as a dismissible drawer', async ({ page }) => {
@@ -118,20 +118,20 @@ test('opens the mobile sidebar as a dismissible drawer', async ({ page }) => {
 	expect(
 		await page.evaluate(() => document.documentElement.scrollWidth)
 	).toBeLessThanOrEqual(375);
-	const checkbox = sidebar.getByRole('checkbox', {
-		name: 'Calendar',
+	const checkbox = sidebar.getByRole('button', {
+		name: 'Calendar visibility',
 		exact: true
 	});
 	await expect(checkbox).toBeVisible();
-	await checkbox.uncheck();
+	await checkbox.click();
 	await page.keyboard.press('Escape');
 	await expect(sidebar).toBeHidden();
 	await expect(
 		page.getByRole('button', { name: 'Open sidebar' })
 	).toBeFocused();
 	await page.getByRole('button', { name: 'Open sidebar' }).click();
-	await expect(checkbox).not.toBeChecked();
-	await checkbox.check();
+	await expect(checkbox).toHaveAttribute('aria-pressed', 'false');
+	await checkbox.click();
 	await page.getByRole('button', { name: 'Close sidebar' }).focus();
 	await page.keyboard.press('c');
 	await expect(
@@ -192,7 +192,7 @@ test('scrolls long calendar lists within the mobile drawer', async ({
 	await page.getByRole('button', { name: 'Open sidebar' }).click();
 	const sidebar = page.locator('#calendar-sidebar');
 	await expect(
-		sidebar.getByRole('checkbox', { name: 'Calendar 19' })
+		sidebar.getByRole('button', { name: 'Calendar 19 visibility' })
 	).toBeVisible();
 	expect(
 		await sidebar.evaluate(
@@ -200,7 +200,7 @@ test('scrolls long calendar lists within the mobile drawer', async ({
 		)
 	).toBe(true);
 	await sidebar
-		.getByRole('checkbox', { name: 'Calendar 19' })
+		.getByRole('button', { name: 'Calendar 19 visibility' })
 		.scrollIntoViewIfNeeded();
 	expect(
 		await sidebar.evaluate((element) => element.scrollTop)
@@ -218,10 +218,12 @@ test('renders the seeded calendar and switches between calendar views', async ({
 	await expect(page).toHaveTitle('ZKoyomi');
 	await expect(page.locator('.day-heading')).toHaveCount(7);
 	const calendarList = page.getByRole('complementary', { name: 'Calendars' });
-	await expect(calendarList.getByRole('checkbox')).toHaveCount(1);
 	await expect(
-		calendarList.getByRole('checkbox', { name: 'Calendar' })
-	).toBeChecked();
+		calendarList.getByRole('button', { name: / visibility$/ })
+	).toHaveCount(1);
+	await expect(
+		calendarList.getByRole('button', { name: 'Calendar visibility' })
+	).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByText('Planning session')).toBeVisible();
 	await expect(page.getByText('Design review')).toBeVisible();
 	await expect(page.getByText('Weekly team sync').first()).toBeVisible();
@@ -308,7 +310,9 @@ test('three-day navigation advances by three dates and Today preserves the view'
 		return route.fulfill({ json: [] });
 	});
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	const view = page.getByLabel('Calendar view');
 	await view.selectOption('three-day');
 	await expect(page.locator('.day-heading')).toHaveCount(3);
@@ -400,7 +404,7 @@ test('three-day view preserves multi-day all-day bars and overflow', async ({
 	);
 	await page.goto('/');
 	await expect(
-		page.getByRole('checkbox', { name: 'All day', exact: true })
+		page.getByRole('button', { name: 'All day visibility', exact: true })
 	).toBeVisible();
 	await page.getByLabel('Calendar view').selectOption('three-day');
 	await expect(page.locator('.day-heading')).toHaveCount(3);
@@ -619,15 +623,18 @@ test('keeps long Google and CalDAV calendar names from shrinking color markers',
 	await page.goto('/');
 
 	for (const name of names) {
-		const checkbox = page.getByRole('checkbox', { name, exact: true });
+		const checkbox = page.getByRole('button', {
+			name: `${name} visibility`,
+			exact: true
+		});
 		await expect(checkbox).toBeVisible();
-		const label = checkbox.locator('xpath=..');
+		const label = checkbox.locator('xpath=ancestor::li[1]');
 		const dot = label.locator('.calendar-dot');
 		const bounds = await dot.boundingBox();
 		expect(bounds?.width).toBe(9);
 		expect(bounds?.height).toBe(9);
-		await checkbox.uncheck();
-		await expect(checkbox).not.toBeChecked();
+		await checkbox.click();
+		await expect(checkbox).toHaveAttribute('aria-pressed', 'false');
 	}
 });
 
@@ -637,7 +644,9 @@ test('creates, edits, and deletes an entry through the calendar editor', async (
 	const title = `Playwright entry ${Date.now()}`;
 	const editedTitle = `${title} updated`;
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	await page.keyboard.press('c');
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
@@ -770,30 +779,37 @@ test('exposes Google event availability and visibility controls and saves them',
 
 	await page.goto('/');
 	await expect(
-		page.getByRole('checkbox', { name: 'Google events' })
+		page.getByRole('button', { name: 'Google events visibility' })
 	).toBeVisible();
 	await page.keyboard.press('c');
 	await page.getByLabel('Title').fill('Google event');
 	await page.getByLabel('Availability').selectOption('free');
-	await page.getByLabel('Visibility').selectOption('private');
+	await page.getByLabel('Visibility', { exact: true }).selectOption('private');
 	await page.getByLabel('Type').selectOption('task');
 	await expect(page.getByLabel('Availability')).toHaveCount(0);
-	await expect(page.getByLabel('Visibility')).toHaveCount(0);
+	await expect(page.getByLabel('Visibility', { exact: true })).toHaveCount(0);
 	await expect(page.getByLabel('Completed')).toBeVisible();
 	await page.getByLabel('Type').selectOption('event');
 	await expect(page.getByLabel('Availability')).toBeVisible();
-	await expect(page.getByLabel('Visibility')).toBeVisible();
+	await expect(page.getByLabel('Visibility', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Save' }).click();
 
 	await expect(
-		page.getByRole('button', { name: 'Google event' }).first()
+		page
+			.locator('.calendar-panel')
+			.getByRole('button', { name: 'Google event' })
+			.first()
 	).toBeVisible();
 	expect(createPayload).toMatchObject({
 		availability: 'free',
 		visibility: 'private'
 	});
 
-	await page.getByRole('button', { name: 'Google event' }).first().click();
+	await page
+		.locator('.calendar-panel')
+		.getByRole('button', { name: 'Google event' })
+		.first()
+		.click();
 	const originalStart = Temporal.ZonedDateTime.from(String(createdItem.start));
 	await expect(page.getByLabel('Time zone', { exact: true })).toHaveValue(
 		'America/New_York'
@@ -816,9 +832,11 @@ test('exposes Google event availability and visibility controls and saves them',
 		);
 	}
 	await expect(page.getByLabel('Availability')).toHaveValue('free');
-	await expect(page.getByLabel('Visibility')).toHaveValue('private');
+	await expect(page.getByLabel('Visibility', { exact: true })).toHaveValue(
+		'private'
+	);
 	await page.getByLabel('Availability').selectOption('busy');
-	await page.getByLabel('Visibility').selectOption('public');
+	await page.getByLabel('Visibility', { exact: true }).selectOption('public');
 	await page.getByRole('button', { name: 'Save' }).click();
 	expect(patchPayload).toMatchObject({
 		availability: 'busy',
@@ -834,7 +852,9 @@ test('keeps the editor draft visible and closes it from an outside click', async
 	page
 }) => {
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	await page.keyboard.press('c');
 
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
@@ -875,7 +895,9 @@ test('uses a centered fallback for off-screen keyboard drafts and restores focus
 	page
 }) => {
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	await page.getByRole('button', { name: 'Previous range' }).click();
 	await page.locator('.time-scroll').evaluate((element) => {
 		element.scrollTop = element.scrollHeight;
@@ -903,7 +925,9 @@ test('uses a viewport fallback when an anchored entry scrolls away', async ({
 	page
 }) => {
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	await page.getByRole('button', { name: /Planning session/ }).click();
 
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
@@ -947,7 +971,9 @@ test('rejects a draft type when no writable destination calendar supports it', a
 		})
 	);
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	await page.keyboard.press('c');
 	await page.getByLabel('Type').selectOption('task');
 	await expect(page.getByRole('alert')).toHaveText(
@@ -974,7 +1000,9 @@ test('keeps the editor open and shows an API error when creation fails', async (
 	});
 
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	await page.keyboard.press('c');
 	await page.getByLabel('Title').fill('Rejected entry');
 	await page.getByRole('button', { name: 'Save' }).click();
@@ -1061,7 +1089,9 @@ test('saves entries scheduled more than a day in the past', async ({
 }) => {
 	const title = `Backdated event ${Date.now()}`;
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	await page.keyboard.press('c');
 	const dates = await page.evaluate(() => {
 		const start = new Date();
@@ -1104,9 +1134,9 @@ test('saves entries scheduled more than a day in the past', async ({
 
 test('persists calendar visibility and zoom preferences', async ({ page }) => {
 	await page.goto('/');
-	const tasks = page.getByRole('checkbox', { name: 'Calendar' });
+	const tasks = page.getByRole('button', { name: 'Calendar visibility' });
 	await expect(tasks).toBeVisible();
-	await tasks.uncheck();
+	await tasks.click();
 	await page.locator('.time-scroll').dispatchEvent('wheel', {
 		deltaY: 1000,
 		ctrlKey: true,
@@ -1117,8 +1147,8 @@ test('persists calendar visibility and zoom preferences', async ({ page }) => {
 
 	await page.reload();
 	await expect(
-		page.getByRole('checkbox', { name: 'Calendar' })
-	).not.toBeChecked();
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toHaveAttribute('aria-pressed', 'false');
 	await expect(grid).toHaveCSS('--px-per-min', '0.5');
 	await expect(page.locator('.hour-label')).toHaveCount(12);
 });
@@ -1127,7 +1157,9 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 	page
 }) => {
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	const allDayLabel = await page
 		.locator('.all-day-cell')
 		.first()
@@ -1184,7 +1216,9 @@ test('completes and deletes a task through the calendar', async ({ page }) => {
 
 	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
 	await page.goto('/');
-	await expect(page.getByRole('checkbox', { name: 'Calendar' })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
 	await page.keyboard.press('c');
 	await page.getByLabel('Title').fill(title);
 	await page.getByLabel('Type').selectOption('task');
@@ -1249,7 +1283,7 @@ test('dragging a later all-day occurrence to the timed grid converts all occurre
 	});
 	await page.goto('/');
 	await expect(
-		page.getByRole('checkbox', { name: 'Calendar', exact: true })
+		page.getByRole('button', { name: 'Calendar visibility', exact: true })
 	).toBeVisible();
 	const calendars = await (await page.request.get('/api/calendars')).json();
 	const calendar = calendars.calendars.find(
@@ -1360,7 +1394,7 @@ test('persists custom CalDAV weekdays, intervals and end conditions through the 
 	);
 	await page.goto('/');
 	await expect(
-		page.getByRole('checkbox', { name: 'Calendar', exact: true })
+		page.getByRole('button', { name: 'Calendar visibility', exact: true })
 	).toBeVisible();
 	await page.keyboard.press('c');
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
@@ -1477,7 +1511,7 @@ for (const kind of ['event', 'task'] as const) {
 		);
 		await page.goto('/');
 		await expect(
-			page.getByRole('checkbox', { name: 'Calendar', exact: true })
+			page.getByRole('button', { name: 'Calendar visibility', exact: true })
 		).toBeVisible();
 		await expect(
 			page.getByRole('button', { name: 'Planning session' })
@@ -1567,7 +1601,7 @@ for (const mode of ['week', 'three-day'] as const) {
 		const title = `Playwright drag ${Date.now()}`;
 		await page.goto('/');
 		await expect(
-			page.getByRole('checkbox', { name: 'Calendar' })
+			page.getByRole('button', { name: 'Calendar visibility' })
 		).toBeVisible();
 		if (mode === 'three-day') {
 			await page.getByLabel('Calendar view').selectOption(mode);
@@ -1667,7 +1701,7 @@ for (const kind of ['event', 'task'] as const) {
 		);
 		await page.goto('/');
 		await expect(
-			page.getByRole('checkbox', { name: 'Calendar', exact: true })
+			page.getByRole('button', { name: 'Calendar visibility', exact: true })
 		).toBeVisible();
 		await page.keyboard.press('c');
 		const editor = page.getByRole('complementary', { name: 'Entry editor' });
@@ -2058,8 +2092,8 @@ for (const theme of ['light', 'dark']) {
 		);
 		await page.goto('/');
 		await expect(
-			page.getByRole('checkbox', {
-				name: 'Read-only',
+			page.getByRole('button', {
+				name: 'Read-only visibility',
 				exact: true,
 				includeHidden: true
 			})

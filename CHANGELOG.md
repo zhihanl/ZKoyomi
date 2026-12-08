@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-08-overhaul-calendar-sidebar -->
+
+### overhaul-calendar-sidebar
+
+- Replace connection headings with a headingless ungrouped area followed by user-created, collapsible groups and an Add group button at the bottom of the sidebar.
+- Allow reordering groups and calendars and dragging calendars freely between groups and the ungrouped area, including across connections.
+- Replace visibility checkboxes with right-aligned eye controls revealed on hover or focus; use crossed-out eyes for hidden calendars and fully hidden groups, and fade hidden calendar names and dots.
+- Give group headers a bulk visibility control: hide all members when any is visible, otherwise show all. Collapsing a group does not change visibility.
+- Add a right-aligned group overflow button next to its eye control, opening a menu to the right with Rename and Delete; save group names app-wide without changing membership, ordering, visibility, or collapsed state.
+- Delete groups without deleting calendars: append their members to the headingless ungrouped area in their existing order, preserving calendar visibility and customisations.
+- Add a right-aligned calendar overflow button whose menu opens to its right, offering Rename and Change colour and showing the owning connection as non-interactive text.
+- Open a theme-matched swatch picker from Change colour, identify the selected colour, and apply selections throughout the app.
+- Share groups, membership, ordering, display names, and colour choices across ZKoyomi browsers without modifying providers; retain browser-local visibility and collapsed state.
+- Use the same organisation and customisation in Tasks while preserving calendar-link navigation and keeping grid-hidden calendars available in task views.
+
+[Archived proposal](openspec/changes/archive/2026-12-08-overhaul-calendar-sidebar/proposal.md)
+
 ## [0.4.0] - 2026-12-08
 
 <!-- openspec-archive: 2026-12-08-overhaul-source-settings -->

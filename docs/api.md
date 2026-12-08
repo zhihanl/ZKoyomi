@@ -54,6 +54,39 @@ the request. Stale revisions return 409. Mutations require the configured
 same-origin request and return updated safe source metadata and revision. No
 provider calendar or item is deleted.
 
+## Shared calendar presentation
+
+`GET /api/calendar-presentation` returns `{ revision, presentation }`, where
+`presentation` contains `version: 1`, ordered `ungrouped` calendar IDs, ordered
+`groups: [{ id, name, calendarIds }]`, and `overrides` keyed by calendar ID with
+optional `name` and semantic `colour`. Provider metadata is not modified.
+
+`POST /api/calendar-presentation` accepts `{ revision, calendarIds, mutation }`
+and returns the updated snapshot. `calendarIds` is the current discovered list;
+new IDs are appended to ungrouped and saved absent IDs are retained.
+Mutations are:
+
+- `{ type: "create-group", id, name }`
+- `{ type: "rename-group", id, name }`
+- `{ type: "delete-group", id }`
+- `{ type: "move-group", id, beforeId }`
+- `{ type: "move-calendar", id, groupId, beforeId }`
+- `{ type: "rename-calendar", id, name }`
+- `{ type: "colour-calendar", id, colour }`
+
+For `colour-calendar`, pass a palette token to override the colour, or `null`
+to restore the provider colour while preserving any custom name.
+
+Use `null` for an ungrouped `groupId` or end-of-list `beforeId`. Group IDs
+contain letters, digits, underscores, or hyphens. Colour tokens are `blue`,
+`teal`, `green`, `yellow`, `orange`, `red`, `pink`, or `purple`; clients resolve
+them against their effective light/dark theme. Deleting a group appends every
+saved member to ungrouped in member order, without deleting calendars.
+Names must be nonempty. Invalid actions return 400, stale revisions return
+409 with `conflict: true`, and persistence failures return 500.
+Mutations require the configured same-origin request. Grid visibility and
+group collapse are browser-local and are not part of this document.
+
 ## Recurrence and action scope
 
 Writable CalDAV events/tasks and Google events accept `recurrenceRule` on
