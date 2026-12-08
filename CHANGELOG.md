@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 <!-- openspec-archive: 2026-12-08-overhaul-source-settings -->
 
 ### overhaul-source-settings
