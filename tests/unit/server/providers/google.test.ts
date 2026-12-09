@@ -1582,6 +1582,93 @@ describe('Google Calendar adapter', () => {
 		expect(eventsList.mock.calls[2][0]).toMatchObject({ syncToken: 'sync-1' });
 	});
 
+	it('keeps instances whose recurring master is gone instead of failing the range', async () => {
+		const orphan = {
+			id: 'gone_20261207T090000Z',
+			recurringEventId: 'gone',
+			originalStartTime: { dateTime: '2026-12-07T09:00:00Z' },
+			summary: 'Orphaned instance',
+			start: { dateTime: '2026-12-07T09:00:00Z' },
+			end: { dateTime: '2026-12-07T10:00:00Z' },
+			organizer: { self: true }
+		};
+		const standalone = {
+			id: 'standalone',
+			summary: 'Standalone',
+			start: { dateTime: '2026-12-07T11:00:00Z' },
+			end: { dateTime: '2026-12-07T12:00:00Z' },
+			organizer: { self: true }
+		};
+		const get = vi.fn().mockRejectedValue({ code: 404 });
+		const mockedApi = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [{ id: 'primary', accessRole: 'writer' }] }
+				})
+			},
+			events: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [orphan, standalone], nextSyncToken: 'sync-1' }
+				}),
+				get
+			}
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => mockedApi);
+		const calendar = (await listGoogleCalendars(source))[0];
+		const items = await fetchGoogleItems(
+			source,
+			calendar,
+			'2026-12-07T00:00:00Z',
+			'2026-12-08T00:00:00Z'
+		);
+		expect(items.map((item) => item.title).sort()).toEqual([
+			'Orphaned instance',
+			'Standalone'
+		]);
+		const orphaned = items.find((item) => item.title === 'Orphaned instance')!;
+		expect(orphaned.recurrence?.seriesId).toBeDefined();
+		expect(orphaned.recurrenceRule).toBeNull();
+		expect(get).toHaveBeenCalledWith({
+			calendarId: 'primary',
+			eventId: 'gone'
+		});
+	});
+
+	it('still surfaces unexpected errors while loading a recurring master', async () => {
+		const instance = {
+			id: 'series_20261207T090000Z',
+			recurringEventId: 'series',
+			originalStartTime: { dateTime: '2026-12-07T09:00:00Z' },
+			summary: 'Instance',
+			start: { dateTime: '2026-12-07T09:00:00Z' },
+			end: { dateTime: '2026-12-07T10:00:00Z' },
+			organizer: { self: true }
+		};
+		const mockedApi = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [{ id: 'primary', accessRole: 'writer' }] }
+				})
+			},
+			events: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [instance], nextSyncToken: 'sync-1' }
+				}),
+				get: vi.fn().mockRejectedValue({ code: 500 })
+			}
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => mockedApi);
+		const calendar = (await listGoogleCalendars(source))[0];
+		await expect(
+			fetchGoogleItems(
+				source,
+				calendar,
+				'2026-12-07T00:00:00Z',
+				'2026-12-08T00:00:00Z'
+			)
+		).rejects.toMatchObject({ status: 502 });
+	});
+
 	it('moves an event to another calendar in the same source', async () => {
 		const current = {
 			id: 'move-me',

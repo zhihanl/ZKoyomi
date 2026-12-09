@@ -25,6 +25,12 @@
 		taskTitle?: string | null;
 	} = $props();
 
+	const viewLabels = {
+		day: 'Day',
+		'three-day': '3 days',
+		week: 'Week'
+	} as const;
+
 	function changeView(mode: string): void {
 		if (mode === 'week' || mode === 'three-day' || mode === 'day') {
 			onViewModeChange(mode);
@@ -111,19 +117,24 @@
 					<path d="m20 20-4-4" />
 				</svg>
 			</button>
-			<select
-				class="view-select"
-				class:view-day={viewMode === 'day'}
-				class:view-three-day={viewMode === 'three-day'}
-				class:view-week={viewMode === 'week'}
-				aria-label="Calendar view"
-				value={viewMode}
-				onchange={(event) => changeView(event.currentTarget.value)}
-			>
-				<option value="day">Day</option>
-				<option value="three-day">3 days</option>
-				<option value="week">Week</option>
-			</select>
+			<span class="view-select-wrap">
+				<span class="view-select-sizer" aria-hidden="true">
+					{viewLabels[viewMode]}
+				</span>
+				<select
+					class="view-select"
+					aria-label="Calendar view"
+					value={viewMode}
+					onchange={(event) => changeView(event.currentTarget.value)}
+				>
+					<option value="day">{viewLabels.day}</option>
+					<option value="three-day">{viewLabels['three-day']}</option>
+					<option value="week">{viewLabels.week}</option>
+				</select>
+				<span class="view-select-chevron">
+					{@render chevron('m6 9 6 6 6-6')}
+				</span>
+			</span>
 		{/if}
 		<button
 			class="settings-button"
@@ -246,22 +257,38 @@
 		font-size: 13px;
 	}
 
-	.view-select {
-		flex: 0 0 auto;
+	.view-select-wrap {
+		position: relative;
+		display: inline-grid;
 		height: 28px;
-		padding: 0 20px 0 9px;
+		flex: 0 0 auto;
 	}
 
-	.view-select.view-day {
-		width: 63px;
+	/* Mirrors the select's font and padding so the wrapper is sized by the current label. */
+	.view-select-sizer {
+		padding: 0 26px 0 9px;
+		font-size: 13px;
+		visibility: hidden;
+		white-space: nowrap;
 	}
 
-	.view-select.view-three-day {
-		width: 81px;
+	.view-select {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 28px;
+		padding: 0 26px 0 9px;
+		appearance: none;
 	}
 
-	.view-select.view-week {
-		width: 73px;
+	.view-select-chevron {
+		position: absolute;
+		top: 0;
+		right: 7px;
+		bottom: 0;
+		display: grid;
+		place-items: center;
+		pointer-events: none;
 	}
 
 	.settings-button,

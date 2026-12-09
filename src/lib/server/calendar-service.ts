@@ -40,6 +40,9 @@ import {
 	type ServerSource
 } from './sources.js';
 import type { ServerItemPatch } from './validation.js';
+import { createLogger, describeError, elapsed } from './log.js';
+
+const log = createLogger('Calendar');
 
 export interface CalendarListResponse {
 	sources: Source[];
@@ -88,14 +91,25 @@ export async function getSourceCalendars(
 
 async function loadCalendars(): Promise<CalendarListResponse> {
 	const generation = getSourceGeneration();
+	const startedAt = Date.now();
 	const sources = await getSources();
+	log.debug('Discovering calendars', {
+		sources: sources.map((source) => `${source.id}(${source.provider})`)
+	});
 	const calendars = (
 		await Promise.all(
 			sources.map(async (source) => {
 				const disabled = new Set(source.disabledCalendarIds ?? []);
-				return (await discoverCalendars(source)).filter(
+				const discovered = await discoverCalendars(source);
+				const enabled = discovered.filter(
 					(calendar) => !disabled.has(calendar.id)
 				);
+				log.debug('Discovered calendars', {
+					source: source.id,
+					total: discovered.length,
+					enabled: enabled.length
+				});
+				return enabled;
 			})
 		)
 	).flat();
@@ -105,6 +119,10 @@ async function loadCalendars(): Promise<CalendarListResponse> {
 			'Connections changed while loading calendars. Refresh and retry.',
 			true
 		);
+	log.debug('Calendar list ready', {
+		calendars: calendars.length,
+		duration: elapsed(startedAt)
+	});
 	return {
 		sources: sources.map(({ id, provider, name }) => ({ id, provider, name })),
 		calendars
@@ -149,9 +167,15 @@ export async function getItems(
 	}
 	const normalizedFrom = fromInstant.toString();
 	const normalizedTo = toInstant.toString();
+	const startedAt = Date.now();
 	const calendarList = await getCalendarList();
 	const sources = await getSources();
 	const calendars = calendarList.calendars;
+	log.debug('Loading items', {
+		from: normalizedFrom,
+		to: normalizedTo,
+		calendars: calendars.length
+	});
 	const results = await Promise.all(
 		calendars.map(async (calendar) => {
 			const source = sources.find(
@@ -162,11 +186,23 @@ export async function getItems(
 				source,
 				`${getSourceGeneration()}:${calendar.id}:${normalizedFrom}:${normalizedTo}`
 			);
-			return providerCache.get(cacheKey, () =>
-				source.provider === 'caldav'
-					? fetchCaldavItems(source, calendar, normalizedFrom, normalizedTo)
-					: fetchGoogleItems(source, calendar, normalizedFrom, normalizedTo)
-			);
+			try {
+				return await providerCache.get(cacheKey, () =>
+					source.provider === 'caldav'
+						? fetchCaldavItems(source, calendar, normalizedFrom, normalizedTo)
+						: fetchGoogleItems(source, calendar, normalizedFrom, normalizedTo)
+				);
+			} catch (error) {
+				log.error('Loading items failed', {
+					source: source.id,
+					provider: source.provider,
+					calendar: calendar.id,
+					from: normalizedFrom,
+					to: normalizedTo,
+					...describeError(error)
+				});
+				throw error;
+			}
 		})
 	);
 	if (generation !== getSourceGeneration())
@@ -175,7 +211,14 @@ export async function getItems(
 			'Connections changed while loading items. Refresh and retry.',
 			true
 		);
-	return results.flat();
+	const items = results.flat();
+	log.debug('Loaded items', {
+		from: normalizedFrom,
+		to: normalizedTo,
+		items: items.length,
+		duration: elapsed(startedAt)
+	});
+	return items;
 }
 
 export const SEARCH_RESULT_LIMIT = 50;
@@ -240,6 +283,11 @@ export async function searchItems(
 		getSources()
 	]);
 	const failedCalendars: string[] = [];
+	const startedAt = Date.now();
+	log.debug('Searching', {
+		queryLength: query.length,
+		calendars: calendars.length
+	});
 	const results = await Promise.all(
 		calendars.map(async (calendar) => {
 			const source = sources.find((entry) => entry.id === calendar.sourceId);
@@ -248,7 +296,13 @@ export async function searchItems(
 				return source.provider === 'caldav'
 					? await searchCaldavItems(source, calendar, query, nowValue)
 					: await searchGoogleItems(source, calendar, query, nowValue);
-			} catch {
+			} catch (error) {
+				log.warn('Search failed for a calendar; continuing without it', {
+					source: source.id,
+					provider: source.provider,
+					calendar: calendar.id,
+					...describeError(error)
+				});
 				failedCalendars.push(calendar.name);
 				return [];
 			}
@@ -271,6 +325,12 @@ export async function searchItems(
 			return true;
 		})
 		.sort(compareSearchResults);
+	log.debug('Search finished', {
+		matches: items.length,
+		returned: Math.min(items.length, limit),
+		failedCalendars: failedCalendars.length,
+		duration: elapsed(startedAt)
+	});
 	return {
 		items: items.slice(0, limit),
 		truncated: items.length > limit,
@@ -331,10 +391,12 @@ export async function getTasks(
 	const generation = getSourceGeneration();
 	const window = taskWindow(now);
 	const recent = now.subtract({ hours: RECENT_COMPLETED_DAYS * 24 });
+	const startedAt = Date.now();
 	const [{ calendars }, sources] = await Promise.all([
 		getCalendarList(),
 		getSources()
 	]);
+	log.debug('Loading tasks', { window: `${window.from}/${window.to}` });
 	const results = await Promise.all(
 		calendars.map((calendar) => {
 			const source = sources.find((entry) => entry.id === calendar.sourceId);
@@ -347,7 +409,7 @@ export async function getTasks(
 			'Connections changed while loading tasks. Refresh and retry.',
 			true
 		);
-	return results
+	const tasks = results
 		.flat()
 		.filter(
 			(item) =>
@@ -355,6 +417,11 @@ export async function getTasks(
 				Temporal.Instant.compare(completionKey(item), recent) >= 0 ||
 				inWindow(item, window)
 		);
+	log.debug('Loaded tasks', {
+		tasks: tasks.length,
+		duration: elapsed(startedAt)
+	});
+	return tasks;
 }
 
 export interface CompletedTaskQuery {
@@ -444,8 +511,9 @@ function notifyItemWrite(): void {
 	for (const listener of itemWriteListeners) {
 		try {
 			listener();
-		} catch {
+		} catch (error) {
 			// Listeners must not disturb the write that triggered them.
+			log.warn('Item write listener failed', describeError(error));
 		}
 	}
 }
@@ -455,6 +523,7 @@ export async function patchItem(
 	patch: ServerItemPatch
 ): Promise<CalendarItem> {
 	const source = await sourceForItem(id);
+	const startedAt = Date.now();
 	let targetCalendar: Calendar | undefined;
 	if (patch.calendarId) {
 		const target = await sourceForCalendarId(patch.calendarId);
@@ -469,10 +538,32 @@ export async function patchItem(
 		}
 		targetCalendar = target.calendar;
 	}
+	log.debug('Patching item', {
+		source: source.id,
+		provider: source.provider,
+		item: id,
+		fields: Object.keys(patch),
+		targetCalendar: targetCalendar?.id
+	});
 	try {
-		return source.provider === 'caldav'
-			? await patchCaldavItem(source, id, patch, targetCalendar)
-			: await patchGoogleItem(source, id, patch, targetCalendar);
+		const item =
+			source.provider === 'caldav'
+				? await patchCaldavItem(source, id, patch, targetCalendar)
+				: await patchGoogleItem(source, id, patch, targetCalendar);
+		log.info('Patched item', {
+			source: source.id,
+			item: id,
+			kind: item.kind,
+			duration: elapsed(startedAt)
+		});
+		return item;
+	} catch (error) {
+		log.warn('Patching item failed', {
+			source: source.id,
+			item: id,
+			...describeError(error)
+		});
+		throw error;
 	} finally {
 		providerCache.invalidate();
 		notifyItemWrite();
@@ -485,10 +576,29 @@ export async function deleteItem(
 	options: ItemDelete = {}
 ): Promise<void> {
 	const source = await sourceForItem(id);
+	const startedAt = Date.now();
+	log.debug('Deleting item', {
+		source: source.id,
+		provider: source.provider,
+		item: id,
+		scope: options.scope
+	});
 	try {
 		if (source.provider === 'caldav')
 			await deleteCaldavItem(source, id, etag, options);
 		else await deleteGoogleItem(source, id, etag, options);
+		log.info('Deleted item', {
+			source: source.id,
+			item: id,
+			duration: elapsed(startedAt)
+		});
+	} catch (error) {
+		log.warn('Deleting item failed', {
+			source: source.id,
+			item: id,
+			...describeError(error)
+		});
+		throw error;
 	} finally {
 		providerCache.invalidate();
 		notifyItemWrite();
@@ -500,13 +610,38 @@ export async function createItem(
 	draft: Partial<CalendarItem> & { title: string; kind: 'event' | 'task' }
 ): Promise<CalendarItem> {
 	const { source } = await sourceForCalendarId(calendarId);
-	const item =
-		source.provider === 'caldav'
-			? await createCaldavItem(source, calendarId, draft)
-			: await createGoogleItem(source, calendarId, draft);
-	providerCache.invalidate();
-	notifyItemWrite();
-	return item;
+	const startedAt = Date.now();
+	log.debug('Creating item', {
+		source: source.id,
+		provider: source.provider,
+		calendar: calendarId,
+		kind: draft.kind,
+		allDay: draft.allDay,
+		recurring: Boolean(draft.recurrenceRule)
+	});
+	try {
+		const item =
+			source.provider === 'caldav'
+				? await createCaldavItem(source, calendarId, draft)
+				: await createGoogleItem(source, calendarId, draft);
+		log.info('Created item', {
+			source: source.id,
+			calendar: calendarId,
+			item: item.id,
+			kind: item.kind,
+			duration: elapsed(startedAt)
+		});
+		providerCache.invalidate();
+		notifyItemWrite();
+		return item;
+	} catch (error) {
+		log.warn('Creating item failed', {
+			source: source.id,
+			calendar: calendarId,
+			...describeError(error)
+		});
+		throw error;
+	}
 }
 
 export function clearCalendarCachesForTests(): void {

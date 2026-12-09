@@ -4000,6 +4000,12 @@
 		overflow: auto;
 		overscroll-behavior: contain;
 		overscroll-behavior-y: none;
+		/* No visible scrollbar: a classic one would narrow the grid and misalign its columns from the fixed day headings. */
+		scrollbar-width: none;
+	}
+
+	.time-scroll::-webkit-scrollbar {
+		display: none;
 	}
 
 	.time-grid {

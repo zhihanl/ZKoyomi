@@ -216,8 +216,9 @@ describe('CalDAV calendar discovery', () => {
 		await expect(listCaldavCalendars(source)).rejects.toThrow(
 			'Unable to list CalDAV calendars for Discovery'
 		);
-		expect(errorLog).toHaveBeenCalledWith(
-			'[CalDAV] Calendar discovery failed for source discovery-unit: authentication rejected'
+		expect(errorLog).toHaveBeenCalledTimes(1);
+		expect(errorLog.mock.calls[0][0]).toMatch(
+			/^\d{4}-\d{2}-\d{2}T[\d:.]+Z ERROR \[CalDAV\] Calendar discovery failed source=discovery-unit reason="authentication rejected" duration=\d+ms$/
 		);
 		expect(JSON.stringify(errorLog.mock.calls)).not.toContain(
 			'private-password'
@@ -225,9 +226,13 @@ describe('CalDAV calendar discovery', () => {
 		expect(JSON.stringify(errorLog.mock.calls)).not.toContain('private-url');
 		await expect(listCaldavCalendars(source)).resolves.toEqual([]);
 		expect(login).toHaveBeenCalledTimes(2);
-		expect(log).toHaveBeenCalledWith(
-			'[CalDAV] Discovered 0 calendars for source discovery-unit'
-		);
+		expect(
+			log.mock.calls.some(([line]) =>
+				/ DEBUG \[CalDAV\] Discovered calendars source=discovery-unit calendars=0 duration=\d+ms$/.test(
+					String(line)
+				)
+			)
+		).toBe(true);
 	});
 
 	it('suppresses debug messages, but not errors, when log level is info', async () => {
@@ -240,8 +245,9 @@ describe('CalDAV calendar discovery', () => {
 
 		await expect(listCaldavCalendars(source)).rejects.toThrow();
 		expect(log).not.toHaveBeenCalled();
-		expect(errorLog).toHaveBeenCalledWith(
-			'[CalDAV] Calendar discovery failed for source discovery-unit: calendar home discovery failed'
+		expect(errorLog).toHaveBeenCalledTimes(1);
+		expect(errorLog.mock.calls[0][0]).toMatch(
+			/^\d{4}-\d{2}-\d{2}T[\d:.]+Z ERROR \[CalDAV\] Calendar discovery failed source=discovery-unit reason="calendar home discovery failed" duration=\d+ms$/
 		);
 	});
 });

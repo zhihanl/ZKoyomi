@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { calendar_v3 } from 'googleapis';
 import { providerCache } from '../cache.js';
 import { HttpError } from '../errors.js';
+import { createLogger, describeError } from '../log.js';
 import { fetchCaldavSyncSnapshot } from '../providers/caldav.js';
 import {
 	GOOGLE_SYNC_MARKERS,
@@ -184,6 +185,8 @@ export function resetTaskSyncRunnerForTests(): void {
 	reconciliations.clear();
 }
 
+const log = createLogger('TaskSync');
+
 export interface SyncRunOptions {
 	/** Reconcile against Google even if the CalDAV calendar is unchanged. */
 	full?: boolean;
@@ -210,8 +213,24 @@ async function mirrorConnection(
 	) {
 		// Nothing changed on the CalDAV side: Google was reconciled recently, so
 		// this run costs no Google requests.
+		log.debug('CalDAV tasks unchanged; skipping Google reconciliation', {
+			connection: connection.id,
+			objects: objects.length,
+			nextFullReconcileIn: `${Math.max(0, Math.round((previous.reconciledAt + reconcileMs - now) / 1000))}s`
+		});
 		return { issues: connection.state.issues, skipped: true };
 	}
+	log.debug('Reconciling with Google', {
+		connection: connection.id,
+		objects: objects.length,
+		reason: options.full
+			? 'full run requested'
+			: !previous
+				? 'first run'
+				: previous.fingerprint !== fingerprint
+					? 'CalDAV tasks changed'
+					: 'reconcile interval elapsed'
+	});
 	reconciliations.delete(connection.id);
 	const listed = await listGoogleSyncEvents(
 		googleSource,
@@ -239,10 +258,16 @@ async function mirrorConnection(
 	const ownedById = new Map(owned.map((entry) => [entry.id, entry]));
 	const desiredIds = new Set(plan.events.map((entry) => entry.id));
 	let changed = false;
+	const counts = { created: 0, updated: 0, deleted: 0, unchanged: 0 };
 	try {
 		for (const desired of plan.events) {
 			const current = ownedById.get(desired.id);
-			if (current && matches(current.event, desired)) continue;
+			if (current && matches(current.event, desired)) {
+				counts.unchanged += 1;
+				continue;
+			}
+			if (current) counts.updated += 1;
+			else counts.created += 1;
 			await writeGoogleSyncEvent(googleSource, connection.googleCalendarId, {
 				action: current ? 'update' : 'create',
 				id: desired.id,
@@ -267,12 +292,20 @@ async function mirrorConnection(
 				action: 'delete',
 				id: entry.id
 			});
+			counts.deleted += 1;
 			changed = true;
 		}
 	} finally {
 		if (changed) providerCache.invalidate();
 	}
 	reconciliations.set(connection.id, { fingerprint, reconciledAt: now });
+	log.info('Reconciled with Google', {
+		connection: connection.id,
+		owned: owned.length,
+		desired: plan.events.length,
+		...counts,
+		issues: plan.issues.reduce((sum, issue) => sum + issue.details.length, 0)
+	});
 	return { issues: plan.issues, skipped: false };
 }
 
@@ -294,19 +327,19 @@ function logIssueChanges(
 		)
 	);
 	const current = new Set<string>();
-	const label = `[Task sync] ${connection.taskCalendarId} → ${connection.googleCalendarId}`;
+	const label = `${connection.taskCalendarId} → ${connection.googleCalendarId}`;
 	for (const issue of issues) {
 		for (const detail of issue.details) {
 			current.add(key(issue.type, detail.taskId));
 			if (previous.has(key(issue.type, detail.taskId))) continue;
-			console.warn(
+			log.warn(
 				`${label}: ${ISSUE_LABELS[issue.type]}: ${detail.title ? `"${detail.title}" ` : ''}(${detail.taskId}) — ${detail.reason}`
 			);
 		}
 	}
 	const cleared = [...previous].filter((entry) => !current.has(entry)).length;
 	if (cleared)
-		console.info(`${label}: ${cleared} previously unsynced task(s) now sync`);
+		log.info(`${label}: ${cleared} previously unsynced task(s) now sync`);
 }
 
 export async function syncTaskConnection(
@@ -341,10 +374,10 @@ export async function syncTaskConnection(
 				(state) => ({ ...state, lastError: healthError(error) })
 			);
 		} catch (healthFailure) {
-			console.error(
-				`[Task sync] Could not save health state for connection ${connectionId}`,
-				healthFailure
-			);
+			log.error('Could not save health state', {
+				connection: connectionId,
+				...describeError(healthFailure)
+			});
 		}
 		throw error;
 	}

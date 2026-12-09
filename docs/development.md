@@ -28,6 +28,18 @@ configure those collections explicitly. An existing `data/sources.json`
 remains authoritative and must be updated separately if you want to use the
 new collection. See [calendar source configuration](./calendar-sources.md).
 
+## Logging
+
+Server code logs through `createLogger(scope)` from `src/lib/server/log.ts`
+rather than `console` directly. Each line is emitted as
+`<ISO timestamp> <LEVEL> [<Scope>] <message> key=value …`, and `LOG_LEVEL`
+(`debug` by default) filters it; see [self-hosting](./self-hosting.md#logging)
+for the levels and subsystems. Pass structured values as the `details` object
+instead of interpolating them into the message, use `describeError(error)` for
+error details and `elapsed(startedAt)` for durations, and never log
+credentials or tokens: identify connections by their IDs and reduce provider
+failures to a sanitized reason or status code.
+
 ## Testing and formatting
 
 Run checks in Docker:

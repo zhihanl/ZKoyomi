@@ -18,6 +18,7 @@ import { decodeItemId } from '../../calendar/identity.js';
 import { detachesOccurrence } from '../../calendar/recurrence.js';
 import { MAX_REMINDER_MINUTES } from '../../calendar/reminders.js';
 import { HttpError, providerHttpError } from '../errors.js';
+import { createLogger, elapsed } from '../log.js';
 import {
 	parseCalendarObject,
 	parseSearchObject,
@@ -110,6 +111,7 @@ function supportedComponents(calendar: DAVCalendar): {
 }
 
 function discoveryFailureReason(error: unknown): string {
+	if (error instanceof HttpError) return error.message;
 	if (!(error instanceof Error)) return 'unknown error';
 	if (error.message.startsWith('Invalid credentials:'))
 		return 'authentication rejected';
@@ -136,10 +138,35 @@ function discoveryFailureReason(error: unknown): string {
 	return 'provider or network error';
 }
 
+const log = createLogger('CalDAV');
+
+/** Logs a sanitized failure and converts unknown errors into a safe 502. */
+function failRequest(
+	operation: string,
+	source: ServerSource,
+	error: unknown,
+	details: Record<string, unknown> = {}
+): never {
+	log.error(`${operation} failed`, {
+		source: source.id,
+		...details,
+		reason: discoveryFailureReason(error)
+	});
+	if (error instanceof HttpError) throw error;
+	throw new HttpError(502, `${operation} failed for ${source.name}`);
+}
+
 async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
 	currentGeneration();
 	let handlePromise = handles.get(source.id);
 	if (!handlePromise) {
+		const startedAt = Date.now();
+		log.debug('Connecting', {
+			source: source.id,
+			authMethod:
+				source.authMethod ?? (source.accessToken ? 'Bearer' : 'Basic'),
+			configuredCalendars: source.calendars?.length ?? 'discover'
+		});
 		handlePromise = (async () => {
 			const client = new DAVClient({
 				serverUrl: source.url!,
@@ -196,9 +223,22 @@ async function loadHandle(source: ServerSource): Promise<CaldavHandle> {
 			return { client, calendars };
 		})();
 		handles.set(source.id, handlePromise);
-		handlePromise.catch(() => {
-			if (handles.get(source.id) === handlePromise) handles.delete(source.id);
-		});
+		handlePromise.then(
+			(handle) =>
+				log.debug('Connected', {
+					source: source.id,
+					calendars: handle.calendars.length,
+					duration: elapsed(startedAt)
+				}),
+			(error: unknown) => {
+				log.warn('Connecting failed', {
+					source: source.id,
+					reason: discoveryFailureReason(error),
+					duration: elapsed(startedAt)
+				});
+				if (handles.get(source.id) === handlePromise) handles.delete(source.id);
+			}
+		);
 	}
 	return handlePromise;
 }
@@ -284,20 +324,22 @@ async function listSourceCalendars(source: ServerSource): Promise<Calendar[]> {
 export async function listCaldavCalendars(
 	source: ServerSource
 ): Promise<Calendar[]> {
-	const debug = (process.env.LOG_LEVEL ?? 'debug') === 'debug';
-	if (debug)
-		console.debug(`[CalDAV] Discovering calendars for source ${source.id}`);
+	const startedAt = Date.now();
+	log.debug('Discovering calendars', { source: source.id });
 	try {
 		const calendars = await listSourceCalendars(source);
-		if (debug)
-			console.debug(
-				`[CalDAV] Discovered ${calendars.length} calendars for source ${source.id}`
-			);
+		log.debug('Discovered calendars', {
+			source: source.id,
+			calendars: calendars.length,
+			duration: elapsed(startedAt)
+		});
 		return calendars;
 	} catch (error) {
-		console.error(
-			`[CalDAV] Calendar discovery failed for source ${source.id}: ${discoveryFailureReason(error)}`
-		);
+		log.error('Calendar discovery failed', {
+			source: source.id,
+			reason: discoveryFailureReason(error),
+			duration: elapsed(startedAt)
+		});
 		throw new HttpError(
 			502,
 			`Unable to list CalDAV calendars for ${source.name}`
@@ -309,6 +351,11 @@ export async function testCaldavConnection(
 	source: ServerSource
 ): Promise<void> {
 	const signal = AbortSignal.timeout(15_000);
+	const startedAt = Date.now();
+	log.debug('Testing connection', {
+		source: source.id,
+		authMethod: source.authMethod ?? 'Basic'
+	});
 	const client = new DAVClient({
 		serverUrl: source.url!,
 		credentials: {
@@ -338,7 +385,17 @@ export async function testCaldavConnection(
 			if (!response.length || response.some((entry) => entry.status >= 400))
 				throw new HttpError(502, 'CalDAV discovery failed');
 		}
-	} catch {
+		log.info('Connection test passed', {
+			source: source.id,
+			calendars: calendars.length,
+			duration: elapsed(startedAt)
+		});
+	} catch (error) {
+		log.warn('Connection test failed', {
+			source: source.id,
+			reason: discoveryFailureReason(error),
+			duration: elapsed(startedAt)
+		});
 		throw new HttpError(
 			502,
 			'CalDAV connection test failed. Check the URL, authentication, and server availability.'
@@ -368,67 +425,91 @@ export async function fetchCaldavItems(
 	to: string
 ): Promise<CalendarItem[]> {
 	const startedAt = currentGeneration();
-	const { handle, actual, version } = await calendarVersion(source, calendar);
-	const cacheKey = `${calendar.id}:${from}:${to}`;
-	const cached = caldavRangeCache.get(cacheKey);
-	if (cached?.version === version) return cached.items;
-	const timeRange = { start: caldavTime(from), end: caldavTime(to) };
-	const componentNames = [
-		...(calendar.supports.events ? ['VEVENT'] : []),
-		...(calendar.supports.tasks ? ['VTODO'] : [])
-	];
-	const responses = await Promise.all(
-		componentNames.map((component) =>
-			handle.client.fetchCalendarObjects({
-				calendar: actual,
-				filters: [
-					{
-						'comp-filter': {
-							_attributes: { name: 'VCALENDAR' },
+	const startedMs = Date.now();
+	const details = { source: source.id, calendar: calendar.id, from, to };
+	try {
+		const { handle, actual, version } = await calendarVersion(source, calendar);
+		const cacheKey = `${calendar.id}:${from}:${to}`;
+		const cached = caldavRangeCache.get(cacheKey);
+		if (cached?.version === version) {
+			log.debug('Range unchanged on server; reusing parsed items', {
+				...details,
+				items: cached.items.length
+			});
+			return cached.items;
+		}
+		const timeRange = { start: caldavTime(from), end: caldavTime(to) };
+		const componentNames = [
+			...(calendar.supports.events ? ['VEVENT'] : []),
+			...(calendar.supports.tasks ? ['VTODO'] : [])
+		];
+		log.debug('Fetching range', { ...details, components: componentNames });
+		const responses = await Promise.all(
+			componentNames.map((component) =>
+				handle.client.fetchCalendarObjects({
+					calendar: actual,
+					filters: [
+						{
 							'comp-filter': {
-								_attributes: { name: component },
-								'time-range': {
-									_attributes: {
-										start: timeRange.start
-											.replaceAll('-', '')
-											.replaceAll(':', '')
-											.replace(/\.\d{3}Z$/, 'Z'),
-										end: timeRange.end
-											.replaceAll('-', '')
-											.replaceAll(':', '')
-											.replace(/\.\d{3}Z$/, 'Z')
+								_attributes: { name: 'VCALENDAR' },
+								'comp-filter': {
+									_attributes: { name: component },
+									'time-range': {
+										_attributes: {
+											start: timeRange.start
+												.replaceAll('-', '')
+												.replaceAll(':', '')
+												.replace(/\.\d{3}Z$/, 'Z'),
+											end: timeRange.end
+												.replaceAll('-', '')
+												.replaceAll(':', '')
+												.replace(/\.\d{3}Z$/, 'Z')
+										}
 									}
 								}
 							}
 						}
-					}
-				],
-				timeRange,
-				expand: false
-			})
-		)
-	);
-	const objects = [
-		...new Map(
-			responses.flat().map((object) => [object.url, object] as const)
-		).values()
-	];
-	const items = objects.flatMap((object) =>
-		object.data
-			? parseCalendarObject(
-					String(object.data),
-					calendar,
-					source,
-					object.url,
-					object.etag ?? null,
-					from,
-					to
-				)
-			: []
-	);
-	if (startedAt === currentGeneration())
-		caldavRangeCache.set(cacheKey, { version, items });
-	return items;
+					],
+					timeRange,
+					expand: false
+				})
+			)
+		);
+		const objects = [
+			...new Map(
+				responses.flat().map((object) => [object.url, object] as const)
+			).values()
+		];
+		const items = objects.flatMap((object) =>
+			object.data
+				? parseCalendarObject(
+						String(object.data),
+						calendar,
+						source,
+						object.url,
+						object.etag ?? null,
+						from,
+						to
+					)
+				: []
+		);
+		if (startedAt === currentGeneration())
+			caldavRangeCache.set(cacheKey, { version, items });
+		log.debug('Fetched range', {
+			...details,
+			objects: objects.length,
+			items: items.length,
+			duration: elapsed(startedMs)
+		});
+		return items;
+	} catch (error) {
+		failRequest('Fetching items', source, error, {
+			calendar: calendar.id,
+			from,
+			to,
+			duration: elapsed(startedMs)
+		});
+	}
 }
 
 /**
@@ -530,37 +611,62 @@ export async function fetchCaldavTasks(
 ): Promise<CalendarItem[]> {
 	if (!calendar.supports.tasks) return [];
 	const startedAt = currentGeneration();
-	const { handle, actual, version } = await calendarVersion(source, calendar);
+	const startedMs = Date.now();
 	const windowKey = `${window.from}/${window.to}`;
-	const cached = caldavTaskCache.get(calendar.id);
-	if (cached?.version === version && cached.window === windowKey)
-		return cached.items;
-	const objects = await handle.client.fetchCalendarObjects({
-		calendar: actual,
-		filters: [
-			{
-				'comp-filter': {
-					_attributes: { name: 'VCALENDAR' },
-					'comp-filter': { _attributes: { name: 'VTODO' } }
+	const details = {
+		source: source.id,
+		calendar: calendar.id,
+		window: windowKey
+	};
+	try {
+		const { handle, actual, version } = await calendarVersion(source, calendar);
+		const cached = caldavTaskCache.get(calendar.id);
+		if (cached?.version === version && cached.window === windowKey) {
+			log.debug('Tasks unchanged on server; reusing parsed items', {
+				...details,
+				items: cached.items.length
+			});
+			return cached.items;
+		}
+		log.debug('Fetching tasks', details);
+		const objects = await handle.client.fetchCalendarObjects({
+			calendar: actual,
+			filters: [
+				{
+					'comp-filter': {
+						_attributes: { name: 'VCALENDAR' },
+						'comp-filter': { _attributes: { name: 'VTODO' } }
+					}
 				}
-			}
-		]
-	});
-	const items = objects.flatMap((object) =>
-		object.data
-			? parseTaskObject(
-					String(object.data),
-					calendar,
-					source,
-					object.url,
-					object.etag ?? null,
-					window
-				)
-			: []
-	);
-	if (startedAt === currentGeneration())
-		caldavTaskCache.set(calendar.id, { version, window: windowKey, items });
-	return items;
+			]
+		});
+		const items = objects.flatMap((object) =>
+			object.data
+				? parseTaskObject(
+						String(object.data),
+						calendar,
+						source,
+						object.url,
+						object.etag ?? null,
+						window
+					)
+				: []
+		);
+		if (startedAt === currentGeneration())
+			caldavTaskCache.set(calendar.id, { version, window: windowKey, items });
+		log.debug('Fetched tasks', {
+			...details,
+			objects: objects.length,
+			items: items.length,
+			duration: elapsed(startedMs)
+		});
+		return items;
+	} catch (error) {
+		failRequest('Fetching tasks', source, error, {
+			calendar: calendar.id,
+			duration: elapsed(startedMs)
+		});
+	}
 }
 
 export async function fetchCaldavSyncSnapshot(
@@ -707,6 +813,11 @@ export async function fetchCaldavSyncSnapshot(
 		return objects;
 	} catch (error) {
 		if (error instanceof HttpError) throw error;
+		log.error('Loading sync snapshot failed', {
+			source: source.id,
+			calendar: calendarId,
+			reason: discoveryFailureReason(error)
+		});
 		throw new HttpError(502, 'Unable to load CalDAV sync data');
 	}
 }

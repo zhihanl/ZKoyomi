@@ -73,9 +73,7 @@ export const POST: RequestHandler = async ({ request }) => {
 			const created = saved.configuration.connections.at(-1);
 			if (!created) throw new HttpError(500, 'Sync connection was not saved');
 			void runTaskSync(created.id).catch(() => {
-				console.error(
-					`[Task sync] Connection ${created.id} initial sync failed; see health state in Settings`
-				);
+				// Already logged by runTaskSync; the health state is shown in Settings.
 			});
 			return Response.json(payload(saved), {
 				headers: { 'Cache-Control': 'no-store' }

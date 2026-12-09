@@ -1,6 +1,7 @@
 import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import { google } from 'googleapis';
 import { HttpError } from './errors.js';
+import { createLogger, describeError, elapsed } from './log.js';
 import { appOrigin } from './settings-origin.js';
 import { sourceRepository } from './source-repository.js';
 import type { ServerSource } from './sources.js';
@@ -16,6 +17,8 @@ const pending = new Map<
 	}
 >();
 export const googleCallbackPath = '/api/sources/google/callback';
+
+const log = createLogger('Google:auth');
 
 export function googleEnabled(): boolean {
 	return Boolean(
@@ -96,6 +99,11 @@ export async function beginGoogleAuthorization(
 		})
 	);
 	authorization.searchParams.set('code_challenge_method', 'S256');
+	log.info('Started Google authorization', {
+		reconnect: Boolean(sourceId),
+		source: sourceId,
+		pending: pending.size
+	});
 	return authorization.toString();
 }
 
@@ -111,14 +119,25 @@ export async function finishGoogleAuthorization(
 		attempt.browser !== browser ||
 		attempt.expires < Date.now()
 	) {
+		log.warn('Google authorization callback rejected', {
+			reason: !attempt
+				? 'unknown state'
+				: !browser || attempt.browser !== browser
+					? 'browser mismatch'
+					: 'expired'
+		});
 		throw new HttpError(
 			400,
 			'Google authorization expired or could not be verified. Start sign-in again.'
 		);
 	}
 	pending.delete(state!);
-	if (url.searchParams.has('error'))
+	if (url.searchParams.has('error')) {
+		log.info('Google sign-in cancelled by user', {
+			error: url.searchParams.get('error')
+		});
 		return 'Google sign-in was cancelled. Connections are unchanged.';
+	}
 	const code = url.searchParams.get('code');
 	if (!code)
 		throw new HttpError(400, 'Google authorization did not return a code');
@@ -138,7 +157,11 @@ export async function finishGoogleAuthorization(
 			code,
 			codeVerifier: attempt.verifier
 		}));
-	} catch {
+	} catch (error) {
+		log.error(
+			'Google authorization code exchange failed',
+			describeError(error)
+		);
 		throw new HttpError(
 			502,
 			'Google authorization exchange failed. Connections are unchanged.'
@@ -165,6 +188,11 @@ export async function finishGoogleAuthorization(
 				)
 			: [...sources, connection]
 	);
+	log.info('Google connection authorized', {
+		source: connection.id,
+		reconnect: Boolean(existing),
+		refreshTokenGranted: Boolean(tokens.refresh_token)
+	});
 	return 'Google Calendar connected successfully.';
 }
 
@@ -182,6 +210,13 @@ export async function googleSession(source: ServerSource) {
 	let updates: Parameters<typeof sourceRepository.updateTokens>[1] = {};
 	let saving: Promise<void> = Promise.resolve();
 	auth.on('tokens', (tokens) => {
+		log.debug('Received refreshed Google tokens', {
+			source: source.id,
+			expiresAt: tokens.expiry_date
+				? new Date(tokens.expiry_date).toISOString()
+				: undefined,
+			refreshTokenRotated: Boolean(tokens.refresh_token)
+		});
 		updates = { ...updates, ...tokens };
 	});
 	function flush(): Promise<void> {
@@ -194,10 +229,20 @@ export async function googleSession(source: ServerSource) {
 		saving = result;
 		return result;
 	}
+	const startedAt = Date.now();
 	try {
 		await auth.getAccessToken();
 		await flush();
+		log.debug('Google session ready', {
+			source: source.id,
+			duration: elapsed(startedAt)
+		});
 	} catch (error) {
+		log.error('Google access token could not be obtained', {
+			source: source.id,
+			duration: elapsed(startedAt),
+			...describeError(error)
+		});
 		if (error instanceof HttpError) throw error;
 		throw new HttpError(
 			502,

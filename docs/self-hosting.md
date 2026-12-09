@@ -37,17 +37,39 @@ docker compose up -d
 docker compose logs -f app
 ```
 
-CalDAV discovery debug messages and errors are written to container logs in
-production. They include the source ID and a sanitized failure category, not
-credentials or provider URLs. Set `LOG_LEVEL=info` in `.env` to suppress debug
-messages; errors remain enabled. Recreate the container after changing it.
-
 Configure your reverse proxy to forward to `http://127.0.0.1:3000`. The upstream
 port is bound to localhost and must not be exposed publicly. Open your public
 URL and add your existing CalDAV server under **Settings -> Sources**, or sign
 in with Google. The example does not run a CalDAV server. CalDAV URLs must be
 reachable from inside the app container; `localhost` there means the container
 itself, not the Docker host.
+
+## Logging
+
+The server writes one line per event to the container log, each prefixed with
+an ISO timestamp, the level, and the subsystem, followed by `key=value` details:
+
+```text
+2026-12-09T20:25:10.633Z DEBUG [HTTP] → GET /api/items?from=2026-12-07T00%3A00%3A00Z&to=2026-12-14T00%3A00%3A00Z route=/api/items
+2026-12-09T20:25:10.723Z DEBUG [CalDAV] Fetched range source=radicale-dev calendar=caldav:… from=2026-12-07T00:00:00Z to=2026-12-14T00:00:00Z objects=34 items=40 duration=90ms
+2026-12-09T20:25:10.723Z DEBUG [HTTP] ← GET /api/items?… status=200 duration=92ms
+2026-12-09T20:25:10.767Z WARN  [HTTP] ← GET /api/items?from=bad status=400 duration=0ms
+2026-12-09T20:26:02.104Z ERROR [Google] Fetching events failed source=… calendar=… from=… to=… pages=1 duration=312ms error="Not Found" code=404
+```
+
+Subsystems include `HTTP` (every API request and its status), `API` (rejected
+and unexpected errors), `Calendar` (item, task, and search loads), `Cache`,
+`CalDAV`, `Google` and `Google:auth` (provider calls, sync-token fallbacks,
+token refreshes), `Sources` (connection changes), `TaskSync` (each run and what
+it reconciled), and `Reminders` (device registrations, scans, deliveries).
+
+Set `LOG_LEVEL` in `.env` to `debug` (default), `info`, `warn`, or `error` and
+recreate the container. `debug` traces every request and provider call with
+timings; `info` keeps lifecycle events, writes, and sync summaries; `warn` and
+`error` keep only problems. Log lines never contain credentials or tokens:
+CalDAV failures are reduced to a sanitized reason, OAuth callback parameters
+are masked, and connections are identified by their IDs. Calendars and items
+appear as the same opaque identifiers the browser uses in API URLs.
 
 ## Persistence and upgrades
 

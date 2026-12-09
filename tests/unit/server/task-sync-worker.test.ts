@@ -99,8 +99,9 @@ describe('task sync worker', () => {
 		startTaskSyncWorker();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(mocks.sync.mock.calls.map(([id]) => id)).toEqual(['one', 'two']);
-		expect(log).toHaveBeenCalledWith(
-			'[Task sync] Connection one failed; see health state in Settings'
+		expect(log).toHaveBeenCalledTimes(1);
+		expect(log.mock.calls[0][0]).toMatch(
+			/^\d{4}-\d{2}-\d{2}T[\d:.]+Z ERROR \[TaskSync\] Run failed connection=one duration=\d+ms error="provider unavailable"$/
 		);
 
 		await vi.advanceTimersByTimeAsync(60_000);

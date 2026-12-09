@@ -21,6 +21,7 @@ import type {
 	ItemDelete
 } from '../../calendar/types.js';
 import { HttpError, providerHttpError } from '../errors.js';
+import { createLogger, describeError, elapsed } from '../log.js';
 import { getSourceGeneration, type ServerSource } from '../sources.js';
 import type { ServerItemPatch } from '../validation.js';
 import {
@@ -155,10 +156,14 @@ const googleCapabilities: CalendarCapabilities = {
 	participantNotifications: 'controllable'
 };
 
+const log = createLogger('Google');
+
 export async function listGoogleCalendars(
 	source: ServerSource
 ): Promise<NormalizedCalendar[]> {
 	const startedAt = currentGeneration();
+	const startedMs = Date.now();
+	log.debug('Listing calendars', { source: source.id });
 	const session = await openSession(source);
 	try {
 		const entries: calendar_v3.Schema$CalendarListEntry[] = [];
@@ -172,6 +177,11 @@ export async function listGoogleCalendars(
 				throw new HttpError(502, 'Google calendar listing repeated a page');
 			if (pageToken) tokens.add(pageToken);
 		} while (pageToken);
+		log.debug('Listed calendars', {
+			source: source.id,
+			calendars: entries.length,
+			duration: elapsed(startedMs)
+		});
 		return entries.map((entry) => {
 			const googleId = entry.id ?? '';
 			const id = stableId(source.id, googleId);
@@ -200,6 +210,11 @@ export async function listGoogleCalendars(
 			return calendar;
 		});
 	} catch (error) {
+		log.error('Listing calendars failed', {
+			source: source.id,
+			duration: elapsed(startedMs),
+			...describeError(error)
+		});
 		if (error instanceof HttpError) throw error;
 		const credentialError = googleCredentialError(error);
 		if (credentialError) throw credentialError;
@@ -280,6 +295,7 @@ export async function listGoogleSyncEvents(
 	if (!calendarRefs.has(calendarId)) await listGoogleCalendars(source);
 	const googleId = googleSyncCalendarIdentity(source, calendarId);
 	const session = await openSession(source);
+	const startedMs = Date.now();
 	try {
 		const events: GoogleEvent[] = [];
 		const ids = new Set<string>();
@@ -315,8 +331,21 @@ export async function listGoogleSyncEvents(
 				'Connections changed while loading Google sync data. Retry.',
 				true
 			);
+		log.debug('Listed mirrored task events', {
+			source: source.id,
+			calendar: calendarId,
+			events: events.length,
+			pages: pageTokens.size + 1,
+			duration: elapsed(startedMs)
+		});
 		return events;
 	} catch (error) {
+		log.error('Listing mirrored task events failed', {
+			source: source.id,
+			calendar: calendarId,
+			duration: elapsed(startedMs),
+			...describeError(error)
+		});
 		if (error instanceof HttpError) throw error;
 		const credentialError = googleCredentialError(error);
 		if (credentialError) throw credentialError;
@@ -442,7 +471,20 @@ export async function writeGoogleSyncEvent(
 			}
 		}
 		forgetSyncStates(calendarId);
+		log.debug('Wrote mirrored task event', {
+			source: source.id,
+			calendar: calendarId,
+			action: write.action,
+			event: write.id
+		});
 	} catch (error) {
+		log.error('Writing mirrored task event failed', {
+			source: source.id,
+			calendar: calendarId,
+			action: write.action,
+			event: write.id,
+			...describeError(error)
+		});
 		if (error instanceof HttpError) throw error;
 		const credentialError = googleCredentialError(error);
 		if (credentialError) throw credentialError;
@@ -596,7 +638,11 @@ export async function fetchGoogleItems(
 	if (!current) throw new HttpError(404, 'Google calendar not found');
 	const session = await openSession(source);
 	const api = session.api;
-	const masters = new Map<string, Promise<GoogleEvent>>();
+	const startedMs = Date.now();
+	const details = { source: source.id, calendar: calendar.id, from, to };
+	let pages = 0;
+	let orphanedMasters = 0;
+	const masters = new Map<string, Promise<GoogleEvent | undefined>>();
 	async function mapWithMaster(
 		event: GoogleEvent
 	): Promise<CalendarItem | null> {
@@ -609,7 +655,28 @@ export async function fetchGoogleItems(
 						calendarId: current!.googleId,
 						eventId: event.recurringEventId
 					})
-					.then((response) => response.data);
+					.then(
+						(response) => response.data,
+						(error: unknown) => {
+							// Google can still expand instances whose master was removed
+							// (e.g. historical "this and following" splits); map those
+							// standalone rather than failing the whole range.
+							const status = errorStatus(error);
+							if (status === 404 || status === 410) {
+								orphanedMasters += 1;
+								log.debug(
+									'Recurring master is gone; mapping instance standalone',
+									{
+										...details,
+										master: event.recurringEventId,
+										status
+									}
+								);
+								return undefined;
+							}
+							throw error;
+						}
+					);
 				masters.set(event.recurringEventId, pending);
 			}
 			master = await pending;
@@ -622,6 +689,7 @@ export async function fetchGoogleItems(
 		let state = cached
 			? { token: cached.token, events: new Map(cached.events) }
 			: undefined;
+		let mode: 'incremental' | 'full' = state ? 'incremental' : 'full';
 		if (state) {
 			try {
 				const { items, nextSyncToken } = await listEventPages({
@@ -637,15 +705,26 @@ export async function fetchGoogleItems(
 					else state.events.set(event.id, event);
 				}
 				if (nextSyncToken) state.token = nextSyncToken;
+				log.debug('Incremental sync applied', {
+					...details,
+					changes: items.length,
+					known: state.events.size
+				});
 			} catch (error) {
 				if (![400, 410].includes((error as { code?: number }).code ?? 0)) {
 					throw error;
 				}
+				log.info('Sync token rejected; falling back to a full fetch', {
+					...details,
+					status: (error as { code?: number }).code
+				});
 				if (startedAt === currentGeneration()) syncStates.delete(stateKey);
 				state = undefined;
+				mode = 'full';
 			}
 		}
 		if (!state) {
+			log.debug('Fetching range', { ...details, mode });
 			const { items, nextSyncToken } = await listEventPages({
 				calendarId: current.googleId,
 				singleEvents: true,
@@ -668,16 +747,28 @@ export async function fetchGoogleItems(
 				rememberSyncState(stateKey, state);
 			else state = undefined;
 			if (!state) {
-				return (await Promise.all(items.map(mapWithMaster))).filter(
+				const mapped = (await Promise.all(items.map(mapWithMaster))).filter(
 					(item): item is CalendarItem => item !== null
 				);
+				finish(mode, items.length, mapped.length, false);
+				return mapped;
 			}
 		}
 		if (startedAt === currentGeneration()) rememberSyncState(stateKey, state);
-		return (await Promise.all([...state.events.values()].map(mapWithMaster)))
+		const mapped = (
+			await Promise.all([...state.events.values()].map(mapWithMaster))
+		)
 			.filter((item): item is CalendarItem => item !== null)
 			.filter((item) => itemOverlapsRange(item, from, to));
+		finish(mode, state.events.size, mapped.length, true);
+		return mapped;
 	} catch (error) {
+		log.error('Fetching events failed', {
+			...details,
+			pages,
+			duration: elapsed(startedMs),
+			...describeError(error)
+		});
 		if (error instanceof HttpError) throw error;
 		const credentialError = googleCredentialError(error);
 		if (credentialError) throw credentialError;
@@ -686,6 +777,25 @@ export async function fetchGoogleItems(
 		throw new HttpError(502, 'Unable to fetch Google events');
 	} finally {
 		await session.flush();
+	}
+
+	function finish(
+		mode: 'incremental' | 'full',
+		events: number,
+		items: number,
+		syncTokenStored: boolean
+	): void {
+		log.debug('Fetched events', {
+			...details,
+			mode,
+			pages,
+			events,
+			items,
+			masters: masters.size,
+			orphanedMasters: orphanedMasters || undefined,
+			syncTokenStored,
+			duration: elapsed(startedMs)
+		});
 	}
 
 	/** Follows `nextPageToken`; Google only returns `nextSyncToken` on the last page. */
@@ -698,6 +808,7 @@ export async function fetchGoogleItems(
 		let nextSyncToken: string | null;
 		do {
 			const response = await api.events.list({ ...params, pageToken });
+			pages += 1;
 			items.push(...(response.data.items ?? []));
 			nextSyncToken = response.data.nextSyncToken ?? null;
 			pageToken = response.data.nextPageToken ?? undefined;

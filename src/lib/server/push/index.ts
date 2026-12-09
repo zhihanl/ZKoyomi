@@ -4,10 +4,13 @@ import { deliveryLedger } from './deliveries.js';
 import { vapidKeyRepository } from './keys.js';
 import { pushSubscriptionRepository } from './subscriptions.js';
 import { HttpError } from '../errors.js';
+import { createLogger, describeError } from '../log.js';
 import { PushDeliveryError, createWebPushTransport } from './transport.js';
 import { createReminderWorker, type ReminderWorker } from './worker.js';
 
 const transport = createWebPushTransport(() => vapidKeyRepository.load());
+
+const log = createLogger('Reminders');
 
 let worker: ReminderWorker | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -66,6 +69,7 @@ export async function sendTestNotification(endpoint: string): Promise<void> {
 	})
 		.format(new Date())
 		.replace(/\u202f/g, ' ');
+	const host = new URL(endpoint).host;
 	try {
 		await transport(device, {
 			title: 'Test reminder',
@@ -73,7 +77,9 @@ export async function sendTestNotification(endpoint: string): Promise<void> {
 			url: '/',
 			tag: `test|${Date.now()}`
 		});
+		log.info('Sent test notification', { host });
 	} catch (error) {
+		log.warn('Test notification failed', { host, ...describeError(error) });
 		if (error instanceof PushDeliveryError && error.expired) {
 			await pushSubscriptionRepository.remove(endpoint);
 			throw new HttpError(

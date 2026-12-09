@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { Temporal } from 'temporal-polyfill';
 import { parseAllDayReminderTime } from '../../calendar/reminders.js';
 import { HttpError } from '../errors.js';
+import { createLogger } from '../log.js';
 import { createJsonStore } from './json-store.js';
 
 export interface PushSubscriptionRecord {
@@ -104,6 +105,8 @@ function validateFile(value: unknown): SubscriptionFile {
 	return { version: 1, subscriptions };
 }
 
+const log = createLogger('Reminders');
+
 export function createPushSubscriptionRepository(
 	file = resolve(process.cwd(), 'data/push-subscriptions.json'),
 	now: () => Date = () => new Date()
@@ -147,6 +150,12 @@ export function createPushSubscriptionRepository(
 			(entry) => entry.endpoint === input.endpoint
 		);
 		if (!record) throw new HttpError(500, 'Push subscription was not saved');
+		log.info('Device registration saved', {
+			host: new URL(input.endpoint).host,
+			timeZone: input.timeZone,
+			new: record.createdAt === timestamp,
+			devices: saved.subscriptions.length
+		});
 		return record;
 	}
 
@@ -158,6 +167,10 @@ export function createPushSubscriptionRepository(
 			);
 			removed = subscriptions.length !== current.subscriptions.length;
 			return { version: 1, subscriptions };
+		});
+		log.info('Device registration removed', {
+			host: new URL(endpoint).host,
+			found: removed
 		});
 		return removed;
 	}

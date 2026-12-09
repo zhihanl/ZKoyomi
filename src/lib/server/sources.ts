@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { createLogger, describeError } from './log.js';
 
 export interface ServerSource {
 	id: string;
@@ -227,6 +228,7 @@ export async function loadSources(
 
 let sourcesPromise: Promise<ServerSource[]> | undefined;
 let sourceGeneration = 0;
+const log = createLogger('Sources');
 
 export function getSourceGeneration(): number {
 	return sourceGeneration;
@@ -241,7 +243,19 @@ export function publishSources(
 }
 
 export function getSources(): Promise<ServerSource[]> {
-	sourcesPromise ??= loadSources();
+	sourcesPromise ??= loadSources().then(
+		(sources) => {
+			log.info('Loaded source configuration', {
+				sources: sources.length,
+				providers: sources.map((source) => `${source.id}(${source.provider})`)
+			});
+			return sources;
+		},
+		(error: unknown) => {
+			log.error('Loading source configuration failed', describeError(error));
+			throw error;
+		}
+	);
 	return sourcesPromise;
 }
 

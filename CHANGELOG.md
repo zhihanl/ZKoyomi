@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-add-server-logging-and-grid-fixes -->
+
+### add-server-logging-and-grid-fixes
+
+- The server logs every operation with structured, leveled lines: each line carries an ISO timestamp, a level (DEBUG, INFO, WARN, ERROR), a subsystem scope, a message, and `key=value` details such as source and calendar identifiers, item counts, HTTP statuses, and durations. Covered operations include every API request and its response status, calendar discovery, item/task/search loads, provider cache hits and misses, CalDAV connections and fetches, Google calendar listings, event fetches (incremental or full, pages, sync-token fallbacks), mirrored task-event listings and writes, Google authorization and token refreshes, connection add/update/remove/rename and calendar selection, task-sync runs and what they reconciled, and reminder scans, deliveries, and device registrations.
+- Unexpected errors behind a generic 502 are now logged with their real message, status or code, and stack trace, so a provider failure can be diagnosed from the container log instead of only the user-facing message.
+- `LOG_LEVEL` controls verbosity across the whole server (`debug` by default, or `info`, `warn`, `error`); it previously only affected CalDAV discovery messages. Log lines never include credentials or tokens: CalDAV failures are reduced to a sanitized reason, OAuth callback parameters are masked, and connections appear by their IDs.
+- Google Calendar ranges containing a recurring instance whose master series no longer exists (for example after a historical "this and following" split) now load; the orphaned instance is shown standalone instead of the whole range failing with "Provider request failed".
+- The calendar toolbar's view dropdown (Day, 3 days, Week) is sized by its current label's rendered width with a consistent chevron, so the label is never clipped regardless of browser font metrics or native select styling.
+- The time grid scrolls without a visible scrollbar, so its day columns stay exactly aligned with the fixed day headings and all-day row on browsers that draw classic, space-taking scrollbars.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-add-server-logging-and-grid-fixes/proposal.md)
+
 ## [0.7.0] - 2026-12-09
 
 <!-- openspec-archive: 2026-12-09-refine-calendar-layout -->

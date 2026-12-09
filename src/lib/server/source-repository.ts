@@ -7,6 +7,7 @@ import type {
 	SourceMetadata
 } from '../calendar/source-settings.js';
 import { HttpError } from './errors.js';
+import { createLogger, describeError } from './log.js';
 import {
 	getSourceGeneration,
 	loadSources,
@@ -193,6 +194,8 @@ export function mergeSourceDraft(
 	return validateConfiguration([merged])[0];
 }
 
+const log = createLogger('Sources');
+
 export function createSourceRepository(
 	file = resolve(process.cwd(), 'data/sources.json')
 ) {
@@ -234,13 +237,21 @@ export function createSourceRepository(
 			await rename(temporary, file);
 			committed = true;
 			publishSources(validated, invalidate);
+			log.debug('Configuration written', {
+				sources: validated.length,
+				invalidateCaches: invalidate
+			});
 			const directoryHandle = await open(directory, 'r');
 			try {
 				await directoryHandle.sync();
 			} finally {
 				await directoryHandle.close();
 			}
-		} catch {
+		} catch (error) {
+			log.error('Writing configuration failed', {
+				committed,
+				...describeError(error)
+			});
 			throw new HttpError(
 				500,
 				committed
@@ -294,6 +305,13 @@ export function createSourceRepository(
 				if (draft.id && !existing)
 					throw new HttpError(404, 'Connection not found');
 				const merged = mergeSourceDraft(draft, existing);
+				log.info(existing ? 'Connection updated' : 'Connection added', {
+					source: merged.id,
+					provider: merged.provider,
+					authMethod:
+						merged.provider === 'caldav' ? merged.authMethod : undefined,
+					configuredCalendars: merged.calendars?.length
+				});
 				return existing
 					? sources.map((source) => (source.id === merged.id ? merged : source))
 					: [...sources, merged];
@@ -302,6 +320,7 @@ export function createSourceRepository(
 			mutate(revision, (sources) => {
 				if (!sources.some((source) => source.id === id))
 					throw new HttpError(404, 'Connection not found');
+				log.info('Connection removed', { source: id });
 				return sources.filter((source) => source.id !== id);
 			}),
 		rename: (revision: string, id: string, name: string) =>
@@ -310,6 +329,7 @@ export function createSourceRepository(
 					throw new HttpError(400, 'Connection name is required');
 				if (!sources.some((source) => source.id === id))
 					throw new HttpError(404, 'Connection not found');
+				log.info('Connection renamed', { source: id });
 				return sources.map((source) =>
 					source.id === id ? { ...source, name: name.trim() } : source
 				);
@@ -338,6 +358,11 @@ export function createSourceRepository(
 					if (calendar.enabled) disabled.delete(calendar.id);
 					else disabled.add(calendar.id);
 				}
+				log.info('Calendar selection changed', {
+					source: id,
+					changed: selection.length,
+					disabled: disabled.size
+				});
 				return sources.map((entry) =>
 					entry.id === id
 						? { ...entry, disabledCalendarIds: [...disabled].sort() }
@@ -359,6 +384,9 @@ export function createSourceRepository(
 					!current ||
 					sourceFingerprint(current) !== sourceFingerprint(original)
 				) {
+					log.warn('Token refresh discarded: connection changed meanwhile', {
+						source: original.id
+					});
 					throw new HttpError(
 						409,
 						'Google connection changed during token refresh. Retry with the current connection.',
@@ -379,6 +407,12 @@ export function createSourceRepository(
 					),
 					false
 				);
+				log.debug('Stored refreshed Google tokens', {
+					source: current.id,
+					expiresAt: refreshed.tokenExpiry
+						? new Date(refreshed.tokenExpiry).toISOString()
+						: undefined
+				});
 				return refreshed;
 			})
 	};

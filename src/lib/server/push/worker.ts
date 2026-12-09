@@ -11,6 +11,12 @@ import {
 	type PushTransport,
 	type ReminderNotification
 } from './transport.js';
+import {
+	createLogger,
+	describeError,
+	elapsed,
+	type LogDetails
+} from '../log.js';
 
 export const TICK_MS = 60_000;
 export const NEAR_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -37,7 +43,12 @@ export interface ReminderWorkerDependencies {
 		to: Temporal.Instant
 	) => Promise<ReminderSnapshot>;
 	send: PushTransport;
-	log?: Pick<Console, 'warn' | 'error'>;
+	log?: {
+		debug?: (message: string, details?: LogDetails) => void;
+		info?: (message: string, details?: LogDetails) => void;
+		warn: (message: string, details?: LogDetails) => void;
+		error: (message: string, details?: LogDetails) => void;
+	};
 }
 
 export interface TickResult {
@@ -117,7 +128,9 @@ function isOpen(item: CalendarItem): boolean {
 
 export function createReminderWorker(deps: ReminderWorkerDependencies) {
 	const now = deps.now ?? (() => new Date());
-	const log = deps.log ?? console;
+	const log = deps.log ?? createLogger('Reminders');
+	const debug = log.debug ?? (() => undefined);
+	const info = log.info ?? (() => undefined);
 	let near: { loadedAt: number; snapshot: ReminderSnapshot } | null = null;
 	let far: { loadedAt: number; snapshot: ReminderSnapshot } | null = null;
 	let lastTick: Date | null = null;
@@ -136,20 +149,35 @@ export function createReminderWorker(deps: ReminderWorkerDependencies) {
 		const nearTo = Temporal.Instant.fromEpochMilliseconds(
 			current.getTime() + NEAR_WINDOW_MS
 		);
-		if (!near || current.getTime() - near.loadedAt >= NEAR_REFRESH_MS)
+		if (!near || current.getTime() - near.loadedAt >= NEAR_REFRESH_MS) {
+			const startedAt = Date.now();
 			near = {
 				loadedAt: current.getTime(),
 				snapshot: await deps.load(from, nearTo)
 			};
+			debug('Reloaded near window', {
+				from: from.toString(),
+				to: nearTo.toString(),
+				items: near.snapshot.items.length,
+				duration: elapsed(startedAt)
+			});
+		}
 		if (!far || current.getTime() - far.loadedAt >= FAR_REFRESH_MS) {
 			const farTo = from
 				.toZonedDateTimeISO('UTC')
 				.add({ months: FAR_MONTHS })
 				.toInstant();
+			const startedAt = Date.now();
 			far = {
 				loadedAt: current.getTime(),
 				snapshot: await deps.load(from, farTo)
 			};
+			debug('Reloaded far window', {
+				from: from.toString(),
+				to: farTo.toString(),
+				items: far.snapshot.items.length,
+				duration: elapsed(startedAt)
+			});
 		}
 		const nearIds = new Set(near.snapshot.items.map((item) => item.id));
 		const nearEnd = nearTo.epochMilliseconds;
@@ -166,9 +194,11 @@ export function createReminderWorker(deps: ReminderWorkerDependencies) {
 
 	async function run(): Promise<TickResult> {
 		const current = now();
+		const startedAt = Date.now();
 		const result: TickResult = { sent: 0, skipped: 0, expired: 0, failed: 0 };
 		const devices = await deps.subscriptions.list();
 		if (!devices.length) {
+			debug('Tick skipped: no registered devices');
 			lastTick = current;
 			return result;
 		}
@@ -210,19 +240,21 @@ export function createReminderWorker(deps: ReminderWorkerDependencies) {
 						);
 						sent.push(key);
 						result.sent += 1;
+						info('Sent reminder', {
+							item: item.id,
+							kind: item.kind,
+							trigger: trigger.toString(),
+							host: new URL(device.endpoint).host
+						});
 					} catch (error) {
 						const host = new URL(device.endpoint).host;
 						if (error instanceof PushDeliveryError && error.expired) {
 							expired.add(device.endpoint);
 							result.expired += 1;
-							log.warn(`[Reminders] Removing expired registration at ${host}`);
+							log.warn('Removing expired registration', { host });
 						} else {
 							result.failed += 1;
-							log.warn(
-								`[Reminders] Delivery to ${host} failed: ${
-									error instanceof Error ? error.message : 'unknown error'
-								}`
-							);
+							log.warn('Delivery failed', { host, ...describeError(error) });
 						}
 					}
 				}
@@ -231,6 +263,12 @@ export function createReminderWorker(deps: ReminderWorkerDependencies) {
 		for (const endpoint of expired) await deps.subscriptions.remove(endpoint);
 		await deps.ledger.commit(sent, current);
 		lastTick = current;
+		debug('Tick finished', {
+			devices: devices.length,
+			items: items.length,
+			...result,
+			duration: elapsed(startedAt)
+		});
 		return result;
 	}
 
@@ -244,23 +282,23 @@ export function createReminderWorker(deps: ReminderWorkerDependencies) {
 
 	function start(): void {
 		if (timer) return;
+		info('Worker started', { tickMs: TICK_MS });
 		void tick().catch((error: unknown) => {
-			log.error(
-				`[Reminders] Initial scan failed: ${error instanceof Error ? error.message : 'unknown error'}`
-			);
+			log.error('Initial scan failed', describeError(error));
 		});
 		timer = setInterval(() => {
 			void tick().catch((error: unknown) => {
-				log.error(
-					`[Reminders] Scan failed: ${error instanceof Error ? error.message : 'unknown error'}`
-				);
+				log.error('Scan failed', describeError(error));
 			});
 		}, TICK_MS);
 		timer.unref?.();
 	}
 
 	function stop(): void {
-		if (timer) clearInterval(timer);
+		if (timer) {
+			clearInterval(timer);
+			info('Worker stopped');
+		}
 		timer = null;
 	}
 

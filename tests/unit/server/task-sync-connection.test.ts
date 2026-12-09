@@ -200,7 +200,7 @@ describe('one-way task mirror runner', () => {
 		// Each unsynced task is logged once, when it first appears.
 		expect(warn).toHaveBeenCalledTimes(1);
 		expect(warn.mock.calls[0][0]).toMatch(
-			/^\[Task sync\] caldav:tasks:YQ → google:events:Yg: Task has no schedule: "Someday" \(undated\) — Task has neither a start nor a due date$/
+			/^\d{4}-\d{2}-\d{2}T[\d:.]+Z WARN {2}\[TaskSync\] caldav:tasks:YQ → google:events:Yg: Task has no schedule: "Someday" \(undated\) — Task has neither a start nor a due date$/
 		);
 
 		mocks.writeGoogleSyncEvent.mockClear();
