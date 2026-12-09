@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
 <!-- openspec-archive: 2026-12-08-add-entry-search -->
 
 ### add-entry-search
