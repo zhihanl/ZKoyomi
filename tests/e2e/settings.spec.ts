@@ -519,6 +519,11 @@ test('settings persists General preferences, contains focus, and suspends calend
 			() => getComputedStyle(document.documentElement).colorScheme
 		)
 	).toBe('light');
+	await expect(page.getByLabel('Default calendar view')).toHaveValue('week');
+	await page.getByLabel('Default calendar view').selectOption('three-day');
+	await expect(page.locator('.day-heading')).toHaveCount(3);
+	await page.reload();
+	await expect(page.locator('.day-heading')).toHaveCount(3);
 });
 
 test('settings remains usable on mobile and reports invalid saved preferences', async ({

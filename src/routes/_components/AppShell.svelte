@@ -22,6 +22,7 @@
 	import {
 		defaultPreferences,
 		readPreferences,
+		resolveDefaultEventCalendar,
 		resolveDefaultTaskCalendar,
 		savePreferences,
 		validatePreferences,
@@ -210,6 +211,10 @@
 		target: PointerTarget;
 	} | null = null;
 	let suppressClick = false;
+	// Creating from empty grid space requires a double click to avoid accidental drafts.
+	const DOUBLE_CLICK_MS = 500;
+	const DOUBLE_CLICK_DISTANCE_PX = 8;
+	let lastEmptyClick: { time: number; x: number; y: number } | null = null;
 	let miniDropDate = $state<string | null>(null);
 
 	const taskState = $state({
@@ -612,6 +617,8 @@
 		try {
 			const valid = validatePreferences(value);
 			cancelInteraction();
+			if (valid.defaultView && valid.defaultView !== preferences.defaultView)
+				viewMode = valid.defaultView;
 			preferences = valid;
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
 			initialScrollApplied = false;
@@ -1046,9 +1053,9 @@
 
 	function writableCalendarId(): string {
 		return (
-			calendars.find(
-				(calendar) =>
-					calendar.visible && !calendar.readOnly && calendar.supports.events
+			resolveDefaultEventCalendar(
+				calendars.filter((calendar) => calendar.visible),
+				preferences.defaultEventCalendarId
 			)?.id ?? ''
 		);
 	}
@@ -1803,6 +1810,8 @@
 			event.preventDefault();
 			return;
 		}
+		// Single taps are ignored; double taps (detail 2+) and keyboard activation (detail 0) create.
+		if (event.detail === 1) return;
 		const target = event.currentTarget;
 		if (!(target instanceof HTMLElement)) return;
 		const bounds = target.getBoundingClientRect();
@@ -2139,6 +2148,19 @@
 							.elementFromPoint(x, y)
 							?.closest<HTMLElement>('[data-item-id]') ?? null;
 				} else {
+					const { x, y } = effect.gesture.start;
+					const now = performance.now();
+					const previous = lastEmptyClick;
+					if (
+						!previous ||
+						now - previous.time > DOUBLE_CLICK_MS ||
+						Math.hypot(x - previous.x, y - previous.y) >
+							DOUBLE_CLICK_DISTANCE_PX
+					) {
+						lastEmptyClick = { time: now, x, y };
+						continue;
+					}
+					lastEmptyClick = null;
 					const position = pointerPositionAt(effect.gesture.start);
 					if (position) {
 						const anchorSelector = position.allDay
@@ -2443,6 +2465,7 @@
 		document.addEventListener('pointerdown', closeDrawerOutside);
 		try {
 			preferences = readPreferences(localStorage);
+			viewMode = preferences.defaultView ?? 'week';
 		} catch (error) {
 			preferenceError =
 				error instanceof Error
@@ -2705,8 +2728,10 @@
 						data-day-index={dayIndex}
 						style={`grid-column:${dayIndex + 2}; grid-row:1 / span ${Math.max(1, allDayLayout.visibleRowCount)}`}
 						aria-label={`Create all-day entry on ${date.toString()}`}
-						onclick={(event) =>
-							openDraft(date, undefined, true, event.currentTarget)}
+						onclick={(event) => {
+							if (event.detail !== 1)
+								openDraft(date, undefined, true, event.currentTarget);
+						}}
 					></button>
 				{/each}
 				{#each visibleAllDayBars as bar (`${bar.itemId}:${bar.startDayIndex}`)}
@@ -2714,6 +2739,7 @@
 					<button
 						class="item-chip all-day-bar"
 						data-item-id={bar.itemId}
+						class:resizable={!item.readOnly}
 						class:completed={item.task?.status === 'COMPLETED'}
 						class:editing={editorOpen && selectedItem?.id === item.id}
 						class:dragging={pointerPreview?.itemId === item.id}
@@ -2861,6 +2887,7 @@
 									<button
 										class="timed-item"
 										data-item-id={block.item.id}
+										class:resizable={!block.item.readOnly}
 										class:completed={block.item.task?.status === 'COMPLETED'}
 										class:editing={editorOpen &&
 											selectedItem?.id === block.item.id}
@@ -3131,8 +3158,46 @@
 	}
 
 	.all-day-bar {
+		position: relative;
 		align-self: center;
 		min-height: 26px;
+	}
+
+	/* Cursor affordances matching the 7px resize hit zones in pointerTargetAt. */
+	.all-day-bar.resizable::after,
+	.timed-item.resizable::before,
+	.timed-item.resizable::after {
+		position: absolute;
+		content: '';
+	}
+
+	.all-day-bar.resizable::after {
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: 7px;
+		cursor: ew-resize;
+	}
+
+	.timed-item.resizable::before,
+	.timed-item.resizable::after {
+		right: 0;
+		left: 0;
+		height: 7px;
+		cursor: ns-resize;
+	}
+
+	.timed-item.resizable::before {
+		top: 0;
+	}
+
+	.timed-item .task-check {
+		position: relative;
+		z-index: 1;
+	}
+
+	.timed-item.resizable::after {
+		bottom: 0;
 	}
 
 	.all-day-ghost,

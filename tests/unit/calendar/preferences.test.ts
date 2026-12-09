@@ -3,6 +3,7 @@ import {
 	defaultPreferences,
 	preferenceKey,
 	readPreferences,
+	resolveDefaultEventCalendar,
 	resolveDefaultTaskCalendar,
 	savePreferences,
 	validatePreferences
@@ -58,9 +59,37 @@ describe('General preferences', () => {
 		expect(
 			readPreferences({ getItem: () => legacy }).defaultTaskCalendarId
 		).toBe(null);
+		expect(readPreferences({ getItem: () => legacy })).toMatchObject({
+			defaultEventCalendarId: null,
+			defaultView: 'week'
+		});
 		expect(() =>
 			validatePreferences({ ...defaultPreferences, defaultTaskCalendarId: 4 })
 		).toThrow(/invalid/);
+		expect(() =>
+			validatePreferences({ ...defaultPreferences, defaultEventCalendarId: 4 })
+		).toThrow(/invalid/);
+		expect(() =>
+			validatePreferences({ ...defaultPreferences, defaultView: 'month' })
+		).toThrow(/invalid/);
+		expect(
+			validatePreferences({ ...defaultPreferences, defaultView: 'three-day' })
+				.defaultView
+		).toBe('three-day');
+	});
+
+	it('falls back to the first writable event calendar', () => {
+		const calendars = [
+			{ id: 'tasks', readOnly: false, supports: { events: false } },
+			{ id: 'holidays', readOnly: true, supports: { events: true } },
+			{ id: 'work', readOnly: false, supports: { events: true } },
+			{ id: 'home', readOnly: false, supports: { events: true } }
+		];
+		expect(resolveDefaultEventCalendar(calendars, 'home')?.id).toBe('home');
+		expect(resolveDefaultEventCalendar(calendars, 'holidays')?.id).toBe('work');
+		expect(resolveDefaultEventCalendar(calendars, 'tasks')?.id).toBe('work');
+		expect(resolveDefaultEventCalendar(calendars, null)?.id).toBe('work');
+		expect(resolveDefaultEventCalendar(calendars.slice(0, 2), null)).toBeNull();
 	});
 
 	it('falls back to the first writable task calendar', () => {

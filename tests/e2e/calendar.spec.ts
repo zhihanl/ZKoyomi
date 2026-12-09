@@ -565,7 +565,7 @@ for (const mode of ['week', 'three-day', 'day'] as const) {
 		const interactionBounds = (await column.boundingBox())!;
 		const gutterX = interactionBounds.x + interactionBounds.width - 8;
 		const startY = interactionBounds.y + 555;
-		await page.mouse.click(gutterX, startY);
+		await page.mouse.dblclick(gutterX, startY);
 		await expect(
 			page.getByRole('complementary', { name: 'Entry editor' })
 		).toBeVisible();
@@ -1169,7 +1169,7 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 	await page
 		.locator('.all-day-cell')
 		.first()
-		.click({ position: { x: 1, y: 1 } });
+		.dblclick({ position: { x: 1, y: 1 } });
 	await expect(page.getByLabel('All day')).toBeChecked();
 	const allDayStart = await page.getByLabel('Starts').inputValue();
 	const allDayEnd = await page.getByLabel('Ends (exclusive)').inputValue();
@@ -1184,7 +1184,11 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 	const day = await page.locator('.day-column').nth(0).boundingBox();
 	expect(scroll).not.toBeNull();
 	expect(day).not.toBeNull();
-	await page.mouse.click(day!.x + day!.width - 8, scroll!.y + 120);
+	await page.mouse.click(day!.x + day!.width - 8, scroll!.y + 60);
+	await expect(
+		page.getByRole('complementary', { name: 'Entry editor' })
+	).toBeHidden();
+	await page.mouse.dblclick(day!.x + day!.width - 8, scroll!.y + 120);
 
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })

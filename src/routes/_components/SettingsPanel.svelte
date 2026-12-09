@@ -1,11 +1,17 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import {
+		calendarViewModes,
+		resolveDefaultEventCalendar,
 		resolveDefaultTaskCalendar,
 		snapIntervals,
 		type GeneralPreferences
 	} from '#lib/calendar/preferences.js';
-	import type { Calendar, Source } from '#lib/calendar/types.js';
+	import type {
+		Calendar,
+		CalendarViewMode,
+		Source
+	} from '#lib/calendar/types.js';
 	import SourcesSettings from './SourcesSettings.svelte';
 	import TaskSyncSettings from './TaskSyncSettings.svelte';
 
@@ -56,6 +62,23 @@
 	const defaultTaskCalendar = $derived(
 		resolveDefaultTaskCalendar(calendars, preferences.defaultTaskCalendarId)
 	);
+	const eventCalendars = $derived(
+		calendars.filter(
+			(calendar) => calendar.supports.events && !calendar.readOnly
+		)
+	);
+	const defaultEventCalendar = $derived(
+		resolveDefaultEventCalendar(calendars, preferences.defaultEventCalendarId)
+	);
+	const viewLabels: Record<CalendarViewMode, string> = {
+		day: 'Day',
+		'three-day': '3 days',
+		week: 'Week'
+	};
+	function calendarLabel(calendar: Calendar): string {
+		const source = sourceName(calendar.sourceId);
+		return `${calendar.name}${source ? ` (${source})` : ''}`;
+	}
 	function sourceName(sourceId: string): string {
 		return sources.find((source) => source.id === sourceId)?.name ?? '';
 	}
@@ -158,6 +181,22 @@
 					</select>
 				</label>
 				<label>
+					Default calendar view
+					<select
+						value={preferences.defaultView ?? 'week'}
+						onchange={(event) => {
+							const defaultView = calendarViewModes.find(
+								(mode) => mode === event.currentTarget.value
+							);
+							if (defaultView) onChange({ ...preferences, defaultView });
+						}}
+					>
+						{#each calendarViewModes as mode (mode)}<option value={mode}>
+								{viewLabels[mode]}
+							</option>{/each}
+					</select>
+				</label>
+				<label>
 					Time snap interval
 					<select
 						value={preferences.snapMinutes}
@@ -172,6 +211,25 @@
 							</option>{/each}
 					</select>
 				</label>
+				{#if eventCalendars.length > 0}
+					<label>
+						Default event calendar
+						<select
+							value={defaultEventCalendar?.id}
+							onchange={(event) =>
+								onChange({
+									...preferences,
+									defaultEventCalendarId: event.currentTarget.value
+								})}
+						>
+							{#each eventCalendars as calendar (calendar.id)}<option
+									value={calendar.id}
+								>
+									{calendarLabel(calendar)}
+								</option>{/each}
+						</select>
+					</label>
+				{/if}
 				{#if taskCalendars.length > 0}
 					<label>
 						Default task list

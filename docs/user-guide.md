@@ -67,8 +67,9 @@ local calendar dates. Week ranges continue to follow the configured first
 weekday. Previous/next moves by the selected range, while Today keeps the
 current view. Use the clear 16px strip at the right edge of a timed day column
 to create an entry even when the rest of the column is occupied.
-You can also click or drag in the grid or all-day row, or press C outside an
-input or dialog to create an entry.
+You can also double-click (or double-tap) or drag in the grid or all-day row,
+or press C outside an input or dialog to create an entry. A single click on
+empty space does nothing, which avoids accidental drafts.
 
 Timed entries show a title and, when the block has room, a time range in the
 active display time zone (for example, `9:00am - 1:20pm`).
@@ -214,8 +215,13 @@ shortcuts are suspended while it is open.
 
 General preferences apply immediately and persist only in the current
 browser. Defaults are Monday week start, System theme, Automatic browser time
-zone, and 15-minute snapping. Choose any weekday, System/Light/Dark, an IANA
-display time zone, or 5/10/15/30/60-minute snapping. When a writable task
+zone, Week view, and 15-minute snapping. Choose any weekday, System/Light/Dark,
+an IANA display time zone, Day/3 days/Week as the view shown when the app
+opens (changing it also switches the current view), or 5/10/15/30/60-minute
+snapping. When a writable event calendar exists, Default event calendar
+chooses where new events and tasks created on the grid are saved; if it is
+hidden or no longer writable, the first visible writable calendar is used
+instead. When a writable task
 calendar exists, Default task list chooses where Inbox, Today, and Tomorrow
 quick-add new tasks; each option shows the calendar and its source name.
 A zone change changes

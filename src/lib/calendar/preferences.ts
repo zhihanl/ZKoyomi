@@ -1,7 +1,13 @@
 import { Temporal } from 'temporal-polyfill';
+import type { CalendarViewMode } from './types.js';
 
 export const preferenceKey = 'zkoyomi.general';
 export const snapIntervals = [5, 10, 15, 30, 60] as const;
+export const calendarViewModes: readonly CalendarViewMode[] = [
+	'day',
+	'three-day',
+	'week'
+];
 export interface GeneralPreferences {
 	version: 1;
 	firstDayOfWeek: number;
@@ -10,6 +16,10 @@ export interface GeneralPreferences {
 	snapMinutes: number;
 	/** Quick-add destination; falls back to the first writable task calendar. */
 	defaultTaskCalendarId?: string | null;
+	/** New-entry destination; falls back to the first visible writable event calendar. */
+	defaultEventCalendarId?: string | null;
+	/** Calendar grid view shown when the app loads. */
+	defaultView?: CalendarViewMode;
 }
 export const defaultPreferences: GeneralPreferences = {
 	version: 1,
@@ -17,8 +27,18 @@ export const defaultPreferences: GeneralPreferences = {
 	theme: 'system',
 	timeZone: 'auto',
 	snapMinutes: 15,
-	defaultTaskCalendarId: null
+	defaultTaskCalendarId: null,
+	defaultEventCalendarId: null,
+	defaultView: 'week'
 };
+
+function optionalId(value: object, key: string): string | null {
+	const id = (value as Record<string, unknown>)[key];
+	if (id === undefined || id === null) return null;
+	if (typeof id !== 'string')
+		throw new TypeError('General preferences are invalid');
+	return id;
+}
 
 export function validatePreferences(value: unknown): GeneralPreferences {
 	if (
@@ -42,7 +62,10 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 		('defaultTaskCalendarId' in value &&
 			value.defaultTaskCalendarId !== null &&
 			value.defaultTaskCalendarId !== undefined &&
-			typeof value.defaultTaskCalendarId !== 'string')
+			typeof value.defaultTaskCalendarId !== 'string') ||
+		('defaultView' in value &&
+			value.defaultView !== undefined &&
+			!calendarViewModes.some((mode) => mode === value.defaultView))
 	) {
 		throw new TypeError('General preferences are invalid');
 	}
@@ -59,11 +82,12 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 		theme: value.theme,
 		timeZone: value.timeZone,
 		snapMinutes: Number(value.snapMinutes),
-		defaultTaskCalendarId:
-			'defaultTaskCalendarId' in value &&
-			typeof value.defaultTaskCalendarId === 'string'
-				? value.defaultTaskCalendarId
-				: null
+		defaultTaskCalendarId: optionalId(value, 'defaultTaskCalendarId'),
+		defaultEventCalendarId: optionalId(value, 'defaultEventCalendarId'),
+		defaultView:
+			'defaultView' in value && value.defaultView !== undefined
+				? (value.defaultView as CalendarViewMode)
+				: 'week'
 	};
 }
 
@@ -95,6 +119,23 @@ export function resolveDefaultTaskCalendar<
 >(calendars: readonly T[], preferredId: string | null | undefined): T | null {
 	const writable = calendars.filter(
 		(calendar) => calendar.supports.tasks && !calendar.readOnly
+	);
+	return (
+		writable.find((calendar) => calendar.id === preferredId) ??
+		writable[0] ??
+		null
+	);
+}
+
+/**
+ * The calendar new entries are created in: the preferred one when it is still
+ * writable and supports events, otherwise the first that is.
+ */
+export function resolveDefaultEventCalendar<
+	T extends { id: string; readOnly: boolean; supports: { events: boolean } }
+>(calendars: readonly T[], preferredId: string | null | undefined): T | null {
+	const writable = calendars.filter(
+		(calendar) => calendar.supports.events && !calendar.readOnly
 	);
 	return (
 		writable.find((calendar) => calendar.id === preferredId) ??
