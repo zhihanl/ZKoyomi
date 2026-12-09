@@ -12,6 +12,7 @@ import {
 } from '#lib/server/ical/write.js';
 import {
 	parseCalendarObject,
+	parseSearchObject,
 	parseTaskObject
 } from '#lib/server/ical/parse.js';
 import type { ServerSource } from '#lib/server/sources.js';
@@ -1259,6 +1260,32 @@ describe('CalDAV iCalendar mapping', () => {
 		]);
 		expect(weeks[1].task?.due?.toString()).toBe('2026-12-07');
 		expect(weeks[1].end?.toString()).toBe('2026-12-08');
+	});
+
+	it('collapses search results to one item per series dated by the next or last occurrence', () => {
+		const data = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:single\r\nDTSTART:20200101T090000Z\r\nDTEND:20200101T100000Z\r\nSUMMARY:Single\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:ongoing\r\nDTSTART:20261201T090000Z\r\nDTEND:20261201T100000Z\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Ongoing\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:ongoing\r\nRECURRENCE-ID:20261207T090000Z\r\nDTSTART:20261207T140000Z\r\nDTEND:20261207T150000Z\r\nSUMMARY:Ongoing moved\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:ended\r\nDTSTART:20261101T090000Z\r\nDTEND:20261101T100000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Ended\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:undated\r\nSUMMARY:Undated\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const items = parseSearchObject(
+			data,
+			calendar,
+			source,
+			'https://calendar.example.test/search.ics',
+			null,
+			'2026-12-07T12:00:00Z'
+		);
+		expect(
+			items.map((item) => [item.title, item.start?.toString() ?? null])
+		).toEqual([
+			['Single', '2020-01-01T09:00:00+00:00[UTC]'],
+			['Ongoing moved', '2026-12-07T14:00:00+00:00[UTC]'],
+			['Ended', '2026-11-15T09:00:00+00:00[UTC]'],
+			['Undated', null]
+		]);
+		expect(items[1].recurrence).toMatchObject({
+			recurrenceId: '2026-12-07T09:00:00Z',
+			isException: true
+		});
+		expect(items[1].recurrenceRule).toMatchObject({ frequency: 'daily' });
+		expect(items[2].recurrence?.isException).toBe(false);
 	});
 
 	it('creates, clears and schedules undated tasks', () => {

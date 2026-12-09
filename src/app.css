@@ -137,3 +137,44 @@ body {
 	background: var(--surface-canvas);
 	color: var(--text);
 }
+
+/* Calendar-colored task completion checkbox shared by the grid, task lists, and search. */
+.task-check {
+	display: grid;
+	flex: none;
+	width: var(--task-check-size, 12px);
+	height: var(--task-check-size, 12px);
+	margin: 0;
+	border: 1.5px solid
+		color-mix(in srgb, var(--calendar-color, var(--accent)) 75%, var(--text));
+	border-radius: 3px;
+	appearance: none;
+	background: transparent;
+	cursor: pointer;
+	place-content: center;
+}
+
+.task-check:checked {
+	border-color: var(--calendar-color, var(--accent));
+	background: var(--calendar-color, var(--accent));
+}
+
+.task-check:checked::after {
+	width: calc(var(--task-check-size, 12px) / 4);
+	height: calc(var(--task-check-size, 12px) / 2);
+	margin-top: -1px;
+	border: solid #fff;
+	border-width: 0 1.5px 1.5px 0;
+	content: '';
+	transform: rotate(45deg);
+}
+
+.task-check:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.task-check:disabled {
+	cursor: not-allowed;
+	opacity: 0.55;
+}

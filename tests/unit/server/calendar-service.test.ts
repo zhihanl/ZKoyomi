@@ -13,7 +13,9 @@ import {
 	getCompletedTasks,
 	getTasks,
 	parseCompletedTaskQuery,
-	patchItem
+	parseSearchQuery,
+	patchItem,
+	searchItems
 } from '#lib/server/calendar-service.js';
 import { invalidateCaldav } from '#lib/server/providers/caldav.js';
 import {
@@ -376,5 +378,104 @@ describe('task snapshot and completed history', () => {
 				parse({ calendarId: 'c', before: now.toString(), limit })
 			).toThrow('limit');
 		expect(parse({ calendarId: 'c', before: now.toString() }).limit).toBe(50);
+	});
+});
+
+describe('entry search', () => {
+	const now = Temporal.Instant.from('2026-12-07T12:00:00Z');
+	const caldav: ServerSource = {
+		id: 'dav',
+		provider: 'caldav',
+		name: 'DAV',
+		url: 'https://calendar.example/',
+		calendars: [
+			{ name: 'Tasks', url: 'tasks/', components: ['VTODO'] },
+			{ name: 'Events', url: 'events/', components: ['VEVENT'] }
+		]
+	};
+	const vevent = (uid: string, summary: string, start: string) =>
+		`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:${uid}\r\nSUMMARY:${summary}\r\nDTSTART:${start}\r\nDTEND:${start}\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+	const vtodo = (uid: string, summary: string, lines = '') =>
+		`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:${uid}\r\nSUMMARY:${summary}\r\n${lines}END:VTODO\r\nEND:VCALENDAR`;
+
+	function mockCaldav(objects: Record<string, string[] | Error>) {
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([
+			{ props: { getctag: '1' } }
+		] as unknown as Awaited<ReturnType<DAVClient['propfind']>>);
+		return vi
+			.spyOn(DAVClient.prototype, 'fetchCalendarObjects')
+			.mockImplementation(async ({ calendar }) => {
+				const key = calendar.url.endsWith('/tasks/') ? 'tasks' : 'events';
+				const entry = objects[key] ?? [];
+				if (entry instanceof Error) throw entry;
+				return entry.map((data, index) => ({
+					url: `${calendar.url}${index}.ics`,
+					etag: `"${index}"`,
+					data
+				}));
+			});
+	}
+
+	it('validates the query parameter', () => {
+		expect(() => parseSearchQuery(new URLSearchParams())).toThrow(/required/);
+		expect(() => parseSearchQuery(new URLSearchParams({ q: '   ' }))).toThrow(
+			/required/
+		);
+		expect(parseSearchQuery(new URLSearchParams({ q: ' dental ' }))).toBe(
+			'dental'
+		);
+		expect(() =>
+			parseSearchQuery(new URLSearchParams({ q: 'x'.repeat(201) }))
+		).toThrow(/at most 200/);
+	});
+
+	it('filters titles case-insensitively, orders undated first then newest, and truncates', async () => {
+		setSourcesForTests([caldav]);
+		const fetchObjects = mockCaldav({
+			events: [
+				vevent('old', 'Dental checkup', '20200101T090000Z'),
+				vevent('new', 'Zhi dental appointment', '20270216T091500Z'),
+				vevent('other', 'Dentist mention in description', '20261201T090000Z')
+			],
+			tasks: [
+				vtodo('undated', 'Book DENTAL cleaning'),
+				vtodo('due', 'Dental forms', 'DUE:20261220T100000Z\r\n')
+			]
+		});
+		const result = await searchItems('dental', now);
+		expect(result.items.map((item) => item.title)).toEqual([
+			'Book DENTAL cleaning',
+			'Zhi dental appointment',
+			'Dental forms',
+			'Dental checkup'
+		]);
+		expect(result.truncated).toBe(false);
+		expect(result.failedCalendars).toEqual([]);
+		const filters = fetchObjects.mock.calls.map(([options]) =>
+			JSON.stringify(options.filters)
+		);
+		expect(filters.every((filter) => filter.includes('"_text":"dental"'))).toBe(
+			true
+		);
+		expect(filters.some((filter) => filter.includes('"name":"VTODO"'))).toBe(
+			true
+		);
+		const limited = await searchItems('dental', now, 2);
+		expect(limited.items.map((item) => item.title)).toEqual([
+			'Book DENTAL cleaning',
+			'Zhi dental appointment'
+		]);
+		expect(limited.truncated).toBe(true);
+	});
+
+	it('reports calendars whose provider failed without dropping other results', async () => {
+		setSourcesForTests([caldav]);
+		mockCaldav({
+			events: new Error('REPORT failed'),
+			tasks: [vtodo('undated', 'Dental forms')]
+		});
+		const result = await searchItems('dental', now);
+		expect(result.items.map((item) => item.title)).toEqual(['Dental forms']);
+		expect(result.failedCalendars).toEqual(['Events']);
 	});
 });

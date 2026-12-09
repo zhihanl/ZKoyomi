@@ -11,7 +11,8 @@ import {
 	fetchCaldavItems,
 	fetchCaldavTasks,
 	listCaldavCalendars,
-	patchCaldavItem
+	patchCaldavItem,
+	searchCaldavItems
 } from './providers/caldav.js';
 import { HttpError } from './errors.js';
 import {
@@ -19,7 +20,8 @@ import {
 	deleteGoogleItem,
 	fetchGoogleItems,
 	listGoogleCalendars,
-	patchGoogleItem
+	patchGoogleItem,
+	searchGoogleItems
 } from './providers/google.js';
 import { providerCache } from './cache.js';
 import {
@@ -174,6 +176,106 @@ export async function getItems(
 			true
 		);
 	return results.flat();
+}
+
+export const SEARCH_RESULT_LIMIT = 50;
+export const MAX_SEARCH_QUERY_LENGTH = 200;
+
+export interface SearchResult {
+	items: CalendarItem[];
+	/** Whether more matches exist beyond `items`. */
+	truncated: boolean;
+	/** Names of calendars whose provider rejected the search. */
+	failedCalendars: string[];
+}
+
+/** Parses and normalizes the `q` search parameter. */
+export function parseSearchQuery(params: URLSearchParams): string {
+	const query = params.get('q')?.trim() ?? '';
+	if (!query) throw new HttpError(400, 'Query parameter "q" is required');
+	if (query.length > MAX_SEARCH_QUERY_LENGTH)
+		throw new HttpError(
+			400,
+			`Query parameter "q" must be at most ${MAX_SEARCH_QUERY_LENGTH} characters`
+		);
+	return query;
+}
+
+function searchStart(item: CalendarItem): Temporal.Instant | null {
+	if (item.start === null) return null;
+	return item.start instanceof Temporal.PlainDate
+		? item.start.toZonedDateTime('UTC').toInstant()
+		: item.start.toInstant();
+}
+
+/** Undated tasks first by title, then dated entries newest first. */
+export function compareSearchResults(a: CalendarItem, b: CalendarItem): number {
+	const aStart = searchStart(a);
+	const bStart = searchStart(b);
+	if (aStart === null || bStart === null) {
+		if (aStart !== null) return 1;
+		if (bStart !== null) return -1;
+	} else {
+		const byStart = Temporal.Instant.compare(bStart, aStart);
+		if (byStart !== 0) return byStart;
+	}
+	return a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+}
+
+/**
+ * Searches every enabled calendar for entries whose title contains `query`,
+ * case-insensitively. Each recurring series appears once. Provider failures
+ * for individual calendars are reported instead of failing the search.
+ */
+export async function searchItems(
+	query: string,
+	now: Temporal.Instant = Temporal.Now.instant(),
+	limit = SEARCH_RESULT_LIMIT
+): Promise<SearchResult> {
+	const generation = getSourceGeneration();
+	const needle = query.toLocaleLowerCase();
+	const nowValue = now.toString();
+	const [{ calendars }, sources] = await Promise.all([
+		getCalendarList(),
+		getSources()
+	]);
+	const failedCalendars: string[] = [];
+	const results = await Promise.all(
+		calendars.map(async (calendar) => {
+			const source = sources.find((entry) => entry.id === calendar.sourceId);
+			if (!source) return [];
+			try {
+				return source.provider === 'caldav'
+					? await searchCaldavItems(source, calendar, query, nowValue)
+					: await searchGoogleItems(source, calendar, query, nowValue);
+			} catch {
+				failedCalendars.push(calendar.name);
+				return [];
+			}
+		})
+	);
+	if (generation !== getSourceGeneration())
+		throw new HttpError(
+			409,
+			'Connections changed while searching. Refresh and retry.',
+			true
+		);
+	const seen = new Set<string>();
+	const items = results
+		.flat()
+		.filter((item) => item.title.toLocaleLowerCase().includes(needle))
+		.filter((item) => {
+			const key = item.recurrence?.seriesId ?? item.id;
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		})
+		.sort(compareSearchResults);
+	return {
+		items: items.slice(0, limit),
+		truncated: items.length > limit,
+		failedCalendars: failedCalendars.sort()
+	};
 }
 
 /**

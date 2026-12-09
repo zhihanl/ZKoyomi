@@ -675,6 +675,98 @@ export async function fetchGoogleItems(
 	}
 }
 
+const SEARCH_PAGE_SIZE = 250;
+
+/**
+ * Finds events whose title contains `query`. Each recurring series is returned
+ * once, as its first instance ending after `now` or its last instance when the
+ * series has ended. Google's `q` also matches other fields; callers re-filter.
+ */
+export async function searchGoogleItems(
+	source: ServerSource,
+	calendar: NormalizedCalendar,
+	query: string,
+	now: string
+): Promise<CalendarItem[]> {
+	if (!calendarRefs.has(calendar.id)) await listGoogleCalendars(source);
+	const current = calendarRefs.get(calendar.id);
+	if (!current) throw new HttpError(404, 'Google calendar not found');
+	const session = await openSession(source);
+	const api = session.api;
+	const googleId = current.googleId;
+	async function listPages(
+		params: Omit<calendar_v3.Params$Resource$Events$List, 'pageToken'>
+	): Promise<GoogleEvent[]> {
+		const events: GoogleEvent[] = [];
+		let pageToken: string | undefined;
+		do {
+			const response = await api.events.list({ ...params, pageToken });
+			events.push(...(response.data.items ?? []));
+			pageToken = response.data.nextPageToken ?? undefined;
+		} while (pageToken);
+		return events;
+	}
+	async function seriesInstance(
+		master: GoogleEvent
+	): Promise<GoogleEvent | null> {
+		const upcoming = await api.events.instances({
+			calendarId: googleId,
+			eventId: master.id!,
+			timeMin: now,
+			maxResults: 1
+		});
+		const next = (upcoming.data.items ?? []).find(
+			(instance) => instance.status !== 'cancelled'
+		);
+		if (next) return next;
+		let last: GoogleEvent | null = null;
+		let pageToken: string | undefined;
+		do {
+			const response = await api.events.instances({
+				calendarId: googleId,
+				eventId: master.id!,
+				timeMax: now,
+				maxResults: SEARCH_PAGE_SIZE,
+				pageToken
+			});
+			for (const instance of response.data.items ?? []) {
+				if (instance.status !== 'cancelled') last = instance;
+			}
+			pageToken = response.data.nextPageToken ?? undefined;
+		} while (pageToken);
+		return last;
+	}
+	try {
+		const matches = await listPages({
+			calendarId: googleId,
+			q: query,
+			singleEvents: false,
+			maxResults: SEARCH_PAGE_SIZE
+		});
+		const items = await Promise.all(
+			matches.map(async (event) => {
+				if (!event.id || event.status === 'cancelled') return null;
+				if (!event.recurrence?.length)
+					return mapEvent(event, calendar, current.readOnly);
+				const instance = await seriesInstance(event);
+				return instance
+					? mapEvent(instance, calendar, current.readOnly, event)
+					: null;
+			})
+		);
+		return items.filter((item): item is CalendarItem => item !== null);
+	} catch (error) {
+		if (error instanceof HttpError) throw error;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
+		const status = (error as { code?: number }).code;
+		if (status) throw providerHttpError(status);
+		throw new HttpError(502, 'Unable to search Google events');
+	} finally {
+		await session.flush();
+	}
+}
+
 function googleDateTime(value: string): {
 	date?: string;
 	dateTime?: string;

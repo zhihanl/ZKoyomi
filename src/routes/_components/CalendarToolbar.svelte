@@ -6,6 +6,7 @@
 		onToggleSidebar,
 		onNavigate,
 		onGoToday,
+		onSearch,
 		onSettings,
 		settingsEnabled,
 		onViewModeChange,
@@ -17,6 +18,7 @@
 		onToggleSidebar: () => void;
 		onNavigate: (direction: -1 | 1) => void;
 		onGoToday: () => void;
+		onSearch: () => void;
 		onSettings: (event: MouseEvent) => void;
 		settingsEnabled: boolean;
 		onViewModeChange: (mode: 'week' | 'three-day' | 'day') => void;
@@ -89,6 +91,26 @@
 					{@render chevron('M9 6l6 6-6 6')}
 				</button>
 			</div>
+			<button
+				class="search-button"
+				aria-label="Search entries"
+				title="Search entries (/)"
+				onclick={onSearch}
+			>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.8"
+					stroke-linecap="round"
+					aria-hidden="true"
+				>
+					<circle cx="11" cy="11" r="6.5" />
+					<path d="m20 20-4-4" />
+				</svg>
+			</button>
 			<select
 				class="view-select"
 				class:view-day={viewMode === 'day'}
@@ -186,6 +208,7 @@
 	.date-navigation button,
 	.view-select,
 	.sidebar-toggle,
+	.search-button,
 	.settings-button {
 		border: 1px solid var(--border);
 		border-radius: var(--radius-small);
@@ -242,6 +265,7 @@
 	}
 
 	.settings-button,
+	.search-button,
 	.sidebar-toggle {
 		display: grid;
 		width: 28px;
@@ -254,6 +278,7 @@
 	.date-navigation button:hover,
 	.view-select:hover,
 	.sidebar-toggle:hover,
+	.search-button:hover,
 	.settings-button:hover:not(:disabled) {
 		background: var(--surface-raised);
 	}

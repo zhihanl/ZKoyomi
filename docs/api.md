@@ -25,6 +25,17 @@ The read API contracts are:
   `1970-01-01T00:00:00Z` when it is `null`) as `before` and its `id` as
   `beforeId`. A page shorter than `limit` ends the history. Missing or invalid
   parameters return 400. An unknown calendar, or one without tasks, returns 404.
+- `GET /api/search?q=<text>` returns
+  `{ "items": CalendarItem[], "truncated": boolean, "failedCalendars": string[] }`
+  for every enabled calendar. Items are those whose title contains `q`
+  case-insensitively, across all time, with each recurring series represented
+  once by its first occurrence starting at or after now (or its last
+  occurrence when the series has ended). Undated tasks come first, sorted by
+  title, followed by dated entries newest first. At most 50 items are returned;
+  `truncated` is `true` when more matched. `failedCalendars` lists the names of
+  calendars whose provider rejected the search; their results are omitted
+  rather than failing the request. A missing, blank, or over-long (more than
+  200 characters) `q` returns 400.
 
 `PATCH /api/items/:id` accepts an `ItemPatch` plus optional `calendarId` for a
 same-source calendar change; targets from another source are rejected. A task

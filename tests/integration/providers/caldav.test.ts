@@ -12,6 +12,7 @@ import {
 	fetchCaldavSyncSnapshot,
 	listCaldavCalendars,
 	patchCaldavItem,
+	searchCaldavItems,
 	testCaldavConnection
 } from '#lib/server/providers/caldav.js';
 import type { Calendar, CalendarItem } from '#lib/calendar/types.js';
@@ -487,6 +488,74 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 			expect(cleared.task?.timing).toBe('undated');
 		} finally {
 			await deleteCaldavItem(source, item.id, etag);
+		}
+	});
+
+	it('searches SUMMARY case-insensitively across events and tasks without a time range', async () => {
+		const token = randomUUID().slice(0, 8);
+		const now = Temporal.Now.zonedDateTimeISO('UTC');
+		const oldStart = now.subtract({ years: 3 }).round({ smallestUnit: 'hour' });
+		const event = await createCaldavItem(source, events.id, {
+			kind: 'event',
+			title: `Search ${token.toUpperCase()} event`,
+			start: oldStart,
+			end: oldStart.add({ hours: 1 })
+		});
+		const task = await createCaldavItem(source, events.id, {
+			kind: 'task',
+			title: `search ${token} task`,
+			start: null,
+			end: null,
+			allDay: false
+		});
+		const series = await createCaldavItem(source, events.id, {
+			kind: 'event',
+			title: `Search ${token} series`,
+			start: now.subtract({ days: 3 }).round({ smallestUnit: 'hour' }),
+			end: now
+				.subtract({ days: 3 })
+				.round({ smallestUnit: 'hour' })
+				.add({ hours: 1 }),
+			recurrenceRule: { frequency: 'daily' }
+		});
+		try {
+			const found = await searchCaldavItems(
+				source,
+				events,
+				token.toLowerCase(),
+				now.toInstant().toString()
+			);
+			const titles = found.map((item) => item.title).sort();
+			expect(titles).toEqual(
+				[
+					`Search ${token.toUpperCase()} event`,
+					`Search ${token} series`,
+					`search ${token} task`
+				].sort()
+			);
+			const occurrence = found.find((item) => item.title.endsWith('series'));
+			expect(occurrence?.recurrence).not.toBeNull();
+			expect(
+				Temporal.Instant.compare(
+					(occurrence!.start as Temporal.ZonedDateTime).toInstant(),
+					now.toInstant()
+				)
+			).toBeGreaterThanOrEqual(0);
+			expect(
+				found.filter((item) => item.title.endsWith('series'))
+			).toHaveLength(1);
+			expect(
+				await searchCaldavItems(
+					source,
+					events,
+					`${token}-missing`,
+					now.toInstant().toString()
+				)
+			).toEqual([]);
+		} finally {
+			await deleteCaldavItem(source, event.id, event.etag);
+			await deleteCaldavItem(source, task.id, task.etag);
+			await deleteCaldavItem(source, series.id, undefined, { scope: 'series' });
 		}
 	});
 

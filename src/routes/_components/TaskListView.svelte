@@ -297,6 +297,7 @@
 		style:--calendar-color={itemCalendar?.color ?? 'var(--accent)'}
 	>
 		<input
+			class="task-check"
 			type="checkbox"
 			checked={done}
 			disabled={item.readOnly}
@@ -651,23 +652,11 @@
 		gap: 10px;
 		border-bottom: 1px solid var(--border);
 		padding: 0 8px;
+		--task-check-size: 16px;
 	}
 
 	.task-row.editing {
 		background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-	}
-
-	.task-row input {
-		flex: 0 0 auto;
-		width: 16px;
-		height: 16px;
-		margin: 0;
-		accent-color: var(--calendar-color);
-		cursor: pointer;
-	}
-
-	.task-row input:disabled {
-		cursor: not-allowed;
 	}
 
 	.task-open {

@@ -165,7 +165,7 @@ Inbox, Today, and Tomorrow SHALL show the number of open tasks in each view, hid
 - **THEN** Today's badge shows 5 with overdue emphasis and an accessible description
 
 ### Requirement: Task list interaction
-Each task row SHALL show a completion checkbox, title, calendar color, and its date or time where relevant. Activating a row SHALL open the entry editor for that task. Read-only tasks SHALL NOT offer editable controls.
+Each task row SHALL show a completion checkbox, title, calendar color, and its date or time where relevant. The checkbox SHALL use the same calendar-colored styling as task blocks on the calendar grid: a rounded box bordered in the calendar color that fills with the calendar color and a check mark when completed. Activating a row SHALL open the entry editor for that task. Read-only tasks SHALL NOT offer editable controls.
 
 #### Scenario: Edit from a task list
 - **WHEN** the user activates a task row
@@ -174,6 +174,10 @@ Each task row SHALL show a completion checkbox, title, calendar color, and its d
 #### Scenario: Read-only task row
 - **WHEN** a task belongs to a read-only calendar
 - **THEN** its completion control is disabled and the editor does not permit changes
+
+#### Scenario: Colored completion checkbox
+- **WHEN** an open task from a calendar with a custom color appears in a task list
+- **THEN** its checkbox border uses that calendar's color, and checking it fills the box with the same color and a check mark, matching the task's appearance on the calendar grid
 
 ### Requirement: Quick-add task
 Each task view with a writable destination SHALL show a quick-add input at the top. Submitting a title SHALL create a task: undated from Inbox and calendar views, date-only on the view's date from Today and Tomorrow. It SHALL go to the viewed calendar in calendar views and to the default task calendar elsewhere.

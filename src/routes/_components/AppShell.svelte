@@ -2,6 +2,8 @@
 	import { onMount, onDestroy, untrack, tick, type Snippet } from 'svelte';
 	import { writable } from 'svelte/store';
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
 	import {
@@ -14,6 +16,7 @@
 	import CalendarToolbar from './CalendarToolbar.svelte';
 	import EntryPanel from './EntryPanel.svelte';
 	import RecurrenceDialog from './RecurrenceDialog.svelte';
+	import SearchDialog from './SearchDialog.svelte';
 	import RepeatIcon from './RepeatIcon.svelte';
 	import TimeAxisHeader from './TimeAxisHeader.svelte';
 	import {
@@ -150,6 +153,7 @@
 		'general'
 	);
 	let settingsTrigger: HTMLElement | null = null;
+	let searchOpen = $state(false);
 	const itemState = $state({
 		items: [] as CalendarItem[],
 		loading: false,
@@ -900,6 +904,81 @@
 	function goToday(): void {
 		focusDate = Temporal.Now.zonedDateTimeISO(displayZone).toPlainDate();
 		initialScrollApplied = false;
+	}
+
+	function openSearch(): void {
+		if (!showGrid || searchOpen) return;
+		searchOpen = true;
+	}
+
+	function closeSearch(): void {
+		if (!searchOpen) return;
+		searchOpen = false;
+		void tick().then(() =>
+			document
+				.querySelector<HTMLButtonElement>('button[aria-label="Search entries"]')
+				?.focus()
+		);
+	}
+
+	/** Resolves with the first element matching `selector` within `timeoutMs`. */
+	function waitForElement(
+		selector: string,
+		timeoutMs = 4000
+	): Promise<HTMLElement | null> {
+		return new Promise((resolve) => {
+			const deadline = performance.now() + timeoutMs;
+			const check = () => {
+				const element = document.querySelector<HTMLElement>(selector);
+				if (element) resolve(element);
+				else if (performance.now() > deadline) resolve(null);
+				else requestAnimationFrame(check);
+			};
+			check();
+		});
+	}
+
+	async function openSearchResult(item: CalendarItem): Promise<void> {
+		closeSearch();
+		if (editorOpen) closeEditor();
+		const selector = (attribute: string) =>
+			`[${attribute}="${CSS.escape(item.id)}"]`;
+		const nextFrame = () =>
+			new Promise<void>((done) => requestAnimationFrame(() => done()));
+		if (item.start === null) {
+			await goto(resolve('/tasks/[view=taskView]', { view: 'inbox' }));
+			const row = await waitForElement(selector('data-task-id'));
+			if (!row) return;
+			row.scrollIntoView({ block: 'center' });
+			openTask(taskStore.find(item.id) ?? item, row);
+			return;
+		}
+		const calendar = calendars.find((entry) => entry.id === item.calendarId);
+		if (calendar && !calendar.visible)
+			setCalendarVisibility([calendar.id], true);
+		focusDate =
+			item.start instanceof Temporal.PlainDate
+				? item.start
+				: toDisplayZone(item.start, displayZone).toPlainDate();
+		const element = await waitForElement(selector('data-item-id'));
+		if (!element) return;
+		// Suppress the range-change scroll so the entry stays in view.
+		initialScrollApplied = true;
+		await nextFrame();
+		element.scrollIntoView({ block: 'center' });
+		openTask(
+			itemState.items.find((entry) => entry.id === item.id) ?? item,
+			element
+		);
+	}
+
+	function toggleSearchCompletion(item: CalendarItem): Promise<CalendarItem> {
+		if (!item.task) throw new Error('Only tasks can be completed');
+		return updateItem(item, {
+			scope: item.recurrence ? 'occurrence' : 'series',
+			etag: item.etag,
+			status: item.task.status === 'COMPLETED' ? 'NEEDS-ACTION' : 'COMPLETED'
+		});
 	}
 
 	function openItem(item: CalendarItem, event?: Event): void {
@@ -1686,6 +1765,7 @@
 		if (event.defaultPrevented) return;
 		if (scopeDialog) return;
 		if (settingsOpen) return;
+		if (searchOpen) return;
 		if (event.key === 'Escape' && pointerState.phase !== 'idle') {
 			event.preventDefault();
 			dispatchPointer({ type: 'escape' });
@@ -1746,6 +1826,14 @@
 		) {
 			event.preventDefault();
 			toggleTimeAxis();
+		} else if (
+			event.key === '/' &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey
+		) {
+			event.preventDefault();
+			openSearch();
 		} else if (event.key.toLowerCase() === 't') goToday();
 		else if (event.key === 'ArrowLeft') navigate(-1);
 		else if (event.key === 'ArrowRight') navigate(1);
@@ -2932,6 +3020,7 @@
 			onToggleSidebar={() => (sidebarOpen = !sidebarOpen)}
 			onNavigate={navigate}
 			onGoToday={goToday}
+			onSearch={openSearch}
 			onSettings={openSettings}
 			settingsEnabled={mounted}
 			onViewModeChange={(mode) => (viewMode = mode)}
@@ -3245,6 +3334,17 @@
 		<RecurrenceDialog {...scopeDialog} onChoose={finishRecurrenceScope} />
 	{/if}
 
+	{#if searchOpen}
+		<SearchDialog
+			{calendars}
+			{displayZone}
+			timeFormat={preferences.timeFormat}
+			onClose={closeSearch}
+			onSelect={(item) => void openSearchResult(item)}
+			onToggleCompletion={toggleSearchCompletion}
+		/>
+	{/if}
+
 	<EntryPanel
 		open={editorOpen}
 		{selectedItem}
@@ -3469,10 +3569,6 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.item-chip .task-check {
-		margin: 0;
 	}
 
 	.all-day-bar {
@@ -3739,39 +3835,8 @@
 		background: color-mix(in srgb, var(--calendar-color) 38%, var(--surface));
 	}
 
-	.task-check {
-		display: grid;
-		flex: none;
-		width: 12px;
-		height: 12px;
-		margin: 1.5px 0 0;
-		border: 1.5px solid
-			color-mix(in srgb, var(--calendar-color) 75%, var(--text));
-		border-radius: 3px;
-		appearance: none;
-		background: transparent;
-		cursor: pointer;
-		place-content: center;
-	}
-
-	.task-check:checked {
-		border-color: var(--calendar-color);
-		background: var(--calendar-color);
-	}
-
-	.task-check:checked::after {
-		width: 3px;
-		height: 6px;
-		margin-top: -1px;
-		border: solid #fff;
-		border-width: 0 1.5px 1.5px 0;
-		content: '';
-		transform: rotate(45deg);
-	}
-
-	.task-check:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 1px;
+	.timed-item .task-check {
+		margin-top: 1.5px;
 	}
 
 	.completed {

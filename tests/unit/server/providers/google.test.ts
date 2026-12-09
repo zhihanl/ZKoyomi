@@ -13,7 +13,8 @@ import {
 	writeGoogleSyncEvent,
 	resetGoogleForTests,
 	invalidateGoogle,
-	deleteGoogleItem
+	deleteGoogleItem,
+	searchGoogleItems
 } from '#lib/server/providers/google.js';
 import type { ServerSource } from '#lib/server/sources.js';
 
@@ -964,6 +965,116 @@ describe('Google Calendar adapter', () => {
 		expect(items[0].readOnly).toBe(false);
 		expect(eventsList).toHaveBeenCalledWith(
 			expect.objectContaining({ singleEvents: true, showDeleted: true })
+		);
+	});
+
+	it('searches titles and collapses series to their next or last instance', async () => {
+		const list = vi.fn().mockResolvedValue({
+			data: {
+				items: [{ id: 'primary', summary: 'Primary', accessRole: 'writer' }]
+			}
+		});
+		const eventsList = vi
+			.fn()
+			.mockResolvedValueOnce({
+				data: {
+					items: [
+						{
+							id: 'single',
+							summary: 'Dental checkup',
+							start: { dateTime: '2020-01-01T09:00:00Z' },
+							end: { dateTime: '2020-01-01T10:00:00Z' }
+						},
+						{
+							id: 'ongoing',
+							summary: 'Dental floss',
+							recurrence: ['RRULE:FREQ=DAILY'],
+							etag: '"master"',
+							start: { dateTime: '2026-12-01T09:00:00Z' },
+							end: { dateTime: '2026-12-01T10:00:00Z' }
+						},
+						{
+							id: 'ended',
+							summary: 'Dental course',
+							recurrence: ['RRULE:FREQ=WEEKLY;COUNT=2'],
+							start: { dateTime: '2026-11-01T09:00:00Z' },
+							end: { dateTime: '2026-11-01T10:00:00Z' }
+						},
+						{ id: 'gone', status: 'cancelled' }
+					],
+					nextPageToken: 'page-2'
+				}
+			})
+			.mockResolvedValueOnce({ data: { items: [] } });
+		const instance = (id: string, recurringEventId: string, start: string) => ({
+			id,
+			recurringEventId,
+			summary:
+				recurringEventId === 'ongoing' ? 'Dental floss' : 'Dental course',
+			originalStartTime: { dateTime: start },
+			start: { dateTime: start },
+			end: { dateTime: start.replace('T09', 'T10') }
+		});
+		const instances = vi.fn().mockImplementation(({ eventId, timeMin }) => {
+			if (eventId === 'ongoing')
+				return Promise.resolve({
+					data: {
+						items: [instance('ongoing_1', 'ongoing', '2026-12-08T09:00:00Z')]
+					}
+				});
+			if (timeMin) return Promise.resolve({ data: { items: [] } });
+			return Promise.resolve({
+				data: {
+					items: [
+						instance('ended_1', 'ended', '2026-11-01T09:00:00Z'),
+						instance('ended_2', 'ended', '2026-11-08T09:00:00Z')
+					]
+				}
+			});
+		});
+		setGoogleClientFactoryForTests(
+			() =>
+				({
+					calendarList: { list },
+					events: { list: eventsList, instances }
+				}) as unknown as ReturnType<typeof google.calendar>
+		);
+		const [calendar] = await listGoogleCalendars(source);
+		const items = await searchGoogleItems(
+			source,
+			calendar,
+			'dental',
+			'2026-12-07T12:00:00Z'
+		);
+		expect(items.map((item) => [item.title, item.start?.toString()])).toEqual([
+			['Dental checkup', '2020-01-01T09:00:00+00:00[UTC]'],
+			['Dental floss', '2026-12-08T09:00:00+00:00[UTC]'],
+			['Dental course', '2026-11-08T09:00:00+00:00[UTC]']
+		]);
+		expect(items[1].recurrence?.seriesId).toBeDefined();
+		expect(items[1].seriesEtag).toBe('"master"');
+		expect(items[1].recurrenceRule).toMatchObject({ frequency: 'daily' });
+		expect(eventsList).toHaveBeenCalledTimes(2);
+		expect(eventsList).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({ q: 'dental', singleEvents: false })
+		);
+		expect(eventsList).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({ pageToken: 'page-2' })
+		);
+		expect(instances).toHaveBeenCalledWith(
+			expect.objectContaining({
+				eventId: 'ongoing',
+				timeMin: '2026-12-07T12:00:00Z',
+				maxResults: 1
+			})
+		);
+		expect(instances).toHaveBeenCalledWith(
+			expect.objectContaining({
+				eventId: 'ended',
+				timeMax: '2026-12-07T12:00:00Z'
+			})
 		);
 	});
 

@@ -20,6 +20,7 @@ import { MAX_REMINDER_MINUTES } from '../../calendar/reminders.js';
 import { HttpError, providerHttpError } from '../errors.js';
 import {
 	parseCalendarObject,
+	parseSearchObject,
 	parseTaskObject,
 	type TaskWindow
 } from '../ical/parse.js';
@@ -428,6 +429,64 @@ export async function fetchCaldavItems(
 	if (startedAt === currentGeneration())
 		caldavRangeCache.set(cacheKey, { version, items });
 	return items;
+}
+
+/**
+ * Finds every object in a calendar whose SUMMARY contains `query`, matched
+ * case-insensitively without a time range. Series are collapsed to one item.
+ */
+export async function searchCaldavItems(
+	source: ServerSource,
+	calendar: Calendar,
+	query: string,
+	now: string
+): Promise<CalendarItem[]> {
+	const { handle, actual } = await calendarVersion(source, calendar);
+	const componentNames = [
+		...(calendar.supports.events ? ['VEVENT'] : []),
+		...(calendar.supports.tasks ? ['VTODO'] : [])
+	];
+	const responses = await Promise.all(
+		componentNames.map((component) =>
+			handle.client.fetchCalendarObjects({
+				calendar: actual,
+				filters: [
+					{
+						'comp-filter': {
+							_attributes: { name: 'VCALENDAR' },
+							'comp-filter': {
+								_attributes: { name: component },
+								'prop-filter': {
+									_attributes: { name: 'SUMMARY' },
+									'text-match': {
+										_attributes: { collation: 'i;unicode-casemap' },
+										_text: query
+									}
+								}
+							}
+						}
+					}
+				]
+			})
+		)
+	);
+	const objects = [
+		...new Map(
+			responses.flat().map((object) => [object.url, object] as const)
+		).values()
+	];
+	return objects.flatMap((object) =>
+		object.data
+			? parseSearchObject(
+					String(object.data),
+					calendar,
+					source,
+					object.url,
+					object.etag ?? null,
+					now
+				)
+			: []
+	);
 }
 
 async function calendarVersion(

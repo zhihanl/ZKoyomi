@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-08-add-entry-search -->
+
+### add-entry-search
+
+- Add a search button beside the date navigation in the Calendar toolbar, also opened with the `/` shortcut, that shows a search dialog with a title-matching, autocompleting results list.
+- Show events with their calendar-colored dot and tasks with a calendar-colored checkbox that completes or reopens the task in place; completed tasks appear struck through.
+- Navigate from a result to the calendar range containing the entry, or to the Inbox task view for undated tasks, with the entry brought into view.
+- Add a server search endpoint that queries every enabled calendar for matching titles across all time.
+- Restyle task-list completion checkboxes to use the calendar-colored checkbox already used on the grid so grid, task lists, and search results look consistent.
+
+Out of scope: matching on description or location, a search button in task views, per-occurrence results for recurring series, and saved or recent searches.
+
+[Archived proposal](openspec/changes/archive/2026-12-08-add-entry-search/proposal.md)
+
 <!-- openspec-archive: 2026-12-08-add-reminder-notifications -->
 
 ### add-reminder-notifications

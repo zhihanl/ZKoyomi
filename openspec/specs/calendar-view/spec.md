@@ -307,7 +307,7 @@ The system SHALL, when the calendar view opens, scroll the time grid so the curr
 - **THEN** the current time is visible without scrolling
 
 ### Requirement: Date navigation
-The system SHALL let the user move to the previous or next range, jump to today, and switch between week, three-day, and day views using an accessible toolbar dropdown. Existing keyboard shortcuts SHALL remain functional. Previous/next navigation SHALL advance by 7, 3, or 1 calendar days according to the selected view.
+The system SHALL let the user move to the previous or next range, jump to today, and switch between week, three-day, and day views using an accessible toolbar dropdown, and SHALL show a search button beside the date navigation controls that opens the entry search dialog. Existing keyboard shortcuts SHALL remain functional and `/` SHALL open search. Previous/next navigation SHALL advance by 7, 3, or 1 calendar days according to the selected view.
 
 #### Scenario: Next week by keyboard
 - **WHEN** the user presses the Right arrow key in week view
@@ -339,6 +339,10 @@ The system SHALL let the user move to the previous or next range, jump to today,
 #### Scenario: Keyboard and narrow-screen view selection
 - **WHEN** the user operates the view dropdown using a keyboard or on a narrow screen
 - **THEN** all three options remain available, the selected option is exposed accessibly, and native selection keys do not trigger calendar navigation
+
+#### Scenario: Search button
+- **WHEN** Calendar view is shown
+- **THEN** a search button with a magnifying glass icon appears beside the date navigation controls, styled like the other toolbar controls, and activating it opens the search dialog
 
 ### Requirement: Entry panel
 The system SHALL open an anchored entry editor when the user clicks an item, showing its details and allowing edits to title, times, all-day status, calendar, and completion (for tasks), and deletion.
@@ -733,15 +737,15 @@ The sidebar SHALL show a joined Calendar/Tasks control that switches between the
 - **THEN** both segments are focusable, show visible focus, and expose which view is current
 
 ### Requirement: Calendar controls hidden in task views
-While a task view is shown, the toolbar SHALL keep the sidebar toggle and Settings, SHALL show the task view's title in place of the date heading, and SHALL hide date navigation, Today, and the view dropdown. Date navigation shortcuts SHALL be inactive, and C SHALL focus the quick-add input when one is offered.
+While a task view is shown, the toolbar SHALL keep the sidebar toggle and Settings, SHALL show the task view's title in place of the date heading, and SHALL hide date navigation, Today, the search button, and the view dropdown. Date navigation and search shortcuts SHALL be inactive, and C SHALL focus the quick-add input when one is offered.
 
 #### Scenario: Toolbar in a task view
 - **WHEN** the Tomorrow task view is shown
-- **THEN** the toolbar shows the sidebar toggle, the heading Tomorrow, and Settings, without date navigation or the view dropdown
+- **THEN** the toolbar shows the sidebar toggle, the heading Tomorrow, and Settings, without date navigation, search, or the view dropdown
 
 #### Scenario: Shortcuts in a task view
-- **WHEN** the user presses the Right arrow key or T outside an input in a task view
-- **THEN** the view does not change
+- **WHEN** the user presses the Right arrow key, T, or `/` outside an input in a task view
+- **THEN** the view does not change and no search dialog opens
 - **AND** pressing C focuses quick-add instead of opening a calendar draft
 
 ### Requirement: Recurring entry deletion scope

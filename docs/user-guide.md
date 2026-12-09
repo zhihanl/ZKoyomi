@@ -106,6 +106,22 @@ You can also double-click (or double-tap) or drag in the grid or all-day row,
 or press C outside an input or dialog to create an entry. A single click on
 empty space does nothing, which avoids accidental drafts.
 
+### Searching for entries
+
+Use the magnifying glass beside the date navigation, or press **/** outside an
+input, to search every enabled calendar by title. Results update as you type
+and include entries from any year and from calendars hidden on the grid.
+Events show their calendar-colored dot; tasks show a calendar-colored checkbox
+that you can check or uncheck right there to complete or reopen the task, with
+completed tasks struck through. Tasks with no date come first, followed by the
+newest entries. Each recurring series appears once, dated by its next
+occurrence (or its last one when the series has ended). Use Up/Down and Enter
+or click a result to open it: dated entries move the calendar to their date in
+the current view and open the editor, and undated tasks open in the Inbox task
+view. Press Escape or click outside to close. If a calendar cannot be searched,
+the other results still appear with a notice. The search is unavailable in
+task views.
+
 Timed entries show a title and, when the block has room, a time range in the
 active display time zone (for example, `9:00am - 1:20pm`).
 Overnight or multi-day entries include dates on both endpoints. Short or
@@ -152,7 +168,9 @@ The sidebar's **Tasks** button shows the overdue count in both Calendar and
 Tasks, and hides the badge when no tasks are overdue.
 
 Tick a row's checkbox to complete or reopen it, or select the row to open it
-in the entry editor. Completing one occurrence of a recurring task completes
+in the entry editor. The checkbox is outlined in the task's calendar color and
+fills with that color when completed, matching task blocks on the calendar grid
+and search results. Completing one occurrence of a recurring task completes
 only that occurrence and removes it from the series as an independent completed
 task. It loses the repeat indicator, and reopening it keeps it independent.
 Future occurrences remain open, and each recurring series appears once per list.
@@ -277,8 +295,9 @@ keeps the draft and issues no notification-triggering provider operation.
 ## Settings
 
 Open Settings using the cog at the far right of the calendar toolbar. The
-toolbar groups previous, Today, and next navigation beside the Calendar view
-dropdown, with Settings last. The controls remain available on narrow screens.
+toolbar groups previous, Today, and next navigation, then the search button,
+beside the Calendar view dropdown, with Settings last. The controls remain
+available on narrow screens.
 The popup has General, Time zones, Reminders, Sources, and Sync sections;
 Escape closes it and calendar shortcuts are suspended while it is open.
 

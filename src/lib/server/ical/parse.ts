@@ -475,6 +475,63 @@ export function parseCalendarObject(
 	return items;
 }
 
+/**
+ * Parses an object for search results: one item per series. Non-recurring
+ * components are returned as-is; recurring series return the first occurrence
+ * starting at or after `now`, or the last occurrence when the series ended.
+ */
+export function parseSearchObject(
+	data: string,
+	calendar: Calendar,
+	source: ServerSource,
+	href: string,
+	etag: string | null,
+	now: string
+): CalendarItem[] {
+	const root = new ICAL.Component(ICAL.parse(data));
+	const nowMs = Temporal.Instant.from(now).epochMilliseconds;
+	const items: CalendarItem[] = [];
+	for (const kind of ['vevent', 'vtodo']) {
+		const components = root.getAllSubcomponents(kind);
+		const masters = components.filter(
+			(component) => !component.hasProperty('recurrence-id')
+		);
+		const exceptions = components.filter((component) =>
+			component.hasProperty('recurrence-id')
+		);
+		for (const master of masters) {
+			const event = new ICAL.Event(master, {
+				exceptions: relatedExceptions(master, exceptions)
+			});
+			if (!isRecurringMaster(master, event)) {
+				const item = componentForItem(master, calendar, source, href, etag);
+				if (item) items.push(item);
+				continue;
+			}
+			let chosen: OccurrenceDetails | null = null;
+			const iterator = event.iterator();
+			for (let count = 0; count < MAX_OCCURRENCE_ITERATIONS; count++) {
+				const occurrence = iterator.next();
+				if (!occurrence) break;
+				chosen = occurrenceDetails(event, occurrence);
+				if (chosen.startDate.toJSDate().getTime() >= nowMs) break;
+			}
+			if (!chosen) continue;
+			const item = occurrenceItem(
+				master,
+				event,
+				chosen,
+				calendar,
+				source,
+				href,
+				etag
+			);
+			if (item) items.push(item);
+		}
+	}
+	return items;
+}
+
 export interface TaskWindow {
 	/** Occurrences starting from here through `to` are all returned. */
 	from: string;
