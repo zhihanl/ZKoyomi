@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
 <!-- openspec-archive: 2026-12-09-fix-ios-push-vapid-subject -->
 
 ### fix-ios-push-vapid-subject
