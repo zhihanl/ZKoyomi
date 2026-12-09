@@ -8,7 +8,7 @@ Let users organise connected calendars into custom groups and adjust their prese
 
 ### Requirement: Custom calendar groups
 
-The sidebar SHALL display ungrouped enabled calendars first without a heading, followed by ordered, named custom groups. Groups SHALL permit calendars from different connections. An Add group button at the bottom of the sidebar SHALL create an empty group with a nonempty name. Calendars SHALL belong to at most one group.
+The sidebar SHALL display ungrouped enabled calendars first without a heading, followed by ordered, named custom groups. Groups SHALL permit calendars from different connections. An Add group button at the bottom of the sidebar SHALL create an empty group with a nonempty name. Calendars SHALL belong to at most one group. Consecutive groups and their calendar rows SHALL follow one another with no vertical gap.
 
 #### Scenario: Initial organisation
 
@@ -32,9 +32,15 @@ The sidebar SHALL display ungrouped enabled calendars first without a heading, f
 - **THEN** that section reserves no blank space above the first group
 - **AND** dragging a calendar reveals an ungrouped drop target without shifting existing groups
 
+#### Scenario: No gap between groups
+
+- **WHEN** two groups with calendars are listed one after the other
+- **THEN** the header of the second group starts where the last calendar row of the first group ends
+- **AND** starting a drag shifts no rows or groups
+
 ### Requirement: Calendar and group ordering
 
-Users SHALL be able to drag groups to reorder them and drag calendars to reorder them or move them between groups and the ungrouped area, regardless of connection. Group movement SHALL preserve member order. Moves SHALL NOT change calendar identity, provider data, visibility, or source enablement.
+Users SHALL be able to drag groups to reorder them and drag calendars to reorder them or move them between groups and the ungrouped area, regardless of connection. Group movement SHALL preserve member order. Moves SHALL NOT change calendar identity, provider data, visibility, or source enablement. While dragging, a copy of the row or group SHALL follow the pointer and a thin insertion line SHALL mark where it will land; nothing moves until the drop is saved.
 
 #### Scenario: Drag from the row
 
@@ -61,6 +67,12 @@ Users SHALL be able to drag groups to reorder them and drag calendars to reorder
 
 - **WHEN** the user moves a group before another group
 - **THEN** the header and its ordered members move together while ungrouped calendars remain first
+
+#### Scenario: Drag copy and insertion line
+
+- **WHEN** the user drags a calendar over the lower half of another row
+- **THEN** a floating copy of the dragged row follows the pointer, the original row is dimmed in place, and a thin line below the hovered row marks where it will land
+- **AND** no row changes position until the drop is saved, and the line moves above the row when the pointer is over its upper half
 
 #### Scenario: Cancel a drag
 
