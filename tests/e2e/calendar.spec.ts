@@ -2328,7 +2328,7 @@ test('prompts for recurring grid moves and resizes even with Control, and cancel
 });
 
 for (const theme of ['light', 'dark']) {
-	test(`keeps repeat indicators visible in short crowded blocks and all-day overflow in ${theme} theme`, async ({
+	test(`right-aligns repeat indicators in short crowded blocks and all-day overflow in ${theme} theme`, async ({
 		page
 	}) => {
 		await page.setViewportSize({ width: 375, height: 800 });
@@ -2365,6 +2365,17 @@ for (const theme of ['light', 'dark']) {
 			...Array.from({ length: 3 }, (_, i) => ({
 				...recurring,
 				id: `timed-${i}`,
+				kind: i === 1 ? 'task' : 'event',
+				task:
+					i === 1
+						? {
+								status: 'NEEDS-ACTION',
+								timing: 'start-due',
+								start: '2026-12-07T10:00:00+00:00[UTC]',
+								due: '2026-12-07T10:15:00+00:00[UTC]',
+								completedAt: null
+							}
+						: null,
 				title: `Very long recurring title ${i} that should not hide its indicator`,
 				allDay: false,
 				start: '2026-12-07T10:00:00+00:00[UTC]',
@@ -2373,6 +2384,17 @@ for (const theme of ['light', 'dark']) {
 			...Array.from({ length: 4 }, (_, i) => ({
 				...recurring,
 				id: `all-${i}`,
+				kind: i === 1 ? 'task' : 'event',
+				task:
+					i === 1
+						? {
+								status: 'COMPLETED',
+								timing: 'date',
+								start: '2026-12-07',
+								due: null,
+								completedAt: '2026-12-07T12:00:00Z'
+							}
+						: null,
 				title: `All day repeat ${i}`,
 				allDay: true,
 				start: '2026-12-07',
@@ -2390,7 +2412,7 @@ for (const theme of ['light', 'dark']) {
 							name: 'Read-only',
 							color: '#345678',
 							readOnly: true,
-							supports: { events: true, tasks: false },
+							supports: { events: true, tasks: true },
 							visible: true,
 							capabilities: { recurrence: 'read-only' }
 						}
@@ -2412,16 +2434,6 @@ for (const theme of ['light', 'dark']) {
 		await page.getByLabel('Calendar view').selectOption('day');
 		await expect(page.locator('.day-heading')).toHaveCount(1);
 		await expect(page.locator('.timed-item .repeat-indicator')).toHaveCount(3);
-		for (const indicator of await page
-			.locator('.timed-item .repeat-indicator')
-			.all()) {
-			await expect(indicator).toBeVisible();
-			const box = (await indicator.boundingBox())!;
-			const parent = (await indicator.locator('..').boundingBox())!;
-			expect(box.width).toBeGreaterThan(0);
-			expect(box.x + box.width).toBeLessThanOrEqual(parent.x + parent.width);
-			expect(box.y + box.height).toBeLessThanOrEqual(parent.y + parent.height);
-		}
 		await expect(
 			page.locator('.all-day-bar .repeat-indicator')
 		).not.toHaveCount(0);
@@ -2429,6 +2441,22 @@ for (const theme of ['light', 'dark']) {
 		await expect(
 			page.locator('.overflow-popover .repeat-indicator').first()
 		).toBeVisible();
+		for (const indicator of await page
+			.locator(
+				'.timed-item .repeat-indicator, .all-day-bar .repeat-indicator, .overflow-popover .repeat-indicator'
+			)
+			.all()) {
+			await expect(indicator).toBeVisible();
+			const box = (await indicator.boundingBox())!;
+			const parent = (await indicator.locator('..').boundingBox())!;
+			expect(box.width).toBeGreaterThan(0);
+			const rightGap = parent.x + parent.width - (box.x + box.width);
+			const topGap = box.y - parent.y;
+			expect(rightGap).toBeGreaterThanOrEqual(0);
+			expect(rightGap).toBeCloseTo(3, 0);
+			expect(topGap).toBeCloseTo(rightGap, 0);
+			expect(box.y + box.height).toBeLessThanOrEqual(parent.y + parent.height);
+		}
 		await page.locator('.overflow-popover .item-chip').first().click();
 		const editor = page.getByRole('complementary', { name: 'Entry editor' });
 		await expect(editor).toContainText('Daily');

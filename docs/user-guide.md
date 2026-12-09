@@ -2,6 +2,16 @@
 
 [Back to README](../README.md)
 
+On iPhone or iPad, use Safari's **Share > Add to Home Screen** to save ZKoyomi
+as a web app. Keep **Open as Web App** on if offered. If an existing shortcut
+opens in Safari or still shows the old icon, remove it and add it again.
+
+On iOS and iPadOS 16.4 or later, open ZKoyomi from its Home Screen icon and
+choose **Settings > General > Enable Home Screen badge**. Allow notifications
+when prompted; ZKoyomi uses this permission for the badge and does not send
+push notifications. The icon shows the overdue task count and clears at zero.
+The count refreshes while ZKoyomi is open, not while the app is closed.
+
 ## Calendar grid
 
 The time axis uses 12-hour labels such as `1 PM` by default. Choose 24-hour
@@ -101,9 +111,10 @@ crowded blocks prioritize the title; the complete title and range remain
 available on hover and to assistive technology. All-day entries remain
 date-based and do not show clock times.
 
-Recurring events and tasks show a repeat symbol (↻) on timed blocks, all-day
-bars, overflow entries, task rows, and in the editor. The indicator remains
-visible for completed tasks and read-only entries.
+Recurring events and tasks show a monochrome, unboxed two-arrow repeat icon on timed blocks, all-day
+bars, overflow entries, task rows, and in the editor. On calendar entries and
+task rows, it is right-aligned with equal top and right spacing. The indicator remains visible for completed
+tasks and read-only entries.
 
 ## Tasks
 
@@ -127,10 +138,16 @@ are hidden in task views. On narrow screens, choosing a view closes the drawer.
 - **A calendar** lists its open tasks: No date first, then one heading per
   date.
 
+Timed task rows show a start–end range in the display time zone when both times
+are available, using the selected 12- or 24-hour format. Ranges that cross
+midnight show both dates. Tasks with only a start or due time show that time.
+
 Inbox, Today, and Tomorrow show a count badge for their open tasks; Today's
 count description also includes the number of overdue tasks. Sidebar calendar
 visibility only affects the grid: every enabled task calendar is included in
 task views. Calendars disabled in Sources are excluded throughout the app.
+The sidebar's **Tasks** button shows the overdue count in both Calendar and
+Tasks, and hides the badge when no tasks are overdue.
 
 Tick a row's checkbox to complete or reopen it, or select the row to open it
 in the entry editor. Completing one occurrence of a recurring task completes

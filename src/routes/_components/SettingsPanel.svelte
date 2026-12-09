@@ -23,6 +23,10 @@
 	let {
 		preferences,
 		preferenceError,
+		badgePermission,
+		badgePermissionPending,
+		badgePermissionError,
+		onEnableBadge,
 		timeAxisPreferences,
 		displayZone,
 		referenceTime,
@@ -37,6 +41,10 @@
 	}: {
 		preferences: GeneralPreferences;
 		preferenceError: string | null;
+		badgePermission: typeof Notification.permission | null;
+		badgePermissionPending: boolean;
+		badgePermissionError: string | null;
+		onEnableBadge: () => Promise<void>;
 		timeAxisPreferences: TimeAxisPreferences;
 		displayZone: string;
 		referenceTime: number;
@@ -310,6 +318,36 @@
 								</option>{/each}
 						</select>
 					</label>
+				{/if}
+				{#if badgePermission !== null}
+					<h3>Home Screen badge</h3>
+					{#if badgePermission === 'granted'}
+						<p>
+							Shows the overdue task count. Manage badge visibility in your
+							device settings.
+						</p>
+					{:else if badgePermission === 'denied'}
+						<p>
+							Allow notifications and badges for ZKoyomi in your device settings
+							to show the overdue task count.
+						</p>
+					{:else}
+						<p>
+							Your device requires notification permission to show the overdue
+							task count on the app icon. ZKoyomi will not send push
+							notifications.
+						</p>
+						<button
+							type="button"
+							disabled={badgePermissionPending}
+							onclick={onEnableBadge}
+						>
+							Enable Home Screen badge
+						</button>
+					{/if}
+					{#if badgePermissionError}<p role="alert">
+							{badgePermissionError}
+						</p>{/if}
 				{/if}
 			{:else if section === 'time-zones'}
 				<TimeZoneSettings

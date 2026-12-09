@@ -1,0 +1,14 @@
+{
+	"name": "ZKoyomi",
+	"short_name": "ZKoyomi",
+	"id": "./",
+	"start_url": "./",
+	"display": "standalone",
+	"icons": [
+		{
+			"src": "apple-touch-icon.png",
+			"sizes": "180x180",
+			"type": "image/png"
+		}
+	]
+}

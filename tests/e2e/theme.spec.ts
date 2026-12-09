@@ -1,5 +1,41 @@
 import { expect, test } from './fixtures.js';
 
+test('uses the app icon in the sidebar, browser tab, and iOS home screen metadata', async ({
+	page
+}) => {
+	await page.goto('/');
+	const brand = page.getByRole('link', { name: 'ZKoyomi home' }).locator('img');
+	await expect(brand).toBeVisible();
+	const source = await brand.evaluate(async (img: HTMLImageElement) => {
+		await img.decode();
+		return img.src;
+	});
+	const favicon = page.locator('link[rel="icon"][type="image/svg+xml"]');
+	await expect(favicon).toHaveJSProperty('href', source);
+
+	const touchIcon = page.locator(
+		'link[rel="apple-touch-icon"][sizes="180x180"]'
+	);
+	const size = await touchIcon.evaluate(async (link: HTMLLinkElement) => {
+		const icon = new Image();
+		icon.src = link.href;
+		await icon.decode();
+		return [icon.naturalWidth, icon.naturalHeight];
+	});
+	expect(size).toEqual([180, 180]);
+
+	const manifestURL = await page
+		.locator('link[rel="manifest"]')
+		.evaluate((link: HTMLLinkElement) => link.href);
+	const response = await page.request.get(manifestURL);
+	await expect(response).toBeOK();
+	const manifest = await response.json();
+	expect(manifest.display).toBe('standalone');
+	expect(new URL(manifest.icons[0].src, manifestURL).href).toBe(
+		await touchIcon.evaluate((link: HTMLLinkElement) => link.href)
+	);
+});
+
 test('shows the app and follows the system color scheme', async ({ page }) => {
 	await page.emulateMedia({ colorScheme: 'light' });
 	await page.goto('/');

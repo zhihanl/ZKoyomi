@@ -2,6 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { on } from 'svelte/events';
 	import { resolve } from '$app/paths';
+	import favicon from '#lib/assets/favicon.svg';
 	import type { Calendar, Source } from '#lib/calendar/types.js';
 	import type { TaskCounts } from '#lib/calendar/tasks/derive.js';
 	import {
@@ -78,6 +79,7 @@
 		{ id: null, name: '', calendarIds: organised.ungrouped },
 		...organised.groups
 	]);
+	const overdueCount = $derived(taskCounts?.overdue ?? 0);
 	const views = $derived([
 		{
 			key: 'inbox' as const,
@@ -89,7 +91,7 @@
 			key: 'today' as const,
 			label: 'Today',
 			count: taskCounts?.today ?? 0,
-			overdue: taskCounts?.overdue ?? 0
+			overdue: overdueCount
 		},
 		{
 			key: 'tomorrow' as const,
@@ -575,7 +577,10 @@
 	class="sidebar"
 	aria-label={mode === 'tasks' ? 'Tasks' : 'Calendars'}
 >
-	<a class="brand" href={resolve('/')} aria-label="ZKoyomi home">ZKoyomi</a>
+	<a class="brand" href={resolve('/')} aria-label="ZKoyomi home">
+		<img src={favicon} alt="" width="24" height="24" />
+		ZKoyomi
+	</a>
 	<nav class="view-switch" aria-label="Application views">
 		<a
 			href={resolve('/')}
@@ -589,9 +594,16 @@
 				? resolve('/tasks/calendar/[id]', { id: lastCalendarId })
 				: resolve('/tasks/[view=taskView]', { view: lastNamedView })}
 			aria-current={mode === 'tasks' ? 'page' : undefined}
+			aria-describedby={overdueCount > 0 ? 'tasks-overdue-count' : undefined}
 			onclick={onNavigate}
 		>
 			Tasks
+			{#if overdueCount > 0}
+				<span class="badge overdue" aria-hidden="true">{overdueCount}</span>
+				<span id="tasks-overdue-count" hidden>
+					{overdueCount} overdue {overdueCount === 1 ? 'task' : 'tasks'}
+				</span>
+			{/if}
 		</a>
 	</nav>
 	{#if mode === 'calendar'}
@@ -858,6 +870,9 @@
 		background: var(--surface);
 	}
 	.brand {
+		display: flex;
+		align-items: center;
+		gap: 8px;
 		margin: 0 12px 26px;
 		color: var(--text);
 		font-size: 18px;
@@ -911,6 +926,7 @@
 		flex: 1;
 		align-items: center;
 		justify-content: center;
+		gap: 6px;
 		padding: 0 4px;
 		color: var(--text-muted);
 		font-size: 13px;

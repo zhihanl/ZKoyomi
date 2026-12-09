@@ -14,6 +14,7 @@
 	import CalendarToolbar from './CalendarToolbar.svelte';
 	import EntryPanel from './EntryPanel.svelte';
 	import RecurrenceDialog from './RecurrenceDialog.svelte';
+	import RepeatIcon from './RepeatIcon.svelte';
 	import TimeAxisHeader from './TimeAxisHeader.svelte';
 	import {
 		detachesOccurrence,
@@ -126,6 +127,9 @@
 	const axisZoneIds = $derived([...visibleAxisZones, displayZone]);
 	const snapMinutes = $derived(preferences.snapMinutes);
 	let preferenceError = $state<string | null>(null);
+	let badgePermission = $state<typeof Notification.permission | null>(null);
+	let badgePermissionPending = $state(false);
+	let badgePermissionError = $state<string | null>(null);
 	let settingsOpen = $state(false);
 	let sidebarOpen = $state(true);
 	let narrowScreen = $state(false);
@@ -282,6 +286,7 @@
 	const sidebarTaskCounts = $derived(
 		taskState.loaded ? taskCounts(taskState.tasks, taskClock) : null
 	);
+	const overdueTaskCount = $derived(sidebarTaskCounts?.overdue);
 	const currentTaskView = $derived(
 		page.route.id === '/tasks/[view=taskView]'
 			? (page.params.view ?? null)
@@ -637,6 +642,22 @@
 	function closeSettings(): void {
 		settingsOpen = false;
 		void tick().then(() => settingsTrigger?.focus());
+	}
+
+	async function enableHomeScreenBadge(): Promise<void> {
+		if (badgePermission !== 'default' || badgePermissionPending) return;
+		badgePermissionPending = true;
+		badgePermissionError = null;
+		try {
+			badgePermission = await Notification.requestPermission();
+		} catch (error) {
+			badgePermissionError =
+				error instanceof Error
+					? error.message
+					: 'Could not request badge permission';
+		} finally {
+			badgePermissionPending = false;
+		}
 	}
 
 	function changePreferences(value: GeneralPreferences): boolean {
@@ -2559,6 +2580,11 @@
 		now = Temporal.Now.zonedDateTimeISO(displayZone);
 		focusDate = now.toPlainDate();
 		mounted = true;
+		const supportsHomeScreenBadge =
+			window.matchMedia('(display-mode: standalone)').matches &&
+			typeof navigator.setAppBadge === 'function' &&
+			typeof Notification !== 'undefined';
+		if (supportsHomeScreenBadge) badgePermission = Notification.permission;
 		void loadPresentation();
 		const unsubscribeClock = clock.subscribe((instant) => (clockNow = instant));
 		void loadCalendars()
@@ -2609,6 +2635,7 @@
 		}, 60_000);
 		const refreshOnFocus = async () => {
 			if (document.visibilityState === 'visible') {
+				if (supportsHomeScreenBadge) badgePermission = Notification.permission;
 				try {
 					await Promise.all([loadCalendars(), loadPresentation()]);
 					await Promise.all([
@@ -2656,6 +2683,13 @@
 
 	$effect(() => {
 		if (currentTaskView !== null) lastTaskView = currentTaskView;
+	});
+
+	$effect(() => {
+		if (badgePermission !== 'granted' || overdueTaskCount === undefined) return;
+		void navigator.setAppBadge(overdueTaskCount).catch((error: unknown) => {
+			console.warn('Could not update the Home Screen badge:', error);
+		});
 	});
 
 	$effect.pre(() => {
@@ -2858,14 +2892,14 @@
 								‹
 							</span>{/if}
 						{@render taskCheck(item)}
+						<span class="chip-title">{item.title || '(No title)'}</span>
 						{#if isRecurring(item)}<span
 								class="repeat-indicator"
 								aria-label="Repeats"
 								title="Repeats"
 							>
-								↻
+								<RepeatIcon />
 							</span>{/if}
-						<span class="chip-title">{item.title || '(No title)'}</span>
 						{#if bar.continuesRight}<span
 								aria-label="Continues after visible range"
 							>
@@ -2887,13 +2921,13 @@
 						data-draft-preview
 						style={`--calendar-color:${calendarColor(editorPreview?.calendarId ?? editorCalendarId)}; grid-column:${editorPreviewBar.startDayIndex + 2} / ${editorPreviewBar.endDayIndex + 2}; grid-row:1`}
 					>
+						<span class="chip-title">{editorPreview?.title || 'Draft'}</span>
 						{#if isRecurring( { recurrence: null, recurrenceRule: editorRecurrence } )}<span
 								class="repeat-indicator"
 								aria-label="Repeats"
 							>
-								↻
+								<RepeatIcon />
 							</span>{/if}
-						{editorPreview?.title || 'Draft'}
 					</div>
 				{/if}
 				{#each allDayLayout.overflowCounts as count, dayIndex (dayIndex)}
@@ -2930,14 +2964,14 @@
 								onclick={(event) => openItem(item, event)}
 							>
 								{@render taskCheck(item)}
+								<span class="chip-title">{item.title || '(No title)'}</span>
 								{#if isRecurring(item)}<span
 										class="repeat-indicator"
 										aria-hidden="true"
 										title="Repeats"
 									>
-										↻
+										<RepeatIcon />
 									</span>{/if}
-								<span class="chip-title">{item.title || '(No title)'}</span>
 							</button>
 						{/each}
 					</div>
@@ -3015,17 +3049,17 @@
 										onclick={(event) => openItem(block.item, event)}
 									>
 										{@render taskCheck(block.item)}
+										<span class="timed-item-content">
+											<span class="timed-title">{label.title}</span>
+											<span class="time-range">{label.range}</span>
+										</span>
 										{#if isRecurring(block.item)}<span
 												class="repeat-indicator"
 												aria-hidden="true"
 												title="Repeats"
 											>
-												↻
+												<RepeatIcon />
 											</span>{/if}
-										<span class="timed-item-content">
-											<span class="timed-title">{label.title}</span>
-											<span class="time-range">{label.range}</span>
-										</span>
 									</button>
 								{/each}
 								{#if timePreview}
@@ -3042,13 +3076,15 @@
 										data-draft-preview
 										style={`--calendar-color:${calendarColor(editorPreview?.calendarId ?? editorCalendarId)}; --top-min:${editorTimePreview.top}; --height-min:${editorTimePreview.height};`}
 									>
+										<span class="chip-title">
+											{editorPreview?.title || 'Draft'}
+										</span>
 										{#if isRecurring( { recurrence: null, recurrenceRule: editorRecurrence } )}<span
 												class="repeat-indicator"
 												aria-label="Repeats"
 											>
-												↻
+												<RepeatIcon />
 											</span>{/if}
-										{editorPreview?.title || 'Draft'}
 									</div>
 								{/if}
 							</div>
@@ -3116,6 +3152,10 @@
 		<SettingsPanel
 			{preferences}
 			{preferenceError}
+			{badgePermission}
+			{badgePermissionPending}
+			{badgePermissionError}
+			onEnableBadge={enableHomeScreenBadge}
 			{timeAxisPreferences}
 			{displayZone}
 			referenceTime={axisReferenceTime}
@@ -3133,11 +3173,15 @@
 
 <style>
 	.repeat-indicator {
-		flex: 0 0 auto;
-		align-self: flex-start;
-		line-height: 1;
-		font-size: 13px;
-		padding-top: 2px;
+		position: absolute;
+		top: 3px;
+		right: 3px;
+	}
+
+	.item-chip:has(> .repeat-indicator),
+	.timed-item:has(> .repeat-indicator),
+	.draft-ghost:has(> .repeat-indicator) {
+		padding-right: 21px;
 	}
 	.calendar-app {
 		--sidebar-width: 220px;
@@ -3254,6 +3298,7 @@
 	}
 
 	.item-chip {
+		position: relative;
 		z-index: 2;
 		display: flex;
 		min-width: 0;
@@ -3284,7 +3329,6 @@
 	}
 
 	.all-day-bar {
-		position: relative;
 		align-self: center;
 		min-height: 26px;
 	}
@@ -3340,12 +3384,15 @@
 	}
 
 	.draft-ghost {
+		display: flex;
+		gap: 6px;
 		border-color: var(--calendar-color);
 		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
 		color: var(--text);
 	}
 
 	.all-day-ghost {
+		position: relative;
 		align-self: center;
 		height: 22px;
 		margin: 2px;

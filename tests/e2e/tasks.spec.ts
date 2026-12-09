@@ -505,14 +505,92 @@ test('loads task routes directly and handles unknown routes', async ({
 	await expect(page.locator('[data-quick-add]')).toHaveCount(0);
 });
 
-test('applies and restores the selected time format in task lists', async ({
+test('shows the overdue count on the Tasks switch and hides it at zero', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	await mockBackend(page);
+	await page.goto('/');
+	const tasksLink = page
+		.getByRole('navigation', { name: 'Application views' })
+		.getByRole('link', { name: 'Tasks', exact: true });
+	const badge = tasksLink.locator('.badge');
+	await expect(badge).toBeVisible();
+	await expect(badge).toHaveText('2');
+	await expect(tasksLink).toHaveAccessibleDescription('2 overdue tasks');
+
+	await tasksLink.click();
+	await expect(page).toHaveURL(/\/tasks\/today$/);
+	await expect(badge).toHaveText('2');
+	await page.getByRole('checkbox', { name: 'Complete File expenses' }).click();
+	await expect(badge).toHaveText('1');
+	await expect(tasksLink).toHaveAccessibleDescription('1 overdue task');
+	await page.getByRole('checkbox', { name: 'Complete Call plumber' }).click();
+	await expect(badge).toHaveCount(0);
+	await expect(tasksLink).toHaveAccessibleDescription('');
+});
+
+test('updates the installed Home Screen badge only after permission is granted', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await useFixedClock(page);
+	await mockBackend(page);
+	const counts: number[] = [];
+	await page.exposeFunction('recordHomeScreenBadge', (count: number) => {
+		counts.push(count);
+	});
+	await page.addInitScript(() => {
+		const matchMedia = window.matchMedia.bind(window);
+		window.matchMedia = (query) =>
+			matchMedia(query === '(display-mode: standalone)' ? 'all' : query);
+		Object.defineProperty(navigator, 'setAppBadge', {
+			value: Reflect.get(window, 'recordHomeScreenBadge')
+		});
+		let permission: NotificationPermission = 'default';
+		Object.defineProperty(window, 'Notification', {
+			value: {
+				get permission() {
+					return permission;
+				},
+				async requestPermission() {
+					permission = 'granted';
+					return permission;
+				}
+			}
+		});
+	});
+
+	await page.goto('/tasks/today');
+	await expect(
+		page.getByRole('button', { name: 'Overdue 2', exact: true })
+	).toBeVisible();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const enableBadge = page.getByRole('button', {
+		name: 'Enable Home Screen badge'
+	});
+	await expect(enableBadge).toBeVisible();
+	expect(counts).toEqual([]);
+	await enableBadge.click();
+	await expect.poll(() => counts.at(-1)).toBe(2);
+	await page.keyboard.press('Escape');
+	await page.getByRole('checkbox', { name: 'Complete File expenses' }).click();
+	await expect.poll(() => counts.at(-1)).toBe(1);
+	await page.getByRole('checkbox', { name: 'Complete Call plumber' }).click();
+	await expect.poll(() => counts.at(-1)).toBe(0);
+});
+
+test('applies and restores the selected time format for task ranges', async ({
 	page
 }) => {
 	await useFixedClock(page);
 	await mockBackend(page);
 	await page.goto('/tasks/today');
-	const time = page.locator('[data-task-id="report"] .task-meta');
-	await expect(time).toContainText('3:00 PM');
+	const time = page.locator('[data-task-id="report"] .task-when');
+	await expect(time).toHaveText('2:00 PM - 3:00 PM');
+	await expect(page.locator('[data-task-id="plumber"] .task-when')).toHaveText(
+		'Today, 8:00 AM - 9:00 AM'
+	);
 
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByLabel('Time format').selectOption('24-hour');
@@ -525,12 +603,58 @@ test('applies and restores the selected time format in task lists', async ({
 			)
 		)
 		.toBe('24-hour');
-	await expect(time).toContainText('15:00');
+	await expect(time).toHaveText('14:00 - 15:00');
 	await page.keyboard.press('Escape');
 	await page.reload();
+	await expect(time).toHaveText('14:00 - 15:00');
+});
+
+test('shows both local dates for overnight tasks and omits synthetic times', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 320, height: 800 });
+	await useFixedClock(page, { timeZone: 'America/New_York' });
+	const dueOnly = task('due-only', 'Due only', { due: '2026-12-08T14:00:00Z' });
+	const duration = task('duration', 'Duration', {
+		due: '2026-12-08T16:00:00Z'
+	});
+	await mockBackend(page, {
+		tasks: [
+			task('overnight', 'Overnight upload', { due: '2026-12-08T05:15:00Z' }),
+			{
+				...dueOnly,
+				task: { ...dueOnly.task!, timing: 'due-only', start: null }
+			},
+			{
+				...duration,
+				task: { ...duration.task!, timing: 'start-duration', due: null }
+			},
+			{
+				...duration,
+				id: 'start-only',
+				title: 'Start only',
+				task: { ...duration.task!, timing: 'start-only', due: null }
+			}
+		]
+	});
+	await page.goto('/tasks/tomorrow');
+	const overnight = page.locator('[data-task-id="overnight"]');
+	await expect(overnight.locator('.task-when')).toHaveText(
+		'Today, 11:15 PM - Tomorrow, 12:15 AM'
+	);
+	const rowFits = await overnight.evaluate(
+		(row) => row.scrollWidth <= row.clientWidth
+	);
+	expect(rowFits).toBe(true);
+	await expect(page.locator('[data-task-id="due-only"] .task-when')).toHaveText(
+		'9:00 AM'
+	);
+	await expect(page.locator('[data-task-id="duration"] .task-when')).toHaveText(
+		'10:00 AM - 11:00 AM'
+	);
 	await expect(
-		page.locator('[data-task-id="report"] .task-meta')
-	).toContainText('15:00');
+		page.locator('[data-task-id="start-only"] .task-when')
+	).toHaveText('10:00 AM');
 });
 
 test('uses Catppuccin surfaces and overdue highlights on a dark operating system', async ({
@@ -565,10 +689,11 @@ test('uses Catppuccin surfaces and overdue highlights on a dark operating system
 			'color',
 			danger
 		);
-		await expect(taskSidebar(page).locator('.badge.overdue')).toHaveCSS(
-			'background-color',
-			danger
-		);
+		await expect(
+			taskSidebar(page)
+				.getByRole('link', { name: 'Tasks', exact: true })
+				.locator('.badge')
+		).toHaveCSS('background-color', danger);
 	}
 });
 
@@ -588,7 +713,9 @@ test('shows Today sections, badges, and completes and reopens tasks', async ({
 	await expect(
 		sidebar.getByRole('link', { name: /^Tomorrow/ })
 	).toHaveAccessibleName('Tomorrow (2 tasks)');
-	await expect(sidebar.locator('.badge.overdue')).toHaveCount(1);
+	await expect(
+		sidebar.getByRole('link', { name: /^Today/ }).locator('.badge.overdue')
+	).toBeVisible();
 
 	const overdue = page.getByRole('button', { name: /^Overdue/ });
 	await expect(overdue).toHaveAttribute('aria-expanded', 'true');
@@ -663,6 +790,12 @@ test('completes one recurring occurrence and lists each series once', async ({
 	await useFixedClock(page);
 	const backend = await mockBackend(page);
 	await page.goto('/tasks/today');
+	const recurringRow = page.getByRole('button', { name: /^Daily review/ });
+	const repeatBox = (await recurringRow.getByLabel('Repeats').boundingBox())!;
+	const rowBox = (await recurringRow.boundingBox())!;
+	const rightGap = rowBox.x + rowBox.width - (repeatBox.x + repeatBox.width);
+	expect(rightGap).toBeCloseTo(10, 0);
+	expect(repeatBox.y - rowBox.y).toBeCloseTo(rightGap, 0);
 	await page.getByRole('button', { name: /Completed/ }).click();
 	await page.getByRole('checkbox', { name: 'Complete Daily review' }).click();
 	await expect(

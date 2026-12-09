@@ -24,6 +24,7 @@
 	import { formatClockTime } from '#lib/calendar/time.js';
 	import type { TimeFormat } from '#lib/calendar/preferences.js';
 	import TaskTimeText from './TaskTimeText.svelte';
+	import RepeatIcon from './RepeatIcon.svelte';
 
 	export type TaskListViewTarget =
 		{ kind: TaskViewName } | { kind: 'calendar'; calendarId: string };
@@ -226,9 +227,36 @@
 		if (value instanceof Temporal.PlainDate) {
 			return showDate ? dayLabel(value) : '';
 		}
-		const zoned = value.withTimeZone(tasks.clock.zone);
-		const time = formatClockTime(zoned, tasks.clock.zone, format, 'task');
-		return showDate ? `${dayLabel(zoned.toPlainDate())}, ${time}` : time;
+		const { zone } = tasks.clock;
+		const formatTime = (
+			time: Temporal.ZonedDateTime,
+			date?: Temporal.PlainDate
+		) => {
+			const label = formatClockTime(time, zone, format, 'task');
+			return date ? `${dayLabel(date)}, ${label}` : label;
+		};
+		const start = item.task?.start;
+		const end =
+			item.task?.due ??
+			(item.task?.timing === 'start-duration' ? item.end : null);
+		if (
+			start instanceof Temporal.ZonedDateTime &&
+			end instanceof Temporal.ZonedDateTime
+		) {
+			const startDate = start.withTimeZone(zone).toPlainDate();
+			const endDate = end.withTimeZone(zone).toPlainDate();
+			const sameDay = startDate.equals(endDate);
+			const from = formatTime(
+				start,
+				showDate || !sameDay ? startDate : undefined
+			);
+			const to = formatTime(end, sameDay ? undefined : endDate);
+			return `${from} - ${to}`;
+		}
+		return formatTime(
+			value,
+			showDate ? value.withTimeZone(zone).toPlainDate() : undefined
+		);
 	}
 
 	function rowWhen(
@@ -288,13 +316,10 @@
 				)}
 		>
 			<span class="task-title">{item.title || '(No title)'}</span>
-			{#if isRecurring(item)}
-				<span class="task-repeat" title="Repeats" aria-label="Repeats">↻</span>
-			{/if}
 			<span class="task-meta">
 				{#if overdue}<span class="overdue-label">Overdue</span>{/if}
 				{#if when}
-					<span class:overdue-when={overdue}>
+					<span class="task-when" class:overdue-when={overdue}>
 						<TaskTimeText value={when} />
 					</span>
 				{/if}
@@ -304,6 +329,11 @@
 					<span class="visually-hidden">{itemCalendar.name}</span>
 				{/if}
 			</span>
+			{#if isRecurring(item)}
+				<span class="task-repeat" title="Repeats" aria-label="Repeats">
+					<RepeatIcon />
+				</span>
+			{/if}
 		</button>
 	</li>
 {/snippet}
@@ -662,19 +692,29 @@
 		overflow-wrap: anywhere;
 	}
 
+	.task-open:has(> .task-repeat) {
+		padding-right: 10px;
+	}
+
 	.task-repeat {
+		flex: 0 0 auto;
+		align-self: flex-start;
 		color: var(--text-muted);
-		font-size: 12px;
 	}
 
 	.task-meta {
 		display: flex;
-		flex: 0 0 auto;
+		flex: 0 1 auto;
+		max-width: 60%;
 		align-items: center;
 		gap: 8px;
 		color: var(--text-muted);
 		font-size: 12px;
 		white-space: nowrap;
+	}
+
+	.task-when {
+		white-space: normal;
 	}
 
 	.overdue-label,
@@ -687,6 +727,7 @@
 	}
 
 	.calendar-dot {
+		flex: 0 0 auto;
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;

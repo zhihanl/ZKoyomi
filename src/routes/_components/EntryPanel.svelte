@@ -6,6 +6,7 @@
 		recurrenceSummary
 	} from '#lib/calendar/recurrence.js';
 	import RepeatMenu from './RepeatMenu.svelte';
+	import RepeatIcon from './RepeatIcon.svelte';
 	import type {
 		Calendar,
 		CalendarItem,
@@ -412,7 +413,7 @@
 				{/if}
 				{#if !completingOccurrence && ((selectedItem && isRecurring(selectedItem)) || (editorRecurrence && (editorRecurrence.frequency !== 'none' || editorRecurrence.custom)))}
 					<p class="field-row recurrence-summary">
-						<span aria-hidden="true">↻</span>
+						<span aria-hidden="true"><RepeatIcon /></span>
 						{recurrenceSummary(
 							editableRecurrence(editorRecurrence, editorTimeZone) ??
 								editorRecurrence
@@ -421,7 +422,7 @@
 				{/if}
 				{#if selectedCalendar?.capabilities?.recurrence === 'read-write'}
 					<div class="field-row">
-						<span class="field-icon" aria-hidden="true">↻</span>
+						<span class="field-icon" aria-hidden="true"><RepeatIcon /></span>
 						<span class="visually-hidden">Repeat</span>
 						<RepeatMenu
 							value={completingOccurrence ? null : editorRecurrence}
