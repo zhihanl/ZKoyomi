@@ -1,6 +1,27 @@
 import { expect, test } from './fixtures.js';
 import { Temporal } from 'temporal-polyfill';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+
+/**
+ * Waits until the scroll container's visible height has stopped changing,
+ * so late-loading all-day rows cannot shift the fit after it is measured.
+ */
+async function settledClientHeight(scroll: Locator): Promise<number> {
+	let previous = -1;
+	let stableReads = 0;
+	await expect
+		.poll(
+			async () => {
+				const height = await scroll.evaluate((element) => element.clientHeight);
+				stableReads = height === previous ? stableReads + 1 : 0;
+				previous = height;
+				return stableReads;
+			},
+			{ intervals: [150], timeout: 15_000 }
+		)
+		.toBeGreaterThanOrEqual(3);
+	return previous;
+}
 
 /**
  * Resizes the viewport so the time grid's visible height is `minZoom * 1440`,
@@ -10,16 +31,24 @@ async function fitViewportForMinZoom(page: Page, minZoom: number) {
 	const scroll = page.locator('.time-scroll');
 	await expect(scroll).toBeVisible();
 	const viewport = page.viewportSize()!;
-	const fixedHeight = await scroll.evaluate(
-		(element) => window.innerHeight - element.clientHeight
-	);
 	const target = Math.round(minZoom * 1440);
-	await page.setViewportSize({
-		width: viewport.width,
-		height: fixedHeight + target
-	});
 	await expect
-		.poll(() => scroll.evaluate((element) => element.clientHeight))
+		.poll(
+			async () => {
+				const settled = await settledClientHeight(scroll);
+				if (settled === target) return target;
+				const fixedHeight = await scroll.evaluate(
+					(element, height) => window.innerHeight - height,
+					settled
+				);
+				await page.setViewportSize({
+					width: viewport.width,
+					height: fixedHeight + target
+				});
+				return settledClientHeight(scroll);
+			},
+			{ timeout: 30_000 }
+		)
 		.toBe(target);
 }
 
