@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-08-add-multi-timezone-grid -->
+
+### add-multi-timezone-grid
+
+- Add secondary time-zone columns to the hour axis of the week, three-day, and day views. Each column shows the hour labels for its zone aligned to the same grid rows; the display time zone from General settings is always the right-most column, adjacent to the day columns.
+- Add a compact header above the hour axis with evenly spaced short labels (abbreviations or short names), without gutter icons. Clicking the primary label or pressing Z toggles secondary columns.
+- Settings > Time zones provides a searchable list of all IANA time zones, each showing its GMT offset, zone name, and representative city; a suggested group for the user's region is listed first. Choosing a zone appends it as a secondary column.
+- Remove secondary zones in Settings > Time zones. The display time zone cannot be removed from the grid (it is changed in General settings).
+- Secondary zone labels can be reordered by drag and drop; the display time zone is excluded from reordering and stays right-most.
+- Click the primary time-zone header, press Z in the calendar, or use Settings > Time zones to hide or restore secondary columns. Collapsed state and the ordered secondary zone list persist per browser alongside existing preferences.
+- Secondary columns are reference-only: events, tasks, day headings, today, the current-time indicator, creation, moving, resizing, and snapping continue to use the display time zone exclusively.
+- Add a **Time format** control to Settings → General with 12-hour and 24-hour options (default 12-hour, preserving current behavior). It applies immediately, persists per browser with the other General preferences, and is validated like them.
+- Apply the chosen format to every app-rendered time label: hour-axis labels in all axis columns, timed entry ranges (`9:00am - 1:20pm` vs `09:00 - 13:20`), task-list times in Inbox/Today/Tomorrow, and any other formatted clock time. Replace hard-coded and locale-dependent 12-hour formatting with one shared formatter.
+- Out of scope: per-entry time-zone editing (already covered), changing the display time zone from the grid header, showing secondary-zone dates on day headings, and the browser-native date/time pickers in the entry editor, whose clock format is controlled by the browser/OS locale.
+
+[Archived proposal](openspec/changes/archive/2026-12-08-add-multi-timezone-grid/proposal.md)
+
 <!-- openspec-archive: 2026-12-08-add-catppuccin-themes -->
 
 ### add-catppuccin-themes

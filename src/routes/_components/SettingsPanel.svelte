@@ -6,8 +6,11 @@
 		resolveDefaultTaskCalendar,
 		snapIntervals,
 		themes,
+		timeFormats,
 		type GeneralPreferences
 	} from '#lib/calendar/preferences.js';
+	import { supportedTimeZones } from '#lib/calendar/time-zones.js';
+	import type { TimeAxisPreferences } from '#lib/calendar/time-axis-preferences.js';
 	import type {
 		Calendar,
 		CalendarViewMode,
@@ -15,29 +18,40 @@
 	} from '#lib/calendar/types.js';
 	import SourcesSettings from './SourcesSettings.svelte';
 	import TaskSyncSettings from './TaskSyncSettings.svelte';
+	import TimeZoneSettings from './TimeZoneSettings.svelte';
 
 	let {
 		preferences,
 		preferenceError,
+		timeAxisPreferences,
+		displayZone,
+		referenceTime,
 		calendars = [],
 		sources = [],
 		initialSection = 'general',
 		onChange,
+		onTimeAxisChange,
 		onClose,
 		onSourceError,
 		onSourcesChanged
 	}: {
 		preferences: GeneralPreferences;
 		preferenceError: string | null;
+		timeAxisPreferences: TimeAxisPreferences;
+		displayZone: string;
+		referenceTime: number;
 		calendars?: Calendar[];
 		sources?: Source[];
 		initialSection?: 'general' | 'sources' | 'sync';
 		onChange: (value: GeneralPreferences) => boolean;
+		onTimeAxisChange: (value: TimeAxisPreferences) => boolean;
 		onClose: () => void;
 		onSourceError: (message: string | null) => void;
 		onSourcesChanged: (sourceId?: string) => Promise<void>;
 	} = $props();
-	let section = $state(untrack(() => initialSection));
+	let section = $state<'general' | 'time-zones' | 'sources' | 'sync'>(
+		untrack(() => initialSection)
+	);
 	let dialog: HTMLDialogElement;
 	const weekdays = [
 		'Monday',
@@ -48,13 +62,7 @@
 		'Saturday',
 		'Sunday'
 	];
-	const zones = [
-		...new Set([
-			'UTC',
-			Intl.DateTimeFormat().resolvedOptions().timeZone,
-			...Intl.supportedValuesOf('timeZone')
-		])
-	].sort();
+	const zones = supportedTimeZones();
 	const taskCalendars = $derived(
 		calendars.filter(
 			(calendar) => calendar.supports.tasks && !calendar.readOnly
@@ -135,6 +143,13 @@
 				General
 			</button>
 			<button
+				class:active={section === 'time-zones'}
+				aria-current={section === 'time-zones' ? 'page' : undefined}
+				onclick={() => (section = 'time-zones')}
+			>
+				Time zones
+			</button>
+			<button
 				class:active={section === 'sources'}
 				aria-current={section === 'sources' ? 'page' : undefined}
 				onclick={() => (section = 'sources')}
@@ -152,14 +167,16 @@
 		<section
 			aria-label={section === 'general'
 				? 'General settings'
-				: section === 'sources'
-					? 'Source settings'
-					: 'Task sync settings'}
+				: section === 'time-zones'
+					? 'Time zone settings'
+					: section === 'sources'
+						? 'Source settings'
+						: 'Task sync settings'}
 		>
+			{#if preferenceError}<p role="alert">{preferenceError}</p>{/if}
 			{#if section === 'general'}
 				<h3>General</h3>
 				<p>Preferences apply to this browser.</p>
-				{#if preferenceError}<p role="alert">{preferenceError}</p>{/if}
 				<label>
 					First day of week
 					<select
@@ -205,6 +222,22 @@
 						{#each zones as zone (zone)}<option value={zone}>
 								{zone}
 							</option>{/each}
+					</select>
+				</label>
+				<label>
+					Time format
+					<select
+						value={preferences.timeFormat}
+						onchange={(event) => {
+							const timeFormat = timeFormats.find(
+								(format) => format.value === event.currentTarget.value
+							)?.value;
+							if (timeFormat) onChange({ ...preferences, timeFormat });
+						}}
+					>
+						{#each timeFormats as format (format.value)}
+							<option value={format.value}>{format.label}</option>
+						{/each}
 					</select>
 				</label>
 				<label>
@@ -278,6 +311,13 @@
 						</select>
 					</label>
 				{/if}
+			{:else if section === 'time-zones'}
+				<TimeZoneSettings
+					preferences={timeAxisPreferences}
+					{displayZone}
+					{referenceTime}
+					onChange={onTimeAxisChange}
+				/>
 			{:else if section === 'sources'}
 				<SourcesSettings onChanged={onSourcesChanged} onError={onSourceError} />
 			{:else}
@@ -364,7 +404,7 @@
 	}
 	.settings-layout {
 		display: grid;
-		grid-template-columns: 100px minmax(0, 1fr);
+		grid-template-columns: 112px minmax(0, 1fr);
 	}
 	nav {
 		display: flex;
@@ -409,7 +449,7 @@
 		}
 		nav {
 			display: grid;
-			grid-template-columns: repeat(3, minmax(0, 1fr));
+			grid-template-columns: repeat(2, minmax(0, 1fr));
 			border-right: 0;
 			border-bottom: 1px solid var(--border);
 		}

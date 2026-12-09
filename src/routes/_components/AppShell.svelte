@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy, untrack, tick, type Snippet } from 'svelte';
+	import { writable } from 'svelte/store';
 	import { page } from '$app/state';
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
@@ -13,6 +14,7 @@
 	import CalendarToolbar from './CalendarToolbar.svelte';
 	import EntryPanel from './EntryPanel.svelte';
 	import RecurrenceDialog from './RecurrenceDialog.svelte';
+	import TimeAxisHeader from './TimeAxisHeader.svelte';
 	import {
 		detachesOccurrence,
 		isRecurring,
@@ -29,6 +31,13 @@
 		validatePreferences,
 		type GeneralPreferences
 	} from '#lib/calendar/preferences.js';
+	import {
+		defaultTimeAxisPreferences,
+		readTimeAxisPreferences,
+		saveTimeAxisPreferences,
+		validateTimeAxisPreferences,
+		type TimeAxisPreferences
+	} from '#lib/calendar/time-axis-preferences.js';
 	import {
 		ApiResponseError,
 		RecurrenceChangeError,
@@ -65,6 +74,7 @@
 		minutesFromLocalMidnight,
 		calendarViewRange,
 		daysInCalendarView,
+		formatClockTime,
 		formatTimedRange,
 		snapToStep,
 		toDisplayZone
@@ -89,6 +99,7 @@
 
 	const itemStore = createItemStore();
 	const taskStore = createTaskStore();
+	const taskTimeFormat = writable(defaultPreferences.timeFormat);
 	const clock = createClock();
 	const tasksMode = $derived(page.url.pathname.startsWith('/tasks'));
 	/** Anything but the calendar grid route renders the routed page instead. */
@@ -98,11 +109,21 @@
 	let calendarsLoaded = $state(false);
 	let savedGridScroll: number | null = null;
 	let preferences = $state<GeneralPreferences>({ ...defaultPreferences });
+	let timeAxisPreferences = $state<TimeAxisPreferences>({
+		...defaultTimeAxisPreferences
+	});
 	const displayZone = $derived(
 		preferences.timeZone === 'auto'
 			? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 			: preferences.timeZone
 	);
+	const secondaryAxisZones = $derived(
+		timeAxisPreferences.timeZones.filter((zone) => zone !== displayZone)
+	);
+	const visibleAxisZones = $derived(
+		timeAxisPreferences.collapsed ? [] : secondaryAxisZones
+	);
+	const axisZoneIds = $derived([...visibleAxisZones, displayZone]);
 	const snapMinutes = $derived(preferences.snapMinutes);
 	let preferenceError = $state<string | null>(null);
 	let settingsOpen = $state(false);
@@ -136,6 +157,12 @@
 	let viewMode = $state<CalendarViewMode>('week');
 	const firstDayOfWeek = $derived(preferences.firstDayOfWeek);
 	let focusDate = $state(Temporal.Now.zonedDateTimeISO().toPlainDate());
+	const axisReferenceTime = $derived(
+		focusDate.toZonedDateTime({
+			timeZone: displayZone,
+			plainTime: '12:00'
+		}).epochMilliseconds
+	);
 	let now = $state(Temporal.Now.zonedDateTimeISO());
 	let pxPerMin = $state(1);
 	let selectedItem = $state<CalendarItem | null>(null);
@@ -306,6 +333,7 @@
 		get clock() {
 			return taskClock;
 		},
+		timeFormat: taskTimeFormat,
 		get defaultCalendar() {
 			return defaultTaskCalendar;
 		},
@@ -619,6 +647,7 @@
 			if (valid.defaultView && valid.defaultView !== preferences.defaultView)
 				viewMode = valid.defaultView;
 			preferences = valid;
+			taskTimeFormat.set(valid.timeFormat);
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
 			initialScrollApplied = false;
 			preferenceError = null;
@@ -631,6 +660,29 @@
 			preferences = { ...preferences };
 			return false;
 		}
+	}
+
+	function changeTimeAxisPreferences(value: TimeAxisPreferences): boolean {
+		try {
+			const valid = validateTimeAxisPreferences(value);
+			saveTimeAxisPreferences(localStorage, valid);
+			timeAxisPreferences = valid;
+			preferenceError = null;
+			return true;
+		} catch (error) {
+			preferenceError =
+				error instanceof Error
+					? error.message
+					: 'Could not save time-axis preferences';
+			return false;
+		}
+	}
+
+	function toggleTimeAxis(): void {
+		changeTimeAxisPreferences({
+			...timeAxisPreferences,
+			collapsed: !timeAxisPreferences.collapsed
+		});
 	}
 
 	function pruneCalendarState(affected: ReadonlySet<string>): void {
@@ -1419,7 +1471,12 @@
 			throw new TypeError(`Timed item "${item.id}" has date-only values`);
 		}
 		const title = item.title || '(No title)';
-		const range = formatTimedRange(item.start, item.end, displayZone);
+		const range = formatTimedRange(
+			item.start,
+			item.end,
+			displayZone,
+			preferences.timeFormat
+		);
 		return {
 			title,
 			range,
@@ -1544,7 +1601,19 @@
 			}
 			return;
 		}
-		if (event.key.toLowerCase() === 't') goToday();
+		if (
+			event.key.toLowerCase() === 'z' &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			!event.shiftKey &&
+			!event.repeat &&
+			!editorOpen &&
+			pointerState.phase === 'idle'
+		) {
+			event.preventDefault();
+			toggleTimeAxis();
+		} else if (event.key.toLowerCase() === 't') goToday();
 		else if (event.key === 'ArrowLeft') navigate(-1);
 		else if (event.key === 'ArrowRight') navigate(1);
 		else if (event.key.toLowerCase() === 'w') viewMode = 'week';
@@ -2323,6 +2392,11 @@
 	}
 
 	function handlePointerDown(event: PointerEvent): void {
+		if (
+			event.target instanceof Element &&
+			event.target.closest('.time-axis-header')
+		)
+			return;
 		if (settingsOpen) return;
 		if (event.button !== 0 || pointerState.phase !== 'idle') return;
 		const target = pointerTargetAt(event);
@@ -2465,12 +2539,22 @@
 		document.addEventListener('pointerdown', closeDrawerOutside);
 		try {
 			preferences = readPreferences(localStorage);
+			taskTimeFormat.set(preferences.timeFormat);
 			viewMode = preferences.defaultView ?? 'week';
 		} catch (error) {
 			preferenceError =
 				error instanceof Error
 					? error.message
 					: 'Could not restore General preferences';
+		}
+		try {
+			timeAxisPreferences = readTimeAxisPreferences(localStorage);
+		} catch (error) {
+			preferenceError =
+				error instanceof Error
+					? error.message
+					: 'Could not restore time-axis preferences';
+			timeAxisPreferences = { ...defaultTimeAxisPreferences };
 		}
 		now = Temporal.Now.zonedDateTimeISO(displayZone);
 		focusDate = now.toPlainDate();
@@ -2632,6 +2716,9 @@
 			today={now.toPlainDate()}
 			{firstDayOfWeek}
 			{displayZone}
+			clockZones={[...secondaryAxisZones, displayZone]}
+			{now}
+			timeFormat={preferences.timeFormat}
 			dropDate={miniDropDate}
 			onSelectDate={(date) => {
 				focusDate = date;
@@ -2687,6 +2774,7 @@
 		<section
 			class="calendar-panel"
 			aria-label="Calendar"
+			style:--axis-zone-count={axisZoneIds.length}
 			hidden={!showGrid}
 			bind:this={calendarPanel}
 			onpointerdown={handlePointerDown}
@@ -2706,8 +2794,18 @@
 			{#if itemState.loading && itemState.items.length === 0}
 				<div class="loading" role="status">Loading calendars…</div>
 			{/if}
-			<div class="day-heading-grid" style={`--day-count:${dayDates.length}`}>
-				<div class="axis-heading"></div>
+			<div class="day-heading-grid" style:--day-count={dayDates.length}>
+				<div class="axis-heading">
+					<TimeAxisHeader
+						timeZones={secondaryAxisZones}
+						{displayZone}
+						collapsed={timeAxisPreferences.collapsed}
+						referenceTime={axisReferenceTime}
+						onTimeZonesChange={(timeZones) =>
+							changeTimeAxisPreferences({ ...timeAxisPreferences, timeZones })}
+						onToggleCollapsed={toggleTimeAxis}
+					/>
+				</div>
 				{#each dayDates as date (date.toString())}
 					<div class:today={date.toString() === today} class="day-heading">
 						<span>{formatDayLabel(date)}</span>
@@ -2718,9 +2816,10 @@
 
 			<div
 				class="all-day-grid"
-				style={`--day-count:${dayDates.length}; --row-count:${Math.max(1, allDayLayout.visibleRowCount)}`}
+				style:--day-count={dayDates.length}
+				style:--row-count={Math.max(1, allDayLayout.visibleRowCount)}
 			>
-				<div class="all-day-label">All day</div>
+				<div class="all-day-gutter"></div>
 				{#each dayDates as date, dayIndex (date.toString())}
 					<button
 						class="all-day-cell"
@@ -2853,17 +2952,36 @@
 				<div
 					class="time-grid"
 					bind:this={gridRoot}
-					style={`--day-count:${dayDates.length}; --px-per-min:${pxPerMin}`}
+					style:--day-count={dayDates.length}
+					style:--px-per-min={pxPerMin}
 				>
 					<div class="time-axis">
-						{#each Array.from({ length: 24 }, (_, hour) => hour) as hour (hour)}
-							{#if pxPerMin >= 0.75 || hour % 2 === 0}
-								<div class="hour-label" style={`--hour:${hour}`}>
-									{hour === 0
-										? ''
-										: `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}`}
-								</div>
-							{/if}
+						{#each axisZoneIds as timeZone (timeZone)}
+							<div class="hour-column">
+								{#each Array.from({ length: 23 }, (_, index) => index + 1) as hour (hour)}
+									{#if pxPerMin >= 0.75 || hour % 2 === 0}
+										{@const projectedTime = focusDate
+											.toZonedDateTime({
+												timeZone: displayZone,
+												plainTime: `${hour.toString().padStart(2, '0')}:00`
+											})
+											.withTimeZone(timeZone)}
+										<div
+											class="hour-label"
+											data-time-zone={timeZone}
+											data-hour={hour}
+											style:--hour={hour}
+										>
+											{formatClockTime(
+												projectedTime,
+												timeZone,
+												preferences.timeFormat,
+												'axis'
+											)}
+										</div>
+									{/if}
+								{/each}
+							</div>
 						{/each}
 					</div>
 					{#each dayDates as date, dayIndex (date.toString())}
@@ -2998,6 +3116,10 @@
 		<SettingsPanel
 			{preferences}
 			{preferenceError}
+			{timeAxisPreferences}
+			{displayZone}
+			referenceTime={axisReferenceTime}
+			onTimeAxisChange={changeTimeAxisPreferences}
 			{calendars}
 			{sources}
 			initialSection={settingsSection}
@@ -3046,6 +3168,10 @@
 	}
 
 	.calendar-panel {
+		--axis-zone-width: 44px;
+		--axis-label-padding: 6px;
+		--axis-zone-tracks: repeat(var(--axis-zone-count), minmax(0, 1fr));
+		--axis-width: calc(var(--axis-zone-count) * var(--axis-zone-width));
 		position: relative;
 		min-width: 0;
 		overflow: hidden;
@@ -3056,14 +3182,17 @@
 	.all-day-grid,
 	.time-grid {
 		display: grid;
-		grid-template-columns: 58px repeat(var(--day-count), minmax(0, 1fr));
+		grid-template-columns: var(--axis-width) repeat(
+				var(--day-count),
+				minmax(0, 1fr)
+			);
 	}
 
 	.day-heading-grid {
 		position: sticky;
 		z-index: 4;
 		top: 0;
-		height: 58px;
+		height: 36px;
 		border-bottom: 1px solid var(--border);
 		background: var(--surface);
 	}
@@ -3071,6 +3200,12 @@
 	.axis-heading,
 	.day-heading {
 		border-right: 1px solid var(--border);
+	}
+
+	.axis-heading {
+		position: relative;
+		z-index: 5;
+		overflow: visible;
 	}
 
 	.day-heading {
@@ -3104,18 +3239,10 @@
 		background: var(--surface);
 	}
 
-	.all-day-label,
-	.all-day-cell {
-		border-right: 1px solid var(--border);
-	}
-
-	.all-day-label {
-		z-index: 1;
+	.all-day-gutter {
+		grid-column: 1;
 		grid-row: 1 / span var(--row-count);
-		padding: 5px 4px;
-		color: var(--text-muted);
-		font-size: 10px;
-		text-align: right;
+		border-right: 1px solid var(--border);
 	}
 
 	.all-day-cell {
@@ -3274,13 +3401,15 @@
 	}
 
 	.time-scroll {
-		height: calc(100vh - 205px);
+		height: calc(100vh - 183px);
 		min-height: 360px;
 		overflow: auto;
 		overscroll-behavior: contain;
+		overscroll-behavior-y: none;
 	}
 
 	.time-grid {
+		--hour-height: calc(60px * var(--px-per-min));
 		position: relative;
 		min-height: calc(1440px * var(--px-per-min));
 	}
@@ -3292,17 +3421,26 @@
 	}
 
 	.time-axis {
+		display: grid;
+		grid-template-columns: var(--axis-zone-tracks);
 		border-right: 1px solid var(--border);
 		background: var(--surface);
 	}
 
+	.hour-column {
+		position: relative;
+	}
+
 	.hour-label {
 		position: absolute;
-		top: calc(var(--hour) * 60px * var(--px-per-min) - 7px);
-		right: 7px;
+		top: calc(var(--hour) * var(--hour-height) - 7px);
+		inset-inline: 0;
+		padding-inline: var(--axis-label-padding);
 		color: var(--text-muted);
 		font-size: 10px;
 		line-height: 14px;
+		text-align: center;
+		white-space: nowrap;
 	}
 
 	.day-column {
@@ -3310,9 +3448,9 @@
 		background-image: repeating-linear-gradient(
 			to bottom,
 			transparent 0,
-			transparent calc(30px * var(--px-per-min) - 1px),
-			var(--border) calc(30px * var(--px-per-min) - 1px),
-			var(--border) calc(30px * var(--px-per-min))
+			transparent calc(var(--hour-height) - 1px),
+			var(--border) calc(var(--hour-height) - 1px),
+			var(--border) var(--hour-height)
 		);
 	}
 
@@ -3506,7 +3644,10 @@
 		.day-heading-grid,
 		.all-day-grid,
 		.time-grid {
-			grid-template-columns: 42px repeat(var(--day-count), minmax(90px, 1fr));
+			grid-template-columns: var(--axis-width) repeat(
+					var(--day-count),
+					minmax(90px, 1fr)
+				);
 		}
 
 		.calendar-panel {
@@ -3514,7 +3655,7 @@
 		}
 
 		.time-scroll {
-			height: calc(100vh - 185px);
+			height: calc(100vh - 163px);
 		}
 
 		.day-heading-grid,

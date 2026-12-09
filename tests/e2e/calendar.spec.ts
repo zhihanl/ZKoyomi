@@ -2,20 +2,327 @@ import { expect, test } from './fixtures.js';
 import { Temporal } from 'temporal-polyfill';
 
 test.describe('time axis labels', () => {
-	test.use({ locale: 'en-CA' });
+	test.use({ locale: 'en-CA', timezoneId: 'UTC' });
+
+	test('shows live clocks for all configured zones below the month calendar', async ({
+		page
+	}) => {
+		await page.clock.install({ time: new Date('2026-01-15T12:34:00Z') });
+		await page.addInitScript(() => {
+			localStorage.setItem(
+				'zkoyomi.timeAxis',
+				JSON.stringify({
+					version: 1,
+					timeZones: ['Asia/Tokyo'],
+					collapsed: true
+				})
+			);
+		});
+		await page.goto('/');
+		const card = page.getByRole('region', { name: 'Current times' });
+		await expect(page.locator('.mini-calendar + .clock-card')).toBeVisible();
+		await expect(page.locator('.display-zone')).toHaveAttribute(
+			'aria-expanded',
+			'false'
+		);
+		await expect(card.locator('dt')).toHaveText(['JST', 'UTC']);
+		await expect(card.locator('dd')).toHaveText(['9:34 PM', '12:34 PM']);
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await page.getByLabel('Time format').selectOption('24-hour');
+		await page.keyboard.press('Escape');
+		await expect(card.locator('dd')).toHaveText(['21:34', '12:34']);
+		await page.clock.fastForward(60_000);
+		await expect(card.locator('dd')).toHaveText(['21:35', '12:35']);
+	});
 
 	test('uses uppercase AM and PM without locale-specific punctuation', async ({
 		page
 	}) => {
 		await page.goto('/');
 		const labels = page.locator('.hour-label');
-		await expect(labels).toHaveCount(24);
-		await expect(labels.nth(0)).toHaveText('');
-		await expect(labels.nth(1)).toHaveText('1 AM');
-		await expect(labels.nth(11)).toHaveText('11 AM');
-		await expect(labels.nth(12)).toHaveText('12 PM');
-		await expect(labels.nth(13)).toHaveText('1 PM');
-		await expect(labels.nth(23)).toHaveText('11 PM');
+		await expect(labels).toHaveCount(23);
+		await expect(labels.nth(0)).toHaveText('1 AM');
+		await expect(labels.nth(10)).toHaveText('11 AM');
+		await expect(labels.nth(11)).toHaveText('12 PM');
+		await expect(labels.nth(12)).toHaveText('1 PM');
+		await expect(labels.nth(22)).toHaveText('11 PM');
+	});
+
+	test('stops at midnight with hidden edge labels and hourly dividers', async ({
+		page
+	}) => {
+		await page.goto('/');
+		await expect(page.getByRole('button', { name: 'Settings' })).toBeEnabled();
+		await expect(
+			page.locator('.all-day-grid').getByText('All day', { exact: true })
+		).toHaveCount(0);
+		const scroll = page.locator('.time-scroll');
+		const labels = page.locator('.hour-label');
+		const column = page.locator('.day-column').first();
+		for (const zoomOut of [false, true]) {
+			if (zoomOut) {
+				await scroll.dispatchEvent('wheel', {
+					deltaY: 1000,
+					ctrlKey: true,
+					cancelable: true
+				});
+				await expect(page.locator('.time-grid')).toHaveCSS(
+					'--px-per-min',
+					'0.5'
+				);
+			}
+			await scroll.evaluate((element) => {
+				element.scrollTop = 120;
+			});
+			await scroll.hover();
+			await page.mouse.wheel(0, -2000);
+			await expect
+				.poll(() => scroll.evaluate((element) => element.scrollTop))
+				.toBe(0);
+			await expect(page.locator('.hour-label[data-hour="0"]')).toHaveCount(0);
+			await expect(page.locator('.hour-label[data-hour="24"]')).toHaveCount(0);
+			const hourHeight = zoomOut ? 30 : 60;
+			await expect(column).toHaveCSS(
+				'background-image',
+				new RegExp(`${hourHeight}px\\)$`)
+			);
+			const [scrollBox, labelBox, columnBox] = await Promise.all([
+				scroll.boundingBox(),
+				labels.first().boundingBox(),
+				column.boundingBox()
+			]);
+			expect(columnBox!.y).toBeCloseTo(scrollBox!.y, 0);
+			expect(labelBox!.y).toBeGreaterThan(scrollBox!.y);
+			expect(labelBox!.y + labelBox!.height).toBeLessThan(
+				scrollBox!.y + scrollBox!.height
+			);
+			await scroll.evaluate((element) => {
+				element.scrollTop = element.scrollHeight;
+			});
+			await expect(labels.last()).toBeInViewport({ ratio: 1 });
+		}
+	});
+
+	test('reports a time-zone save failure without changing the collapse option', async ({
+		page
+	}) => {
+		await page.addInitScript(() => {
+			const setItem = Storage.prototype.setItem;
+			Storage.prototype.setItem = function (key, value) {
+				if (key === 'zkoyomi.timeAxis')
+					throw new Error('Time-zone storage is full');
+				return setItem.call(this, key, value);
+			};
+		});
+		await page.goto('/');
+		await expect(page.getByRole('button', { name: 'Settings' })).toBeEnabled();
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		const settings = page.getByRole('dialog', {
+			name: 'Settings',
+			exact: true
+		});
+		await settings
+			.getByRole('button', { name: 'Time zones', exact: true })
+			.click();
+		const collapse = settings.getByLabel('Collapse secondary time zones');
+		await collapse.click();
+		await expect(collapse).not.toBeChecked();
+		await expect(settings.getByRole('alert')).toHaveText(
+			'Time-zone storage is full'
+		);
+		await expect(page.locator('.display-zone')).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
+	});
+
+	test('adds, reorders, collapses, removes, and restores secondary time zones', async ({
+		page
+	}) => {
+		await page.clock.setFixedTime(new Date('2026-01-15T12:00Z'));
+		await page.goto('/');
+		await expect(page.getByRole('button', { name: 'Settings' })).toBeEnabled();
+		await expect(page.locator('.calendar-panel svg')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		const picker = page.getByRole('dialog', { name: 'Settings', exact: true });
+		await picker
+			.getByRole('button', { name: 'Time zones', exact: true })
+			.click();
+		const search = picker.getByRole('searchbox', { name: 'Search time zones' });
+
+		await search.press('z');
+		await expect(
+			picker.getByLabel('Collapse secondary time zones')
+		).not.toBeChecked();
+		await search.fill('Tokyo');
+		const tokyoResult = picker.getByRole('button', {
+			name: 'GMT+09:00, Japan Standard Time, Tokyo',
+			exact: true
+		});
+		await tokyoResult.click();
+		await expect(
+			picker.getByRole('button', {
+				name: /Japan Standard Time, Tokyo, already added/
+			})
+		).toBeDisabled();
+		await search.fill('Los Angeles');
+		const losAngelesResult = picker.getByRole('button', {
+			name: /GMT-08:00, Pacific Standard Time, Los Angeles/
+		});
+		await losAngelesResult.click();
+		await picker.getByRole('button', { name: 'Close settings' }).click();
+
+		const tokyoLabel = page.locator('.zone-label[title*="Asia/Tokyo"]');
+		const losAngelesLabel = page.locator(
+			'.zone-label[title*="America/Los_Angeles"]'
+		);
+		await expect(page.locator('.zone-label')).toHaveText(['JST', 'PST', 'UTC']);
+		await expect(
+			page.locator('.hour-label[data-time-zone="Asia/Tokyo"][data-hour="15"]')
+		).toHaveText('12 AM');
+		await expect(
+			page.locator('.hour-label[data-time-zone="Asia/Tokyo"]')
+		).toHaveCount(23);
+		await expect(
+			page.locator('.hour-label[data-time-zone="America/Los_Angeles"]')
+		).toHaveCount(23);
+
+		const tokyoNoon = page.locator(
+			'.hour-label[data-time-zone="Asia/Tokyo"][data-hour="12"]'
+		);
+		const losAngelesNoon = page.locator(
+			'.hour-label[data-time-zone="America/Los_Angeles"][data-hour="12"]'
+		);
+		const [tokyoY, losAngelesY] = await Promise.all([
+			tokyoNoon.evaluate((element) => element.getBoundingClientRect().y),
+			losAngelesNoon.evaluate((element) => element.getBoundingClientRect().y)
+		]);
+		expect(tokyoY).toBe(losAngelesY);
+
+		const displayLabel = page.locator('.display-zone');
+		const [tokyoBox, tokyoText, displayText, tokyoHour] = await Promise.all([
+			tokyoLabel.boundingBox(),
+			tokyoLabel.locator('span').boundingBox(),
+			displayLabel.locator('span').boundingBox(),
+			tokyoNoon.boundingBox()
+		]);
+		expect(tokyoBox!.width).toBeLessThanOrEqual(46);
+		expect(tokyoBox!.width).toBeCloseTo(tokyoHour!.width, 1);
+		expect(tokyoBox!.x).toBeCloseTo(tokyoHour!.x, 1);
+		expect(tokyoText!.y).toBe(displayText!.y);
+		const headerBox = (await page.locator('.axis-heading').boundingBox())!;
+		const firstInset = tokyoText!.x - headerBox.x;
+		const lastInset =
+			headerBox.x + headerBox.width - displayText!.x - displayText!.width;
+		expect(Math.abs(firstInset - lastInset)).toBeLessThan(2);
+		expect(headerBox.height).toBeLessThanOrEqual(36);
+		const noonAlignment = await tokyoNoon.evaluate((element) => {
+			const range = document.createRange();
+			range.selectNodeContents(element);
+			const text = range.getBoundingClientRect();
+			const box = element.getBoundingClientRect();
+			return Math.abs(text.x + text.width / 2 - box.x - box.width / 2);
+		});
+		expect(noonAlignment).toBeLessThan(1);
+		const clocksFit = () =>
+			page
+				.locator('.hour-label')
+				.evaluateAll((labels) =>
+					labels.every((label) => label.scrollWidth <= label.clientWidth)
+				);
+		expect(await clocksFit()).toBe(true);
+
+		for (const [mode, days] of [
+			['week', 7],
+			['three-day', 3],
+			['day', 1]
+		] as const) {
+			await page.getByLabel('Calendar view').selectOption(mode);
+			await expect(page.locator('.day-column')).toHaveCount(days);
+			const [headingX, allDayX, timedX] = await Promise.all([
+				page
+					.locator('.day-heading')
+					.first()
+					.evaluate((element) => element.getBoundingClientRect().x),
+				page
+					.locator('.all-day-cell')
+					.first()
+					.evaluate((element) => element.getBoundingClientRect().x),
+				page
+					.locator('.day-column')
+					.first()
+					.evaluate((element) => element.getBoundingClientRect().x)
+			]);
+			expect(Math.abs(headingX - allDayX)).toBeLessThan(1);
+			expect(Math.abs(headingX - timedX)).toBeLessThan(1);
+		}
+
+		await tokyoLabel.click();
+		await expect(page.getByRole('menu')).toHaveCount(0);
+		await displayLabel.click();
+		await expect(
+			page.locator('.hour-label[data-time-zone="Asia/Tokyo"]')
+		).toHaveCount(0);
+		await expect(displayLabel).toHaveAttribute('aria-expanded', 'false');
+		await page.reload();
+		await expect(page.getByRole('button', { name: 'Settings' })).toBeEnabled();
+		await expect(page.locator('.zone-label')).toHaveText(['UTC']);
+		await page.keyboard.press('z');
+		await expect(displayLabel).toHaveAttribute('aria-expanded', 'true');
+		await page.keyboard.press('Control+z');
+		await expect(displayLabel).toHaveAttribute('aria-expanded', 'true');
+		await page.keyboard.press('c');
+		await page.getByLabel('Title', { exact: true }).fill('z');
+		await expect(displayLabel).toHaveAttribute('aria-expanded', 'true');
+		await page.keyboard.press('Escape');
+
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await picker
+			.getByRole('button', { name: 'Time zones', exact: true })
+			.click();
+		await picker.getByLabel('Collapse secondary time zones').check();
+		await expect(page.locator('.zone-label')).toHaveText(['UTC']);
+		await picker.getByLabel('Collapse secondary time zones').uncheck();
+		await picker.getByRole('button', { name: 'General', exact: true }).click();
+		await page.getByLabel('Time format').selectOption('24-hour');
+		await page.keyboard.press('Escape');
+		await expect(tokyoNoon).toHaveText('21:00');
+		expect(await clocksFit()).toBe(true);
+
+		await losAngelesLabel.dragTo(tokyoLabel);
+		await expect(page.locator('.zone-label')).toHaveText(['PST', 'JST', 'UTC']);
+		await tokyoLabel.press('Alt+ArrowLeft');
+		await expect(page.locator('.zone-label')).toHaveText(['JST', 'PST', 'UTC']);
+		await tokyoLabel.press('Alt+ArrowRight');
+		const saved = await page.evaluate(() =>
+			JSON.parse(localStorage.getItem('zkoyomi.timeAxis') ?? '{}')
+		);
+		expect(saved.timeZones).toEqual(['America/Los_Angeles', 'Asia/Tokyo']);
+		expect(saved.collapsed).toBe(false);
+
+		await page.setViewportSize({ width: 620, height: 640 });
+		await page.reload();
+		await expect(page.getByRole('button', { name: 'Settings' })).toBeEnabled();
+		await expect(
+			page.locator('.zone-label[title*="America/Los_Angeles"]')
+		).toBeVisible();
+		await expect(
+			page.locator('.zone-label[title*="Asia/Tokyo"]')
+		).toBeVisible();
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await picker
+			.getByRole('button', { name: 'Time zones', exact: true })
+			.click();
+		expect(
+			await picker.evaluate(
+				(element) => element.scrollWidth > element.clientWidth
+			)
+		).toBe(false);
+		await picker.getByRole('button', { name: 'Remove Tokyo' }).click();
+		await picker.getByRole('button', { name: 'Close settings' }).click();
+		await expect(
+			page.locator('.hour-label[data-time-zone="Asia/Tokyo"]')
+		).toHaveCount(0);
 	});
 });
 
@@ -1150,7 +1457,7 @@ test('persists calendar visibility and zoom preferences', async ({ page }) => {
 		page.getByRole('button', { name: 'Calendar visibility' })
 	).toHaveAttribute('aria-pressed', 'false');
 	await expect(grid).toHaveCSS('--px-per-min', '0.5');
-	await expect(page.locator('.hour-label')).toHaveCount(12);
+	await expect(page.locator('.hour-label')).toHaveCount(11);
 });
 
 test('click and keyboard shortcuts open default-length drafts', async ({

@@ -4,7 +4,24 @@
 
 ## Calendar grid
 
-The time axis uses 12-hour labels such as `1 PM`.
+The time axis uses 12-hour labels such as `1 PM` by default. Choose 24-hour
+time in General settings to show labels such as `13:00` instead. Midnight
+labels at the top and bottom edges are hidden. Scrolling stops at midnight, with
+the first clock labels fully visible below the top edge. Horizontal grid lines
+mark each hour; the time snap interval is configured separately.
+
+The time-axis header shows short names such as `JST` for the display time zone
+and any extra zones. Open **Settings > Time zones** to add or remove zones,
+search by name, city, or GMT offset, or collapse secondary columns. Regional
+suggestions appear first. Drag secondary zone headers to reorder them, or focus
+a header and press Alt+Left or Alt+Right. The primary display time zone stays on
+the right and is changed in **Settings > General**.
+
+Click the primary time-zone header or press **Z** in the calendar to hide or
+restore secondary columns. The shortcut is inactive while editing or using
+Settings. The zone list, its order, and the collapsed state are remembered in
+this browser. Secondary labels are for comparing clock times only; the grid
+and its interactions continue to use the display time zone.
 
 Use the sidebar toggle immediately before the date to hide or reopen the
 sidebar. On narrow screens it opens a drawer over the calendar; use the same
@@ -23,6 +40,10 @@ zone. Drag an editable grid event or task onto a day in the card to move its
 start to that date while keeping its time, duration, and all-day status. A
 multi-day entry starts on the chosen date. Recurring entries still ask which
 occurrences to change.
+
+The **Current times** card below the month calendar shows live clocks for the
+primary and all configured secondary time zones, even when the grid's secondary
+columns are collapsed. The clocks follow the time format in General settings.
 
 Drag anywhere on a calendar row or group header except its eye or **...**
 button to reorder it. Calendars can move between groups and the ungrouped area;
@@ -217,10 +238,13 @@ shortcuts are suspended while it is open.
 
 General preferences apply immediately and persist only in the current
 browser. Defaults are Monday week start, System theme, Automatic browser time
-zone, Week view, and 15-minute snapping. Choose any weekday, System/Light/Dark
+zone, 12-hour time, Week view, and 15-minute snapping. Choose any weekday, System/Light/Dark
 or Catppuccin Latte/Frappé/Macchiato/Mocha, an IANA display time zone,
-Day/3 days/Week as the view shown when the app opens (changing it also switches
-the current view), or 5/10/15/30/60-minute snapping. System follows the
+12-hour or 24-hour clock, Day/3 days/Week as the view shown when the app opens
+(changing it also switches the current view), or 5/10/15/30/60-minute snapping.
+The chosen clock format applies to calendar axis labels, timed entry ranges,
+and task-list times. Native date/time editor controls continue to follow the
+browser and operating system. System follows the
 operating system; the other themes override it for all surfaces and highlights,
 including overdue tasks and the calendar's current-time indicator. Catppuccin theme colours are
 from the MIT-licensed Catppuccin palette (https://github.com/catppuccin/catppuccin).

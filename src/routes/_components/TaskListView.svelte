@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { Temporal } from 'temporal-polyfill';
 	import type { TaskViewName } from '../../params.js';
 	import type { CalendarItem } from '#lib/calendar/types.js';
@@ -20,6 +21,9 @@
 		cursorAfter,
 		type CompletedCursor
 	} from '#lib/calendar/tasks/store.js';
+	import { formatClockTime } from '#lib/calendar/time.js';
+	import type { TimeFormat } from '#lib/calendar/preferences.js';
+	import TaskTimeText from './TaskTimeText.svelte';
 
 	export type TaskListViewTarget =
 		{ kind: TaskViewName } | { kind: 'calendar'; calendarId: string };
@@ -45,6 +49,11 @@
 	const calendarId = $derived(
 		view.kind === 'calendar' ? view.calendarId : null
 	);
+	let timeFormat = $state<TimeFormat>('12-hour');
+	const unsubscribeTimeFormat = tasks.timeFormat.subscribe((value) => {
+		timeFormat = value;
+	});
+	onDestroy(unsubscribeTimeFormat);
 	const viewedCalendar = $derived(
 		calendarId === null
 			? null
@@ -207,19 +216,29 @@
 		}).format(Date.UTC(date.year, date.month - 1, date.day));
 	}
 
-	function whenLabel(item: CalendarItem, showDate: boolean): string {
+	function whenLabel(
+		item: CalendarItem,
+		showDate: boolean,
+		format: TimeFormat
+	): string {
 		const value = scheduledValue(item);
 		if (value === null) return '';
 		if (value instanceof Temporal.PlainDate) {
 			return showDate ? dayLabel(value) : '';
 		}
 		const zoned = value.withTimeZone(tasks.clock.zone);
-		const time = new Intl.DateTimeFormat(undefined, {
-			timeZone: tasks.clock.zone,
-			hour: 'numeric',
-			minute: '2-digit'
-		}).format(zoned.epochMilliseconds);
+		const time = formatClockTime(zoned, tasks.clock.zone, format, 'task');
 		return showDate ? `${dayLabel(zoned.toPlainDate())}, ${time}` : time;
+	}
+
+	function rowWhen(
+		item: CalendarItem,
+		showDate: boolean,
+		format: TimeFormat
+	): string {
+		const overdue =
+			item.task?.status !== 'COMPLETED' && isOverdue(item, tasks.clock);
+		return whenLabel(item, showDate || overdue, format);
 	}
 
 	function headingLabel(date: Temporal.PlainDate): string {
@@ -235,11 +254,10 @@
 	}
 </script>
 
-{#snippet row(item: CalendarItem, showDate: boolean)}
+{#snippet row(item: CalendarItem, when: string)}
 	{@const done = item.task?.status === 'COMPLETED'}
 	{@const overdue = !done && isOverdue(item, tasks.clock)}
 	{@const itemCalendar = calendarFor(item)}
-	{@const when = whenLabel(item, showDate || overdue)}
 	{@const pending = item.id.startsWith('pending:')}
 	<li
 		class="task-row"
@@ -275,7 +293,11 @@
 			{/if}
 			<span class="task-meta">
 				{#if overdue}<span class="overdue-label">Overdue</span>{/if}
-				{#if when}<span class:overdue-when={overdue}>{when}</span>{/if}
+				{#if when}
+					<span class:overdue-when={overdue}>
+						<TaskTimeText value={when} />
+					</span>
+				{/if}
 				<span class="calendar-dot" title={itemCalendar?.name} aria-hidden="true"
 				></span>
 				{#if itemCalendar && calendarId === null}
@@ -304,7 +326,7 @@
 			{#if completedOpen}
 				<ul class="task-list">
 					{#each items as item (item.id)}
-						{@render row(item, showDate)}
+						{@render row(item, rowWhen(item, showDate, timeFormat))}
 					{/each}
 				</ul>
 				{#if calendarId !== null}
@@ -336,10 +358,10 @@
 
 <section
 	class="task-view"
+	data-task-view={view.kind}
 	aria-label={view.kind === 'calendar'
 		? `${viewedCalendar?.name ?? 'Task list'} tasks`
 		: 'Tasks'}
-	data-task-view={view.kind}
 >
 	{#if noTaskLists}
 		<div class="empty-state">
@@ -400,7 +422,7 @@
 					</h3>
 					<ul id="overdue-tasks" class="task-list" hidden={!overdueOpen}>
 						{#each day.overdue as item (item.id)}
-							{@render row(item, true)}
+							{@render row(item, rowWhen(item, true, timeFormat))}
 						{/each}
 					</ul>
 				</section>
@@ -409,7 +431,7 @@
 			{#if inbox}
 				<ul class="task-list" aria-label="Inbox tasks">
 					{#each inbox.open as item (item.id)}
-						{@render row(item, false)}
+						{@render row(item, rowWhen(item, false, timeFormat))}
 					{/each}
 				</ul>
 			{:else if day}
@@ -419,7 +441,7 @@
 					{/if}
 					<ul class="task-list" aria-label={`${headingLabel(day.date)} tasks`}>
 						{#each day.open as item (item.id)}
-							{@render row(item, false)}
+							{@render row(item, rowWhen(item, false, timeFormat))}
 						{/each}
 					</ul>
 					{#if day.open.length === 0 && day.overdue.length > 0}
@@ -432,7 +454,7 @@
 						<h3 class="section-heading">No date</h3>
 						<ul class="task-list">
 							{#each calendar.undated as item (item.id)}
-								{@render row(item, false)}
+								{@render row(item, rowWhen(item, false, timeFormat))}
 							{/each}
 						</ul>
 					</section>
@@ -450,7 +472,7 @@
 						</h3>
 						<ul class="task-list">
 							{#each group.items as item (item.id)}
-								{@render row(item, false)}
+								{@render row(item, rowWhen(item, false, timeFormat))}
 							{/each}
 						</ul>
 					</section>

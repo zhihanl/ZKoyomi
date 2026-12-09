@@ -1,6 +1,8 @@
 import { getContext, setContext } from 'svelte';
+import type { Readable } from 'svelte/store';
 import type { Temporal } from 'temporal-polyfill';
 import type { Calendar, CalendarItem, Source } from '../types.js';
+import type { TimeFormat } from '../preferences.js';
 import type { TaskClock } from './derive.js';
 import type { CompletedCursor } from './store.js';
 
@@ -22,6 +24,7 @@ export interface TaskContext {
 	readonly calendars: Calendar[];
 	readonly sources: Source[];
 	readonly clock: TaskClock;
+	readonly timeFormat: Readable<TimeFormat>;
 	/** Destination for quick-add outside calendar views, if any is writable. */
 	readonly defaultCalendar: Calendar | null;
 	readonly editingItemId: string | null;

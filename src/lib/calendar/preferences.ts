@@ -14,6 +14,11 @@ export const themes = [
 ] as const;
 export type Theme = (typeof themes)[number]['value'];
 export type ResolvedTheme = Exclude<Theme, 'system'>;
+export const timeFormats = [
+	{ value: '12-hour', label: '12-hour (AM/PM)' },
+	{ value: '24-hour', label: '24-hour' }
+] as const;
+export type TimeFormat = (typeof timeFormats)[number]['value'];
 export const calendarViewModes: readonly CalendarViewMode[] = [
 	'day',
 	'three-day',
@@ -24,6 +29,7 @@ export interface GeneralPreferences {
 	firstDayOfWeek: number;
 	theme: Theme;
 	timeZone: string;
+	timeFormat: TimeFormat;
 	snapMinutes: number;
 	/** Quick-add destination; falls back to the first writable task calendar. */
 	defaultTaskCalendarId?: string | null;
@@ -37,6 +43,7 @@ export const defaultPreferences: GeneralPreferences = {
 	firstDayOfWeek: 1,
 	theme: 'system',
 	timeZone: 'auto',
+	timeFormat: '12-hour',
 	snapMinutes: 15,
 	defaultTaskCalendarId: null,
 	defaultEventCalendarId: null,
@@ -45,6 +52,10 @@ export const defaultPreferences: GeneralPreferences = {
 
 function isTheme(value: unknown): value is Theme {
 	return themes.some((theme) => theme.value === value);
+}
+
+function isTimeFormat(value: unknown): value is TimeFormat {
+	return timeFormats.some((format) => format.value === value);
 }
 
 export function resolveTheme(theme: Theme, systemDark: boolean): ResolvedTheme {
@@ -78,6 +89,7 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 		!isTheme(value.theme) ||
 		!('timeZone' in value) ||
 		typeof value.timeZone !== 'string' ||
+		('timeFormat' in value && !isTimeFormat(value.timeFormat)) ||
 		!('snapMinutes' in value) ||
 		!snapIntervals.some((step) => step === value.snapMinutes) ||
 		('defaultTaskCalendarId' in value &&
@@ -102,6 +114,10 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 		firstDayOfWeek: value.firstDayOfWeek,
 		theme: value.theme,
 		timeZone: value.timeZone,
+		timeFormat:
+			'timeFormat' in value && isTimeFormat(value.timeFormat)
+				? value.timeFormat
+				: '12-hour',
 		snapMinutes: Number(value.snapMinutes),
 		defaultTaskCalendarId: optionalId(value, 'defaultTaskCalendarId'),
 		defaultEventCalendarId: optionalId(value, 'defaultEventCalendarId'),

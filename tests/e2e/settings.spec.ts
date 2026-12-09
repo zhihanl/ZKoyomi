@@ -320,7 +320,10 @@ test('opening settings cancels an active gesture and an unsaved entry draft', as
 	await expect(page.getByRole('dialog')).toBeVisible();
 	await expect(page.locator('.timed-ghost')).toHaveCount(0);
 	await page.mouse.up();
-	await page.getByLabel('Display time zone').selectOption('America/New_York');
+	await page
+		.getByRole('dialog')
+		.getByLabel('Display time zone')
+		.selectOption('America/New_York');
 	await page.keyboard.press('Escape');
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
@@ -471,7 +474,21 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await expectSettingsLayout(dialog, 480);
 	await page.getByLabel('First day of week').selectOption('7');
 	await page.getByLabel('Theme', { exact: true }).selectOption('light');
-	await page.getByLabel('Display time zone').selectOption('UTC');
+	await page
+		.getByRole('dialog')
+		.getByLabel('Display time zone')
+		.selectOption('UTC');
+	await expect(page.getByLabel('Time format')).toHaveValue('12-hour');
+	await expect(
+		page.locator('.hour-label[data-time-zone="UTC"][data-hour="13"]')
+	).toHaveText('1 PM');
+	await page.getByLabel('Time format').selectOption('24-hour');
+	await expect(
+		page.locator('.hour-label[data-time-zone="UTC"][data-hour="13"]')
+	).toHaveText('13:00');
+	await expect(
+		page.locator('.hour-label[data-time-zone="UTC"][data-hour="0"]')
+	).toHaveText('00:00');
 	await page.getByLabel('Time snap interval').selectOption('30');
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 	expect(
@@ -511,6 +528,7 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await cog.click();
 	await expect(page.getByLabel('First day of week')).toHaveValue('7');
 	await expect(page.getByLabel('Theme', { exact: true })).toHaveValue('light');
+	await expect(page.getByLabel('Time format')).toHaveValue('24-hour');
 	await expect(page.getByLabel('Time snap interval')).toHaveValue('30');
 	await page.getByLabel('Theme', { exact: true }).selectOption('dark');
 	await page.emulateMedia({ colorScheme: 'light' });
@@ -679,13 +697,22 @@ test('changes display zone across DST without writing timed instants or all-day 
 	await expect(page.getByLabel('Starts')).toHaveValue('2026-03-08T07:30');
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByLabel('Display time zone').selectOption('America/New_York');
+	await page
+		.getByRole('dialog')
+		.getByLabel('Display time zone')
+		.selectOption('America/New_York');
 	await page.keyboard.press('Escape');
 	await expect(
 		page.getByRole('button', { name: 'DST item, 3:30am - 4:30am' })
 	).toBeVisible();
 	await page.getByRole('button', { name: /^DST item, / }).click();
 	await expect(page.getByLabel('Starts')).toHaveValue('2026-03-08T03:30');
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByLabel('Time format').selectOption('24-hour');
+	await expect(
+		page.getByRole('button', { name: 'DST item, 03:30 - 04:30' })
+	).toBeVisible();
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'All-day date', exact: true }).click();
 	await expect(page.getByLabel('Starts')).toHaveValue('2026-03-08');

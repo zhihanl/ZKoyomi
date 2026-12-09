@@ -63,8 +63,16 @@ describe('General preferences', () => {
 		).toBe(null);
 		expect(readPreferences({ getItem: () => legacy })).toMatchObject({
 			defaultEventCalendarId: null,
-			defaultView: 'week'
+			defaultView: 'week',
+			timeFormat: '12-hour'
 		});
+		expect(
+			validatePreferences({ ...defaultPreferences, timeFormat: '24-hour' })
+				.timeFormat
+		).toBe('24-hour');
+		expect(() =>
+			validatePreferences({ ...defaultPreferences, timeFormat: '24h' })
+		).toThrow(/invalid/);
 		expect(() =>
 			validatePreferences({ ...defaultPreferences, defaultTaskCalendarId: 4 })
 		).toThrow(/invalid/);

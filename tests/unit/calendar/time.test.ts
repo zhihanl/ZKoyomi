@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	calendarViewRange,
 	daysInCalendarView,
+	formatClockTime,
 	formatTimedRange,
 	minutesFromLocalMidnight,
 	snapToStep,
@@ -95,6 +96,32 @@ describe('calendar time helpers', () => {
 
 		expect(formatTimedRange(start, end, 'America/New_York')).toBe(
 			'1:30am - 3:30am'
+		);
+	});
+
+	it('formats clock labels in 12-hour and 24-hour formats', () => {
+		const midnight = Temporal.ZonedDateTime.from('2026-03-08T00:00[UTC]');
+		const noon = Temporal.ZonedDateTime.from('2026-03-08T12:00[UTC]');
+		const afternoon = Temporal.ZonedDateTime.from('2026-03-08T13:20[UTC]');
+
+		expect(formatClockTime(midnight, 'UTC', '12-hour')).toBe('12:00am');
+		expect(formatClockTime(noon, 'UTC', '12-hour')).toBe('12:00pm');
+		expect(formatClockTime(afternoon, 'UTC', '12-hour', 'axis')).toBe('1 PM');
+		expect(formatClockTime(afternoon, 'UTC', '12-hour', 'task')).toBe(
+			'1:20 PM'
+		);
+		expect(formatClockTime(midnight, 'UTC', '24-hour')).toBe('00:00');
+		expect(formatClockTime(midnight, 'UTC', '24-hour', 'axis')).toBe('00:00');
+		expect(formatClockTime(noon, 'UTC', '24-hour')).toBe('12:00');
+		expect(formatClockTime(afternoon, 'UTC', '24-hour', 'axis')).toBe('13:20');
+	});
+
+	it('formats cross-midnight ranges in 24-hour time with date context', () => {
+		const start = Temporal.ZonedDateTime.from('2026-12-08T06:00[UTC]');
+		const end = Temporal.ZonedDateTime.from('2026-12-08T10:00[UTC]');
+
+		expect(formatTimedRange(start, end, 'America/Los_Angeles', '24-hour')).toBe(
+			'Mon, Dec 7 22:00 - Tue, Dec 8 02:00'
 		);
 	});
 

@@ -7,7 +7,7 @@ The calendar view is ZKoyomi's main screen: a week/day time grid that shows even
 ## Requirements
 
 ### Requirement: Week and day grid layout
-The calendar view SHALL show a time grid with one column per visible day, an hour axis, and an all-day row above the grid. It SHALL support a 7-day week view, a three-day view, and a single-day view. Week view SHALL start on the user's configured first day of the week; three-day and day views SHALL start on the focused date in the display timezone.
+The calendar SHALL show a time grid with a column per visible day, an all-day row, and time-zone clock columns before the day columns. The display zone SHALL be right-most; its header SHALL toggle secondary zones. Settings SHALL manage adding and removing zones. The grid SHALL support week, three-day, and day views. Week SHALL start on the configured first weekday; three-day and day views SHALL start on the focused date in the display zone.
 
 #### Scenario: Open the calendar view
 - **WHEN** the user opens the Calendar tab
@@ -24,6 +24,15 @@ The calendar view SHALL show a time grid with one column per visible day, an hou
 #### Scenario: Three-day range across a daylight-saving transition
 - **WHEN** the three-day range crosses a daylight-saving transition in the display timezone
 - **THEN** it still spans exactly three local calendar dates with local-midnight range boundaries
+
+#### Scenario: Time-zone headers
+- **WHEN** the calendar grid is shown
+- **THEN** the compact axis heading shows evenly spaced time-zone labels with the primary label acting as a collapse toggle
+- **AND** time-zone clock columns appear before the day columns, with the display time zone nearest the day columns
+
+#### Scenario: Hourly grid dividers
+- **WHEN** the timed grid is shown
+- **THEN** horizontal dividers mark hour boundaries only, regardless of the configured snap interval
 
 ### Requirement: Timed item rendering
 The system SHALL render each timed event and timed task as a block in its day column, positioned and sized by its start and end time, and colored by its calendar. The title SHALL be visually prominent, with a secondary time range below it when space permits.
@@ -605,15 +614,15 @@ The system SHALL render events and tasks with visibly rounded corners and larger
 - **AND** they do not show fabricated clock-time ranges
 
 ### Requirement: Display-zone time ranges on timed entries
-The system SHALL show a secondary start-to-end time range beneath each timed event or task title when space permits, using the active display timezone and a 12-hour format with minutes and meridiem at each endpoint. Formatting SHALL NOT change stored times.
+The system SHALL show a secondary start-to-end time range beneath each timed event or task title when space permits, using the active display timezone and the time format selected in General settings. Formatting SHALL NOT change stored times.
 
 #### Scenario: Event time range
 - **WHEN** a visible event runs from 09:00 to 13:20 in the display timezone and its block has room for two lines
-- **THEN** the title is larger than before this change and its secondary line reads `9:00am - 1:20pm`
+- **THEN** the title is larger than before this change and its secondary line reads `9:00am - 1:20pm` in 12-hour format or `09:00 - 13:20` in 24-hour format
 
 #### Scenario: Task time range
 - **WHEN** a timed task's displayed interval is 14:00 to 14:30 and its block has room for two lines
-- **THEN** its title appears above `2:00pm - 2:30pm` without covering the completion checkbox
+- **THEN** its title appears above `2:00pm - 2:30pm` in 12-hour format or `14:00 - 14:30` in 24-hour format without covering the completion checkbox
 - **AND** the range uses the task's existing normalized display interval without changing its provider timing shape
 
 #### Scenario: Display timezone changes

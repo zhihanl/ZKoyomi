@@ -356,21 +356,20 @@ async function useFixedClock(
 	general: Record<string, unknown> = {}
 ): Promise<void> {
 	await page.clock.install({ time: new Date(NOW) });
-	await page.addInitScript(
-		(extra) =>
-			localStorage.setItem(
-				'zkoyomi.general',
-				JSON.stringify({
-					version: 1,
-					firstDayOfWeek: 1,
-					theme: 'system',
-					timeZone: 'UTC',
-					snapMinutes: 15,
-					...extra
-				})
-			),
-		general
-	);
+	await page.addInitScript((extra) => {
+		if (localStorage.getItem('zkoyomi.general') !== null) return;
+		localStorage.setItem(
+			'zkoyomi.general',
+			JSON.stringify({
+				version: 1,
+				firstDayOfWeek: 1,
+				theme: 'system',
+				timeZone: 'UTC',
+				snapMinutes: 15,
+				...extra
+			})
+		);
+	}, general);
 }
 
 function taskSidebar(page: Page) {
@@ -504,6 +503,34 @@ test('loads task routes directly and handles unknown routes', async ({
 		page.getByRole('heading', { level: 2, name: 'Task list not found' })
 	).toBeVisible();
 	await expect(page.locator('[data-quick-add]')).toHaveCount(0);
+});
+
+test('applies and restores the selected time format in task lists', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	await mockBackend(page);
+	await page.goto('/tasks/today');
+	const time = page.locator('[data-task-id="report"] .task-meta');
+	await expect(time).toContainText('3:00 PM');
+
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByLabel('Time format').selectOption('24-hour');
+	await expect(page.getByLabel('Time format')).toHaveValue('24-hour');
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() =>
+					JSON.parse(localStorage.getItem('zkoyomi.general') ?? '{}').timeFormat
+			)
+		)
+		.toBe('24-hour');
+	await expect(time).toContainText('15:00');
+	await page.keyboard.press('Escape');
+	await page.reload();
+	await expect(
+		page.locator('[data-task-id="report"] .task-meta')
+	).toContainText('15:00');
 });
 
 test('uses Catppuccin surfaces and overdue highlights on a dark operating system', async ({

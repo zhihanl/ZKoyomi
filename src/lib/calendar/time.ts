@@ -1,4 +1,5 @@
 import type { CalendarViewMode, ZonedDateTime } from './types.js';
+import type { TimeFormat } from './preferences.js';
 
 const NANOSECONDS_PER_MINUTE = 60_000_000_000n;
 
@@ -31,22 +32,14 @@ export function calendarViewRange(
 export function formatTimedRange(
 	start: ZonedDateTime,
 	end: ZonedDateTime,
-	timeZone: string
+	timeZone: string,
+	timeFormat: TimeFormat = '12-hour'
 ): string {
 	if (!timeZone) throw new RangeError('Display time zone must not be empty');
 	const displayedStart = start.withTimeZone(timeZone);
 	const displayedEnd = end.withTimeZone(timeZone);
-	const timeFormatter = new Intl.DateTimeFormat('en', {
-		timeZone,
-		hour: 'numeric',
-		minute: '2-digit',
-		hour12: true
-	});
 	const formatTime = (value: ZonedDateTime) =>
-		timeFormatter
-			.format(value.epochMilliseconds)
-			.replace(/\s/g, '')
-			.toLowerCase();
+		formatClockTime(value, timeZone, timeFormat);
 	const startDate = displayedStart.toPlainDate();
 	const endDate = displayedEnd.toPlainDate();
 	if (startDate.equals(endDate)) {
@@ -61,6 +54,38 @@ export function formatTimedRange(
 	const formatDate = (value: ZonedDateTime) =>
 		dateFormatter.format(value.epochMilliseconds);
 	return `${formatDate(displayedStart)} ${formatTime(displayedStart)} - ${formatDate(displayedEnd)} ${formatTime(displayedEnd)}`;
+}
+
+export function formatClockTime(
+	value: ZonedDateTime,
+	timeZone: string,
+	timeFormat: TimeFormat,
+	style: 'compact' | 'axis' | 'task' = 'compact'
+): string {
+	if (!timeZone) throw new RangeError('Display time zone must not be empty');
+	const date = value.epochMilliseconds;
+	if (timeFormat === '24-hour') {
+		return new Intl.DateTimeFormat('en-GB', {
+			timeZone,
+			hour: '2-digit',
+			minute: '2-digit',
+			hourCycle: 'h23'
+		}).format(date);
+	}
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone,
+		hour: 'numeric',
+		minute: style === 'axis' ? undefined : '2-digit',
+		hourCycle: 'h12'
+	}).formatToParts(date);
+	const hour = parts.find((part) => part.type === 'hour')?.value;
+	const minute = parts.find((part) => part.type === 'minute')?.value;
+	const dayPeriod = parts.find((part) => part.type === 'dayPeriod')?.value;
+	if (!hour || !dayPeriod) throw new Error('Could not format clock time');
+	if (style === 'axis') return `${hour} ${dayPeriod.toUpperCase()}`;
+	if (!minute) throw new Error('Could not format clock minutes');
+	if (style === 'task') return `${hour}:${minute} ${dayPeriod.toUpperCase()}`;
+	return `${hour}:${minute}${dayPeriod.toLowerCase()}`;
 }
 
 export function toDisplayZone(
