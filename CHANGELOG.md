@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
 <!-- openspec-archive: 2026-12-09-refine-calendar-layout -->
 
 ### refine-calendar-layout
