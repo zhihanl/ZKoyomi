@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-09
+
 <!-- openspec-archive: 2026-12-09-add-server-logging-and-grid-fixes -->
 
 ### add-server-logging-and-grid-fixes
