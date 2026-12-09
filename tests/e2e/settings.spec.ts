@@ -460,7 +460,7 @@ test('settings persists General preferences, contains focus, and suspends calend
 	const cogBox = await cog.boundingBox();
 	const toolbar = await page.locator('.toolbar').boundingBox();
 	const controls = page.locator('.toolbar-controls');
-	await expect(controls.locator(':scope > *')).toHaveCount(3);
+	await expect(controls.locator(':scope > *')).toHaveCount(4);
 	expect(cogBox!.x + cogBox!.width).toBeLessThanOrEqual(
 		toolbar!.x + toolbar!.width
 	);

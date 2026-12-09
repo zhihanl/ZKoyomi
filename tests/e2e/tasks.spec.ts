@@ -1463,7 +1463,9 @@ test('prompts for recurring editor scope and keeps completion occurrence-only', 
 	await page.goto('/tasks/today');
 	await page.getByRole('button', { name: /^Daily review/ }).click();
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
-	await expect(editor).toContainText('Daily');
+	await expect(
+		editor.getByRole('button', { name: 'Repeat', exact: true })
+	).toContainText('Every day');
 	await editor.getByLabel('Title').fill('Renamed review');
 	await editor.getByRole('button', { name: 'Save' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Edit recurring entry' });
@@ -1712,8 +1714,10 @@ test('shows repeat context in overdue, completed, read-only and older history ro
 	).toBeVisible();
 	await page.getByRole('button', { name: /^Historical repeat/ }).click();
 	await expect(
-		page.getByRole('complementary', { name: 'Entry editor' })
-	).toContainText('Daily');
+		page
+			.getByRole('complementary', { name: 'Entry editor' })
+			.getByRole('button', { name: 'Repeat', exact: true })
+	).toContainText('Every day');
 	await page.getByRole('button', { name: 'Close entry editor' }).click();
 	backend.completedPages = [[old], []];
 	await page.getByRole('button', { name: /^Daily review/ }).click();
