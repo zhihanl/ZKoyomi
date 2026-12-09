@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 <!-- openspec-archive: 2026-12-08-sync-caldav-tasks-google-calendar -->
 
 ### sync-caldav-tasks-google-calendar
