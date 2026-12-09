@@ -209,7 +209,7 @@ keeps the draft and issues no notification-triggering provider operation.
 Open Settings using the cog at the far right of the calendar toolbar. The
 toolbar groups previous, Today, and next navigation beside the Calendar view
 dropdown, with Settings last. The controls remain available on narrow screens.
-The popup has General and Sources sections; Escape closes it and calendar
+The popup has General, Sources, and Sync sections; Escape closes it and calendar
 shortcuts are suspended while it is open.
 
 General preferences apply immediately and persist only in the current
@@ -251,6 +251,30 @@ Sources before retrying the edit. A save can succeed while provider refresh
 fails; the UI distinguishes those outcomes and prunes affected stale items.
 Reload Sources reloads the configuration list; close/reopen or reload the
 calendar to retry a failed provider refresh.
+
+Sync mirrors an enabled CalDAV task calendar into an enabled writable Google
+calendar. The CalDAV calendar may be read-only. Each calendar may be used in
+only one connection; each connection has its own card, health, issues, and
+**Sync now** action. Removing a connection stops mirroring but keeps all tasks
+and the mirrored Google events.
+
+Mirroring is one-way. Each scheduled task becomes a Google event whose title
+starts with its state: ⬜ NEEDS-ACTION, 🔄 IN-PROCESS, ✅ COMPLETED, or ❌
+CANCELLED. The event's description, location, and schedule follow the task,
+and the description ends with a note that the event is managed by ZKoyomi.
+Edits made to mirrored events in Google, including time changes or deletions,
+are overwritten on the next sync and never update the task. Deleting a task
+or removing its schedule deletes its mirrored event. Google events that ZKoyomi
+did not create are never changed. Sync runs in the background while the server
+is running and can also be started manually.
+
+Recurring tasks are mirrored as individual events for their next 7 upcoming
+occurrences; occurrences already mirrored stay in Google after they pass.
+Undated tasks and tasks that cannot be expanded are listed as issues on the
+connection card. Both the task and its mirrored event appear on the calendar
+grid when both calendars are visible; hide one calendar to avoid the duplicate
+display.
+display.
 
 See [source configuration](./calendar-sources.md) for persistence, credential
 storage, and manual configuration, and [Google Calendar OAuth](./google-calendar.md)

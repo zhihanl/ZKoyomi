@@ -54,6 +54,31 @@ the request. Stale revisions return 409. Mutations require the configured
 same-origin request and return updated safe source metadata and revision. No
 provider calendar or item is deleted.
 
+## Task calendar sync
+
+`GET /api/task-sync` returns `{ revision, connections }`. Each connection
+includes its ID, paired calendar IDs, last successful sync, health error, and
+issue summaries (`{ id, type, taskIds }` where `type` is `undated` or
+`unsupported`). It never returns provider credentials.
+
+`POST /api/task-sync` requires the configured same-origin `Origin` and a JSON
+body containing the current `revision`. Supported actions:
+
+- `{ "action": "create", "revision": "...", "taskCalendarId": "...",
+"googleCalendarId": "..." }` creates an exclusive CalDAV task calendar to
+  writable Google calendar mirror and starts its first sync.
+- `{ "action": "remove", "revision": "...", "connectionId": "...",
+"confirmed": true }` removes the connection and keeps tasks and mirrored
+  Google events.
+- `{ "action": "run", "revision": "...", "connectionId": "..." }` runs a
+  sync immediately.
+
+Successful POST responses return the latest revision and safe connection
+summaries. Stale configuration returns 409; invalid input returns 400.
+Mutations use the same-origin settings protection. Connections are stored in
+`data/task-sync.json`; deploy it on persistent storage and use one application
+writer.
+
 ## Shared calendar presentation
 
 `GET /api/calendar-presentation` returns `{ revision, presentation }`, where

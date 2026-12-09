@@ -22,6 +22,22 @@ Tokens stay server-side, refresh updates are persisted, and revoked grants
 require reconnection. Removing a local connection does not revoke unrelated
 Google grants.
 
+## Task calendar sync
+
+The **Settings -> Sync** section mirrors one CalDAV task calendar into an
+enabled, writable Google calendar. It uses the existing `calendar.events`
+permission; no additional Google OAuth scope is requested. Each task's state is
+shown by ⬜ NEEDS-ACTION, 🔄 IN-PROCESS, ✅ COMPLETED, or ❌ CANCELLED at the
+start of the event title, and each mirrored event's description ends with a
+managed-by-ZKoyomi note.
+
+Mirroring is one-way: edits or deletions made to mirrored events in Google are
+overwritten on the next sync and never change the task. Mirrored events are
+identified by private extended properties and deterministic event IDs; other
+Google events are never changed. Recurring tasks are mirrored as their next 7
+occurrences, and past mirrored occurrences are kept. Removing the sync
+connection keeps the mirrored events.
+
 Production **must** sit behind an authenticated HTTPS reverse proxy protecting
 the entire app, including all API routes and the Google callback. Prevent
 direct access to the upstream; production Compose binds port 3000 to localhost.

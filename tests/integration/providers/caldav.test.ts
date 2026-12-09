@@ -9,6 +9,7 @@ import {
 	deleteCaldavItem,
 	fetchCaldavItems,
 	fetchCaldavTasks,
+	fetchCaldavSyncSnapshot,
 	listCaldavCalendars,
 	patchCaldavItem,
 	testCaldavConnection
@@ -74,6 +75,28 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 			serverUrl: source.url!,
 			credentials: { username: 'dev', password: 'dev' }
 		};
+	});
+
+	it('sync-snapshot loads a consistent Radicale task collection', async () => {
+		const created = await createCaldavItem(source, events.id, {
+			kind: 'task',
+			title: `Sync snapshot ${randomUUID()}`
+		});
+		try {
+			const locator = decodeItemId(created.id);
+			if (typeof locator.objectRef === 'string')
+				throw new Error('Expected a CalDAV object reference');
+			const snapshot = await fetchCaldavSyncSnapshot(source, events.id);
+			expect(snapshot).toContainEqual(
+				expect.objectContaining({
+					url: locator.objectRef.href,
+					etag: expect.any(String),
+					data: expect.stringContaining(created.title)
+				})
+			);
+		} finally {
+			await deleteCaldavItem(source, created.id, created.etag);
+		}
 	});
 
 	it.each(['event', 'task'] as const)(

@@ -106,7 +106,7 @@
 	let settingsOpen = $state(false);
 	let sidebarOpen = $state(true);
 	let narrowScreen = $state(false);
-	let settingsSection = $state<'general' | 'sources'>('general');
+	let settingsSection = $state<'general' | 'sources' | 'sync'>('general');
 	let settingsTrigger: HTMLElement | null = null;
 	const itemState = $state({
 		items: [] as CalendarItem[],
@@ -2470,6 +2470,14 @@
 					)
 				).find((button) => button.getClientRects().length > 0) ?? null;
 			settingsOpen = true;
+		}
+		if (new URL(window.location.href).searchParams.get('settings') === 'sync') {
+			settingsSection = 'sync';
+			settingsTrigger =
+				Array.from(
+					document.querySelectorAll<HTMLElement>('[aria-label="Open settings"]')
+				)[0] ?? null;
+			settingsOpen = true;
 			const url = new URL(window.location.href);
 			url.searchParams.delete('settings');
 			window.history.replaceState({}, '', url);
@@ -2900,9 +2908,10 @@
 									</div>
 								{/if}
 							</div>
-							{#if date.toString() === today}
+							{#if dayDates.some((day) => day.toString() === today)}
 								<div
 									class="current-time"
+									class:today={date.toString() === today}
 									style={`--current-minute:${currentMinute}`}
 								></div>
 							{/if}
@@ -3383,6 +3392,17 @@
 		height: 2px;
 		background: #d34b4b;
 		pointer-events: none;
+	}
+
+	.current-time.today::before {
+		position: absolute;
+		top: -4px;
+		left: -5px;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background: #d34b4b;
+		content: '';
 	}
 
 	.timed-item:focus-visible,

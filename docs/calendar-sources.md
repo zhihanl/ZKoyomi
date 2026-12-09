@@ -68,3 +68,21 @@ calendar IDs disabled for everyone using the app. An absent or empty list
 enables every discovered calendar, including calendars discovered later.
 Temporarily unavailable disabled calendars retain their selection. These IDs
 are managed through Sources and are separate from browser-local grid visibility.
+
+## Task calendar sync
+
+The **Settings -> Sync** section can mirror an enabled task-capable CalDAV
+collection, including a read-only one, into one writable Google calendar. A
+CalDAV calendar can be used in only one sync connection. ZKoyomi identifies the
+collection by its normalized URL; if the same collection is published under
+multiple URL aliases, it cannot automatically detect that they refer to the
+same calendar. Use one canonical collection URL and do not pair aliases of that
+URL separately.
+
+Mirroring is one-way and never writes to CalDAV. The sync worker requires a
+complete CalDAV task snapshot before updating Google; provider errors or an
+unavailable collection pause that run and are shown in the connection health
+without treating the collection as empty. Undated and unsupported tasks are
+reported on the connection card. See the [user guide](./user-guide.md#settings)
+for status emojis, recurrence, overwrite, and removal behavior.
+for matching, status emojis, deletion propagation, and removal behavior.

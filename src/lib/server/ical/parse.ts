@@ -325,7 +325,7 @@ type OccurrenceDetails = ReturnType<
 	InstanceType<typeof ICAL.Event>['getOccurrenceDetails']
 >;
 
-function occurrenceDetails(
+export function occurrenceDetails(
 	event: ICAL.Event,
 	occurrence: ICAL.Time | ICAL.Period
 ): OccurrenceDetails {
@@ -337,10 +337,10 @@ function occurrenceDetails(
 	return event.getOccurrenceDetails(occurrence);
 }
 
-const MAX_OCCURRENCE_ITERATIONS = 10_000;
+export const MAX_OCCURRENCE_ITERATIONS = 10_000;
 
 /** Copies a series master and moves its dates to one occurrence. */
-function occurrenceComponent(
+export function occurrenceComponent(
 	master: ICAL.Component,
 	occurrenceStart: ICALTime
 ): ICAL.Component {
@@ -367,7 +367,7 @@ function occurrenceComponent(
 	return clone;
 }
 
-function relatedExceptions(
+export function relatedExceptions(
 	master: ICAL.Component,
 	exceptions: ICAL.Component[]
 ): ICAL.Component[] {
@@ -375,7 +375,7 @@ function relatedExceptions(
 	return exceptions.filter((exception) => getValue(exception, 'uid') === uid);
 }
 
-function isRecurringMaster(
+export function isRecurringMaster(
 	master: ICAL.Component,
 	event: InstanceType<typeof ICAL.Event>
 ): boolean {

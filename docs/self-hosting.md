@@ -57,6 +57,14 @@ remain on their remote providers. Shared sidebar groups, order, display names,
 and colour choices are stored in `data/calendar-presentation.json` inside the
 same persistent data directory; include it in backups. It is created on the
 first sidebar customisation. Visibility and group collapse remain browser-local.
+Task calendar sync connections and their health are stored in
+`data/task-sync.json` in that same volume. Include it in backups. Mirroring is
+recomputed from the CalDAV tasks on every run, so restoring an older file is
+safe: the next sync corrects the mirrored Google events.
+Task sync assumes one application writer. Do not run multiple app replicas
+against the same data directory; use one server instance for its background
+worker and file-backed state.
+Remote CalDAV and Google data are not included in the volume backup.
 Stop the app with `docker compose down`;
 do not add `--volumes` unless you intend to delete its saved configuration.
 To upgrade, update the image tag if pinned, then run `docker compose pull`

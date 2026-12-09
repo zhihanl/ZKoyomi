@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-08-sync-caldav-tasks-google-calendar -->
+
+### sync-caldav-tasks-google-calendar
+
+- Add a Settings section for multiple task-to-Google-calendar sync connections, each displayed in a separate card, with each Google calendar or normalized CalDAV calendar URL used by at most one connection.
+- Mirror scheduled CalDAV tasks to Google events in the server background. CalDAV is the source of truth: edits, deletions, and recreations made to mirrored events in Google are overwritten on the next sync.
+- Represent task states in Google event titles with the prefixes ⬜, 🔄, ✅, and ❌, and add a note to each mirrored event's description saying it is managed by ZKoyomi and should be edited as a task.
+- Expand recurring tasks into individual Google events for the next 7 occurrences; keep occurrences already in Google after they pass.
+- Leave Google events not created by the sync untouched. Leave undated tasks unsynced and report them.
+- Persist connection health, expose per-connection status and actionable failures, and leave remote data intact when removing a connection.
+
+[Archived proposal](openspec/changes/archive/2026-12-08-sync-caldav-tasks-google-calendar/proposal.md)
+
 <!-- openspec-archive: 2026-12-08-sidebar-mini-calendar -->
 
 ### sidebar-mini-calendar

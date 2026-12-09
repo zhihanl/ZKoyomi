@@ -8,6 +8,7 @@ import type {
 } from '../calendar/source-settings.js';
 import { HttpError } from './errors.js';
 import {
+	getSourceGeneration,
 	loadSources,
 	publishSources,
 	validateSources,
@@ -271,6 +272,20 @@ export function createSourceRepository(
 	return {
 		read,
 		mutate,
+		// The guarded operation must not call another source-repository mutation.
+		withUnchangedGeneration: <T>(
+			generation: number,
+			operation: () => Promise<T>
+		) =>
+			serialize(() => {
+				if (getSourceGeneration() !== generation)
+					throw new HttpError(
+						409,
+						'Connections changed while validating sync calendars. Reload and retry.',
+						true
+					);
+				return operation();
+			}),
 		save: (revision: string, draft: SourceDraft) =>
 			mutate(revision, (sources) => {
 				const existing = draft.id

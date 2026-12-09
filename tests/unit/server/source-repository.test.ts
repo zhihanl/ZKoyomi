@@ -8,7 +8,7 @@ import {
 	safeSource,
 	parseSourceDraft
 } from '#lib/server/source-repository.js';
-import { loadSources } from '#lib/server/sources.js';
+import { getSourceGeneration, loadSources } from '#lib/server/sources.js';
 import type { SourceDraft } from '#lib/calendar/source-settings.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => ({
@@ -51,6 +51,27 @@ afterEach(async () => {
 });
 
 describe('source repository', () => {
+	it('fences sync creation against a queued source change', async () => {
+		const repository = createSourceRepository(file);
+		const initial = await repository.read();
+		const generation = getSourceGeneration();
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const mutation = repository.mutate(initial.revision, async (sources) => {
+			await gate;
+			return sources.map((entry) => ({ ...entry, name: 'Changed' }));
+		});
+		const guarded = repository.withUnchangedGeneration(
+			generation,
+			async () => 'saved'
+		);
+		release();
+		await mutation;
+		await expect(guarded).rejects.toMatchObject({ status: 409 });
+	});
+
 	it('materializes the effective development fallback on the first save', async () => {
 		vi.spyOn(process, 'cwd').mockReturnValue(directory);
 		vi.stubEnv('CALDAV_URL', 'https://development.example/');

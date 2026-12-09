@@ -7,6 +7,7 @@
 	} from '#lib/calendar/preferences.js';
 	import type { Calendar, Source } from '#lib/calendar/types.js';
 	import SourcesSettings from './SourcesSettings.svelte';
+	import TaskSyncSettings from './TaskSyncSettings.svelte';
 
 	let {
 		preferences,
@@ -23,7 +24,7 @@
 		preferenceError: string | null;
 		calendars?: Calendar[];
 		sources?: Source[];
-		initialSection?: 'general' | 'sources';
+		initialSection?: 'general' | 'sources' | 'sync';
 		onChange: (value: GeneralPreferences) => void;
 		onClose: () => void;
 		onSourceError: (message: string | null) => void;
@@ -93,11 +94,20 @@
 			>
 				Sources
 			</button>
+			<button
+				class:active={section === 'sync'}
+				aria-current={section === 'sync' ? 'page' : undefined}
+				onclick={() => (section = 'sync')}
+			>
+				Sync
+			</button>
 		</nav>
 		<section
 			aria-label={section === 'general'
 				? 'General settings'
-				: 'Source settings'}
+				: section === 'sources'
+					? 'Source settings'
+					: 'Task sync settings'}
 		>
 			{#if section === 'general'}
 				<h3>General</h3>
@@ -183,8 +193,10 @@
 						</select>
 					</label>
 				{/if}
-			{:else}
+			{:else if section === 'sources'}
 				<SourcesSettings onChanged={onSourcesChanged} onError={onSourceError} />
+			{:else}
+				<TaskSyncSettings {calendars} {sources} />
 			{/if}
 		</section>
 	</div>
@@ -312,7 +324,7 @@
 		}
 		nav {
 			display: grid;
-			grid-template-columns: repeat(2, minmax(0, 1fr));
+			grid-template-columns: repeat(3, minmax(0, 1fr));
 			border-right: 0;
 			border-bottom: 1px solid var(--border);
 		}

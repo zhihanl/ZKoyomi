@@ -8,6 +8,9 @@ import {
 	setGoogleClientFactoryForTests,
 	listGoogleCalendars,
 	fetchGoogleItems,
+	listGoogleSyncEvents,
+	googleSyncCalendarIdentity,
+	writeGoogleSyncEvent,
 	resetGoogleForTests,
 	invalidateGoogle,
 	deleteGoogleItem
@@ -24,6 +27,319 @@ const source: ServerSource = {
 afterEach(() => resetGoogleForTests());
 
 describe('Google Calendar adapter', () => {
+	it('creates mirrored events with markers and falls back to updating an existing ID', async () => {
+		const insert = vi
+			.fn()
+			.mockResolvedValueOnce({ data: {} })
+			.mockRejectedValueOnce({ code: 409 });
+		const patch = vi.fn().mockResolvedValue({ data: {} });
+		const api = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: {
+						items: [{ id: 'calendar@example.test', accessRole: 'owner' }]
+					}
+				})
+			},
+			events: { insert, patch }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => api);
+		const [calendar] = await listGoogleCalendars(source);
+		const write = {
+			action: 'create' as const,
+			id: 'abcdef123',
+			markers: { calendar: 'identity', uid: 'task', occurrence: '' },
+			fields: {
+				summary: '⬜ Task',
+				description: 'Managed',
+				location: '',
+				start: { date: '2026-12-07' },
+				end: { date: '2026-12-08' }
+			}
+		};
+		await writeGoogleSyncEvent(source, calendar.id, write);
+		expect(insert.mock.calls[0][0]).toMatchObject({
+			calendarId: 'calendar@example.test',
+			sendUpdates: 'none',
+			requestBody: {
+				id: 'abcdef123',
+				summary: '⬜ Task',
+				status: 'confirmed',
+				start: { date: '2026-12-07', dateTime: null, timeZone: null },
+				extendedProperties: {
+					private: {
+						zkoyomiTaskCalendar: 'identity',
+						zkoyomiTaskUid: 'task',
+						zkoyomiOccurrence: ''
+					}
+				}
+			}
+		});
+		await writeGoogleSyncEvent(source, calendar.id, write);
+		expect(patch).toHaveBeenCalledTimes(1);
+		expect(patch.mock.calls[0][0]).toMatchObject({
+			eventId: 'abcdef123',
+			requestBody: { status: 'confirmed' }
+		});
+		expect(patch.mock.calls[0][0].requestBody).not.toHaveProperty('id');
+	});
+
+	it('recreates a purged event on update, ignores missing deletions, and rejects invalid IDs', async () => {
+		const insert = vi.fn().mockResolvedValue({ data: {} });
+		const patch = vi.fn().mockRejectedValueOnce({ code: 404 });
+		const remove = vi
+			.fn()
+			.mockRejectedValueOnce({ code: 410 })
+			.mockRejectedValueOnce({ code: 500 });
+		const api = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: {
+						items: [{ id: 'calendar@example.test', accessRole: 'writer' }]
+					}
+				})
+			},
+			events: { insert, patch, delete: remove }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => api);
+		const [calendar] = await listGoogleCalendars(source);
+		await writeGoogleSyncEvent(source, calendar.id, {
+			action: 'update',
+			id: 'abcdef123',
+			markers: { calendar: 'identity', uid: 'task', occurrence: '' },
+			fields: {
+				summary: '✅ Task',
+				description: 'Managed',
+				location: '',
+				start: { dateTime: '2026-12-07T09:00:00', timeZone: 'UTC' },
+				end: { dateTime: '2026-12-07T10:00:00', timeZone: 'UTC' }
+			}
+		});
+		expect(insert.mock.calls[0][0].requestBody).toMatchObject({
+			id: 'abcdef123',
+			start: { date: null, dateTime: '2026-12-07T09:00:00', timeZone: 'UTC' }
+		});
+		await expect(
+			writeGoogleSyncEvent(source, calendar.id, {
+				action: 'delete',
+				id: 'abcdef123'
+			})
+		).resolves.toBeUndefined();
+		await expect(
+			writeGoogleSyncEvent(source, calendar.id, {
+				action: 'delete',
+				id: 'abcdef123'
+			})
+		).rejects.toBeDefined();
+		await expect(
+			writeGoogleSyncEvent(source, calendar.id, { action: 'delete', id: 'X' })
+		).rejects.toMatchObject({ status: 400 });
+	});
+
+	it('discovers calendars across all pages and rejects pagination loops', async () => {
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({
+				data: {
+					items: [{ id: 'first', accessRole: 'owner' }],
+					nextPageToken: 'next'
+				}
+			})
+			.mockResolvedValueOnce({
+				data: { items: [{ id: 'second', accessRole: 'writer' }] }
+			});
+		const api = { calendarList: { list } } as unknown as ReturnType<
+			typeof google.calendar
+		>;
+		setGoogleClientFactoryForTests(() => api);
+		const calendars = await listGoogleCalendars(source);
+		expect(
+			calendars.map((calendar) =>
+				googleSyncCalendarIdentity(source, calendar.id)
+			)
+		).toEqual(['first', 'second']);
+		expect(list).toHaveBeenNthCalledWith(2, { pageToken: 'next' });
+		list
+			.mockResolvedValueOnce({ data: { nextPageToken: 'loop' } })
+			.mockResolvedValueOnce({ data: { nextPageToken: 'loop' } });
+		await expect(listGoogleCalendars(source)).rejects.toMatchObject({
+			status: 502
+		});
+	});
+
+	it('only exposes verified writable Google sync identities', async () => {
+		const api = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: {
+						items: [
+							{ id: 'calendar@example.test', accessRole: 'owner' },
+							{ id: 'unknown' },
+							{ id: 'primary', accessRole: 'writer' }
+						]
+					}
+				})
+			}
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => api);
+		const [writable, unknown, primary] = await listGoogleCalendars(source);
+		expect(googleSyncCalendarIdentity(source, writable.id)).toBe(
+			'calendar@example.test'
+		);
+		expect(() => googleSyncCalendarIdentity(source, unknown.id)).toThrow(
+			'not writable'
+		);
+		expect(() => googleSyncCalendarIdentity(source, primary.id)).toThrow(
+			'identity could not be verified'
+		);
+	});
+
+	it('loads every marked Google sync page including tombstones', async () => {
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({
+				data: {
+					items: [
+						{ id: 'master', recurrence: ['RRULE:FREQ=DAILY'] },
+						{ id: 'exception', recurringEventId: 'master' }
+					],
+					nextPageToken: 'next'
+				}
+			})
+			.mockResolvedValueOnce({
+				data: {
+					items: [{ id: 'deleted', status: 'cancelled' }],
+					nextSyncToken: 'checkpoint'
+				}
+			});
+		const api = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: {
+						items: [{ id: 'calendar@example.test', accessRole: 'writer' }]
+					}
+				})
+			},
+			events: { list }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => api);
+		const [calendar] = await listGoogleCalendars(source);
+		const events = await listGoogleSyncEvents(source, calendar.id, 'identity');
+		expect(events.map((event) => event.id)).toEqual([
+			'master',
+			'exception',
+			'deleted'
+		]);
+		expect(list).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({
+				singleEvents: false,
+				showDeleted: true,
+				privateExtendedProperty: ['zkoyomiTaskCalendar=identity'],
+				pageToken: undefined
+			})
+		);
+		expect(list).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({ pageToken: 'next' })
+		);
+		expect(list.mock.calls[0][0]).not.toHaveProperty('syncToken');
+	});
+
+	it('rejects a partial or looping Google sync listing instead of returning it', async () => {
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({
+				data: { items: [{ id: 'first' }], nextPageToken: 'next' }
+			})
+			.mockRejectedValueOnce(new Error('page failed'));
+		const api = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: {
+						items: [{ id: 'calendar@example.test', accessRole: 'writer' }]
+					}
+				})
+			},
+			events: { list }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => api);
+		const [calendar] = await listGoogleCalendars(source);
+		await expect(
+			listGoogleSyncEvents(source, calendar.id, 'identity')
+		).rejects.toThrow('Unable to load Google sync data');
+		list
+			.mockResolvedValueOnce({ data: { nextPageToken: 'loop' } })
+			.mockResolvedValueOnce({ data: { nextPageToken: 'loop' } });
+		await expect(
+			listGoogleSyncEvents(source, calendar.id, 'identity')
+		).rejects.toThrow('Google sync listing repeated a page');
+	});
+
+	it('accepts a complete empty snapshot but rejects missing completion markers and read-only calendars', async () => {
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({ data: { nextSyncToken: 'checkpoint' } })
+			.mockResolvedValueOnce({ data: {} });
+		const api = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: {
+						items: [
+							{ id: 'writable', accessRole: 'writer' },
+							{ id: 'readonly', accessRole: 'reader' },
+							{ id: 'unknown' }
+						]
+					}
+				})
+			},
+			events: { list }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => api);
+		const [writable, readOnly, unknown] = await listGoogleCalendars(source);
+		await expect(
+			listGoogleSyncEvents(source, writable.id, 'identity')
+		).resolves.toEqual([]);
+		await expect(
+			listGoogleSyncEvents(source, writable.id, 'identity')
+		).rejects.toThrow('Google sync listing is incomplete');
+		await expect(
+			listGoogleSyncEvents(source, readOnly.id, 'identity')
+		).rejects.toMatchObject({ status: 403 });
+		await expect(
+			listGoogleSyncEvents(source, unknown.id, 'identity')
+		).rejects.toMatchObject({ status: 403 });
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+
+	it('retries a failed sync listing from the first page', async () => {
+		const list = vi
+			.fn()
+			.mockRejectedValueOnce({ code: 410 })
+			.mockResolvedValueOnce({
+				data: { items: [{ id: 'existing' }], nextSyncToken: 'new-token' }
+			});
+		const api = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: {
+						items: [{ id: 'calendar@example.test', accessRole: 'writer' }]
+					}
+				})
+			},
+			events: { list }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => api);
+		const [calendar] = await listGoogleCalendars(source);
+		await expect(
+			listGoogleSyncEvents(source, calendar.id, 'identity')
+		).rejects.toThrow('Unable to load Google sync data');
+		await expect(
+			listGoogleSyncEvents(source, calendar.id, 'identity')
+		).resolves.toMatchObject([{ id: 'existing' }]);
+		expect(list.mock.calls[1][0]).not.toHaveProperty('syncToken');
+	});
+
 	it('serializes custom recurrence on Google creation and series edits', async () => {
 		const backend = recurringGoogle();
 		const calendar = (await listGoogleCalendars(source))[0];

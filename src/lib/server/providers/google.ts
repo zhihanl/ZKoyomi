@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import ICAL from 'ical.js';
 import { google, type calendar_v3 } from 'googleapis';
 import { googleSession, googleCredentialError } from '../google-auth.js';
-import { sourceFingerprint } from '../source-repository.js';
+import { sourceFingerprint, sourceRepository } from '../source-repository.js';
 import { Temporal } from 'temporal-polyfill';
 import {
 	decodeItemId,
@@ -111,8 +111,18 @@ export async function listGoogleCalendars(
 	const startedAt = currentGeneration();
 	const session = await openSession(source);
 	try {
-		const response = await session.api.calendarList.list();
-		return (response.data.items ?? []).map((entry) => {
+		const entries: calendar_v3.Schema$CalendarListEntry[] = [];
+		const tokens = new Set<string>();
+		let pageToken: string | undefined;
+		do {
+			const response = await session.api.calendarList.list({ pageToken });
+			entries.push(...(response.data.items ?? []));
+			pageToken = response.data.nextPageToken ?? undefined;
+			if (pageToken && tokens.has(pageToken))
+				throw new HttpError(502, 'Google calendar listing repeated a page');
+			if (pageToken) tokens.add(pageToken);
+		} while (pageToken);
+		return entries.map((entry) => {
 			const googleId = entry.id ?? '';
 			const id = stableId(source.id, googleId);
 			const readOnly = ['reader', 'freeBusyReader'].includes(
@@ -186,6 +196,209 @@ function eventVisibility(value: string | null | undefined): EventVisibility {
 		return value;
 	}
 	throw new TypeError('Google event visibility is unsupported');
+}
+
+export function googleSyncCalendarIdentity(
+	source: ServerSource,
+	calendarId: string
+): string {
+	currentGeneration();
+	const reference = calendarRefs.get(calendarId);
+	if (!reference || reference.sourceId !== source.id)
+		throw new HttpError(404, 'Google calendar not found');
+	const role = accessRoles.get(calendarId);
+	if (reference.readOnly || (role !== 'owner' && role !== 'writer'))
+		throw new HttpError(403, 'Google calendar is not writable');
+	if (!reference.googleId || reference.googleId === 'primary')
+		throw new HttpError(400, 'Google calendar identity could not be verified');
+	return reference.googleId;
+}
+
+export const GOOGLE_SYNC_MARKERS = {
+	calendar: 'zkoyomiTaskCalendar',
+	uid: 'zkoyomiTaskUid',
+	occurrence: 'zkoyomiOccurrence'
+} as const;
+
+/** Lists every event, including deleted ones, marked for a task calendar. */
+export async function listGoogleSyncEvents(
+	source: ServerSource,
+	calendarId: string,
+	taskCalendarIdentity: string
+): Promise<GoogleEvent[]> {
+	const startedAt = currentGeneration();
+	if (!calendarRefs.has(calendarId)) await listGoogleCalendars(source);
+	const googleId = googleSyncCalendarIdentity(source, calendarId);
+	const session = await openSession(source);
+	try {
+		const events: GoogleEvent[] = [];
+		const ids = new Set<string>();
+		const pageTokens = new Set<string>();
+		let pageToken: string | undefined;
+		do {
+			const response = await session.api.events.list({
+				calendarId: googleId,
+				singleEvents: false,
+				showDeleted: true,
+				maxResults: 2500,
+				privateExtendedProperty: [
+					`${GOOGLE_SYNC_MARKERS.calendar}=${taskCalendarIdentity}`
+				],
+				pageToken
+			});
+			for (const event of response.data.items ?? []) {
+				if (!event.id || ids.has(event.id))
+					throw new HttpError(502, 'Google sync listing has invalid item IDs');
+				ids.add(event.id);
+				events.push(event);
+			}
+			pageToken = response.data.nextPageToken ?? undefined;
+			if (pageToken && pageTokens.has(pageToken))
+				throw new HttpError(502, 'Google sync listing repeated a page');
+			if (!pageToken && !response.data.nextSyncToken)
+				throw new HttpError(502, 'Google sync listing is incomplete');
+			if (pageToken) pageTokens.add(pageToken);
+		} while (pageToken);
+		if (startedAt !== currentGeneration())
+			throw new HttpError(
+				409,
+				'Connections changed while loading Google sync data. Retry.',
+				true
+			);
+		return events;
+	} catch (error) {
+		if (error instanceof HttpError) throw error;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
+		throw new HttpError(502, 'Unable to load Google sync data');
+	} finally {
+		await session.flush();
+	}
+}
+
+export type GoogleSyncEventFields = Required<
+	Pick<GoogleEvent, 'summary' | 'description' | 'location' | 'start' | 'end'>
+>;
+
+export type GoogleSyncWrite =
+	| {
+			action: 'create' | 'update';
+			id: string;
+			markers: { calendar: string; uid: string; occurrence: string };
+			fields: GoogleSyncEventFields;
+	  }
+	| { action: 'delete'; id: string };
+
+function replacedTime(
+	value: calendar_v3.Schema$EventDateTime
+): calendar_v3.Schema$EventDateTime {
+	return {
+		date: value.date ?? null,
+		dateTime: value.dateTime ?? null,
+		timeZone: value.timeZone ?? null
+	};
+}
+
+function errorStatus(error: unknown): number | undefined {
+	const status = (error as { code?: unknown }).code;
+	return typeof status === 'number' ? status : undefined;
+}
+
+/** Writes one mirrored event, overwriting only the fields the sync manages. */
+export async function writeGoogleSyncEvent(
+	source: ServerSource,
+	calendarId: string,
+	write: GoogleSyncWrite
+): Promise<void> {
+	const startedAt = currentGeneration();
+	const sourceGeneration = getSourceGeneration();
+	if (!calendarRefs.has(calendarId)) await listGoogleCalendars(source);
+	const googleId = googleSyncCalendarIdentity(source, calendarId);
+	if (!/^[a-v0-9]{5,1024}$/.test(write.id))
+		throw new HttpError(400, 'Google sync event ID is invalid');
+	const session = await openSession(source);
+	const guarded = <T>(operation: () => Promise<T>): Promise<T> => {
+		if (startedAt !== currentGeneration())
+			throw new HttpError(
+				409,
+				'Connections changed during Google sync. Retry.',
+				true
+			);
+		return sourceRepository.withUnchangedGeneration(
+			sourceGeneration,
+			operation
+		);
+	};
+	try {
+		if (write.action === 'delete') {
+			try {
+				await guarded(() =>
+					session.api.events.delete({
+						calendarId: googleId,
+						eventId: write.id,
+						sendUpdates: 'none'
+					})
+				);
+			} catch (error) {
+				const status = errorStatus(error);
+				if (status !== 404 && status !== 410) throw error;
+			}
+		} else {
+			const body: GoogleEvent = {
+				...write.fields,
+				start: replacedTime(write.fields.start),
+				end: replacedTime(write.fields.end),
+				status: 'confirmed',
+				extendedProperties: {
+					private: {
+						[GOOGLE_SYNC_MARKERS.calendar]: write.markers.calendar,
+						[GOOGLE_SYNC_MARKERS.uid]: write.markers.uid,
+						[GOOGLE_SYNC_MARKERS.occurrence]: write.markers.occurrence
+					}
+				}
+			};
+			const update = () =>
+				guarded(() =>
+					session.api.events.patch({
+						calendarId: googleId,
+						eventId: write.id,
+						requestBody: body,
+						sendUpdates: 'none'
+					})
+				);
+			const insert = () =>
+				guarded(() =>
+					session.api.events.insert({
+						calendarId: googleId,
+						sendUpdates: 'none',
+						requestBody: { ...body, id: write.id }
+					})
+				);
+			// A listing can miss an existing ID, and a deleted ID can be purged.
+			try {
+				await (write.action === 'create' ? insert() : update());
+			} catch (error) {
+				const status = errorStatus(error);
+				if (write.action === 'create' && status === 409) await update();
+				else if (
+					write.action === 'update' &&
+					(status === 404 || status === 410)
+				)
+					await insert();
+				else throw error;
+			}
+		}
+		syncStates.delete(calendarId);
+	} catch (error) {
+		if (error instanceof HttpError) throw error;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
+		const status = errorStatus(error);
+		if (status) throw providerHttpError(status);
+		throw new HttpError(502, 'Unable to write Google sync event');
+	} finally {
+		await session.flush();
+	}
 }
 
 function googleRecurrenceRule(

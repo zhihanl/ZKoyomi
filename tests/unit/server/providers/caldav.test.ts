@@ -2,6 +2,7 @@ import { DAVClient } from 'tsdav';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	fetchCaldavTasks,
+	fetchCaldavSyncSnapshot,
 	invalidateCaldav,
 	listCaldavCalendars,
 	testCaldavConnection,
@@ -15,6 +16,129 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();
 	invalidateCaldav();
+});
+
+describe('CalDAV sync snapshots', () => {
+	const source: ServerSource = {
+		id: 'sync-unit',
+		provider: 'caldav',
+		name: 'Sync calendar',
+		url: 'https://calendar.example/',
+		calendars: [{ name: 'Tasks', url: 'tasks/', components: ['VTODO'] }]
+	};
+	const task = [
+		'BEGIN:VCALENDAR',
+		'VERSION:2.0',
+		'BEGIN:VTODO',
+		'UID:task',
+		'SUMMARY:Task',
+		'RRULE:FREQ=DAILY',
+		'END:VTODO',
+		'END:VCALENDAR',
+		''
+	].join('\r\n');
+	const response = {
+		ok: true,
+		status: 200,
+		statusText: 'OK',
+		props: { getctag: 'version-1', privileges: 'write-content' }
+	};
+
+	it('loads unexpanded tasks including non-ics resource names', async () => {
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([response]);
+		const report = vi
+			.spyOn(DAVClient.prototype, 'davRequest')
+			.mockResolvedValue([
+				{
+					ok: true,
+					status: 200,
+					statusText: 'OK',
+					href: '/tasks/task',
+					props: { getetag: { _cdata: '"v1"' }, calendarData: task },
+					raw: { multistatus: { response: {} } }
+				}
+			]);
+		const [calendar] = await listCaldavCalendars(source);
+		const objects = await fetchCaldavSyncSnapshot(source, calendar.id);
+		expect(objects).toHaveLength(1);
+		expect(objects[0].data).toBe(task);
+		expect(objects[0].url).toBe('https://calendar.example/tasks/task');
+		expect(report.mock.calls[0][0].init.method).toBe('REPORT');
+	});
+
+	it('rejects changed or missing collections instead of returning a partial snapshot', async () => {
+		const propfind = vi
+			.spyOn(DAVClient.prototype, 'propfind')
+			.mockResolvedValue([response]);
+		vi.spyOn(DAVClient.prototype, 'davRequest').mockResolvedValue([
+			{ ok: true, status: 207, statusText: 'OK', raw: { multistatus: {} } }
+		]);
+		const [calendar] = await listCaldavCalendars(source);
+		propfind
+			.mockResolvedValueOnce([response])
+			.mockResolvedValueOnce([
+				{ ...response, props: { getctag: 'version-2' } }
+			]);
+		await expect(
+			fetchCaldavSyncSnapshot(source, calendar.id)
+		).rejects.toMatchObject({ status: 409 });
+		propfind.mockResolvedValueOnce([{ ...response, ok: false, status: 404 }]);
+		await expect(fetchCaldavSyncSnapshot(source, calendar.id)).rejects.toThrow(
+			'Unable to verify CalDAV sync calendar'
+		);
+	});
+
+	it('rejects incomplete task resources', async () => {
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([response]);
+		vi.spyOn(DAVClient.prototype, 'davRequest').mockResolvedValue([
+			{
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				href: '/tasks/task',
+				props: { calendarData: task },
+				raw: { multistatus: { response: {} } }
+			}
+		]);
+		const [calendar] = await listCaldavCalendars(source);
+		await expect(fetchCaldavSyncSnapshot(source, calendar.id)).rejects.toThrow(
+			'CalDAV sync listing is incomplete'
+		);
+	});
+
+	it('rejects item URLs containing queries before persisting a sync snapshot', async () => {
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([response]);
+		vi.spyOn(DAVClient.prototype, 'davRequest').mockResolvedValue([
+			{
+				ok: true,
+				status: 200,
+				statusText: 'OK',
+				href: '/tasks/task.ics?token=secret',
+				props: { getetag: { _cdata: '"v1"' }, calendarData: task },
+				raw: { multistatus: { response: {} } }
+			}
+		]);
+		const [calendar] = await listCaldavCalendars(source);
+		await expect(fetchCaldavSyncSnapshot(source, calendar.id)).rejects.toThrow(
+			'CalDAV sync listing has invalid item URLs'
+		);
+	});
+
+	it('rejects failed REPORT requests rather than treating them as empty', async () => {
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([response]);
+		vi.spyOn(DAVClient.prototype, 'davRequest').mockResolvedValue([
+			{
+				ok: false,
+				status: 404,
+				statusText: 'Not Found',
+				raw: { multistatus: { response: {} } }
+			}
+		]);
+		const [calendar] = await listCaldavCalendars(source);
+		await expect(fetchCaldavSyncSnapshot(source, calendar.id)).rejects.toThrow(
+			'CalDAV sync listing is incomplete'
+		);
+	});
 });
 
 describe('CalDAV calendar discovery', () => {

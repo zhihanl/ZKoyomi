@@ -119,6 +119,188 @@ test('reports a pending connection-save failure even after settings closes', asy
 	).toBeVisible();
 });
 
+test('shows one-way task sync cards with health and issues', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const taskCalendarId = 'caldav:task-source:dGFza3M';
+	const googleCalendarId = 'google:google-source:primary';
+	const secondTaskCalendarId = 'caldav:task-source:dGFza3My';
+	const secondGoogleCalendarId = 'google:google-source:secondary';
+	const availableTaskCalendarId = 'caldav:task-source:YXZhaWxhYmxl';
+	const availableGoogleCalendarId = 'google:google-source:available';
+	const readOnlyGoogleCalendarId = 'google:google-source:shared';
+	const syncConnection = {
+		id: 'sync-one',
+		taskCalendarId,
+		googleCalendarId,
+		lastSuccessfulSync: '2026-05-01T12:00:00.000Z',
+		lastError: null,
+		issues: [
+			{ id: 'issue-undated', type: 'undated', taskIds: ['one', 'two'] },
+			{ id: 'issue-unsupported', type: 'unsupported', taskIds: ['three'] }
+		]
+	};
+	const secondSyncConnection = {
+		id: 'sync-two',
+		taskCalendarId: secondTaskCalendarId,
+		googleCalendarId: secondGoogleCalendarId,
+		lastSuccessfulSync: null,
+		lastError: 'google-reconnect',
+		issues: []
+	};
+	const requests: Record<string, unknown>[] = [];
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({
+			json: {
+				sources: [
+					{ id: 'task-source', provider: 'caldav', name: 'Tasks' },
+					{ id: 'google-source', provider: 'google', name: 'Google' }
+				],
+				calendars: [
+					{
+						id: taskCalendarId,
+						sourceId: 'task-source',
+						name: 'Tasks',
+						readOnly: false,
+						supports: { events: false, tasks: true }
+					},
+					{
+						id: googleCalendarId,
+						sourceId: 'google-source',
+						name: 'Primary',
+						readOnly: false,
+						supports: { events: true, tasks: false }
+					},
+					{
+						id: secondTaskCalendarId,
+						sourceId: 'task-source',
+						name: 'Tasks 2',
+						readOnly: false,
+						supports: { events: false, tasks: true }
+					},
+					{
+						id: secondGoogleCalendarId,
+						sourceId: 'google-source',
+						name: 'Secondary',
+						readOnly: false,
+						supports: { events: true, tasks: false }
+					},
+					{
+						id: availableTaskCalendarId,
+						sourceId: 'task-source',
+						name: 'Available tasks',
+						readOnly: true,
+						supports: { events: false, tasks: true }
+					},
+					{
+						id: readOnlyGoogleCalendarId,
+						sourceId: 'google-source',
+						name: 'Shared events',
+						readOnly: true,
+						supports: { events: true, tasks: false }
+					},
+					{
+						id: availableGoogleCalendarId,
+						sourceId: 'google-source',
+						name: 'Available events',
+						readOnly: false,
+						supports: { events: true, tasks: false }
+					}
+				]
+			}
+		})
+	);
+	await page.route('**/api/items**', (route) => route.fulfill({ json: [] }));
+	await page.route('**/api/tasks', (route) => route.fulfill({ json: [] }));
+	await page.route('**/api/task-sync', async (route) => {
+		if (route.request().method() === 'POST')
+			requests.push(route.request().postDataJSON() as Record<string, unknown>);
+		await route.fulfill({
+			json: {
+				revision: `revision-${requests.length}`,
+				connections: [syncConnection, secondSyncConnection]
+			}
+		});
+	});
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Sync', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await expect(
+		dialog.getByRole('heading', { name: 'Tasks (Tasks) → Primary (Google)' })
+	).toBeVisible();
+	await expect(
+		dialog.getByRole('heading', { name: /Tasks 2 .* Secondary/ })
+	).toBeVisible();
+	const cards = dialog.getByRole('article', { name: 'Task sync connection' });
+	await expect(cards).toHaveCount(2);
+	await expect(cards.nth(1).getByRole('alert')).toContainText(
+		'google reconnect'
+	);
+	const mobileCard = await cards.nth(1).boundingBox();
+	if (!mobileCard) throw new Error('Second sync card is not visible');
+	expect(mobileCard.width).toBeLessThanOrEqual(390);
+	await expect(
+		cards.first().getByText('Task has no schedule (2)')
+	).toBeVisible();
+	await expect(
+		cards.first().getByText('Unsupported item or schedule (1)')
+	).toBeVisible();
+	await expect(
+		dialog.getByText(/changes made to mirrored events/)
+	).toBeVisible();
+
+	const addTaskCalendar = dialog.getByLabel('CalDAV task calendar');
+	const addGoogleCalendar = dialog.getByLabel('Google calendar');
+	await expect(addTaskCalendar.locator('option')).toHaveCount(2);
+	await expect(addGoogleCalendar.locator('option')).toHaveCount(2);
+	await expect(addTaskCalendar.locator('option').nth(1)).toHaveAttribute(
+		'value',
+		availableTaskCalendarId
+	);
+	await expect(addGoogleCalendar.locator('option').nth(1)).toHaveAttribute(
+		'value',
+		availableGoogleCalendarId
+	);
+	await addTaskCalendar.selectOption(availableTaskCalendarId);
+	await addGoogleCalendar.selectOption(availableGoogleCalendarId);
+	let confirmation = '';
+	page.once('dialog', async (dialogEvent) => {
+		confirmation = dialogEvent.message();
+		await dialogEvent.accept();
+	});
+	await dialog.getByRole('button', { name: 'Add connection' }).click();
+	await expect.poll(() => requests[0]?.action).toBe('create');
+	expect(confirmation).toContain(
+		'Edits made to mirrored events in Google are overwritten'
+	);
+	expect(requests[0]).toMatchObject({
+		taskCalendarId: availableTaskCalendarId,
+		googleCalendarId: availableGoogleCalendarId
+	});
+	await cards.nth(1).getByRole('button', { name: 'Sync now' }).click();
+	await expect
+		.poll(() => requests[1])
+		.toMatchObject({
+			action: 'run',
+			connectionId: 'sync-two'
+		});
+	page.once('dialog', async (dialogEvent) => {
+		confirmation = dialogEvent.message();
+		await dialogEvent.accept();
+	});
+	await cards.nth(1).getByRole('button', { name: 'Remove sync' }).click();
+	await expect
+		.poll(() => requests[2])
+		.toMatchObject({
+			action: 'remove',
+			connectionId: 'sync-two',
+			confirmed: true
+		});
+	expect(confirmation).toContain('mirrored Google events are kept');
+});
+
 test('opening settings cancels an active gesture and an unsaved entry draft', async ({
 	page
 }) => {
