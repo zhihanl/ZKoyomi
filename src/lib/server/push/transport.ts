@@ -13,7 +13,9 @@ export interface ReminderNotification {
 export class PushDeliveryError extends Error {
 	constructor(
 		message: string,
-		readonly statusCode: number | null
+		readonly statusCode: number | null,
+		/** The push service's short explanation, such as Apple's `BadJwtToken`. */
+		readonly reason: string | null = null
 	) {
 		super(message);
 		this.name = 'PushDeliveryError';
@@ -22,6 +24,44 @@ export class PushDeliveryError extends Error {
 	get expired(): boolean {
 		return this.statusCode === 404 || this.statusCode === 410;
 	}
+}
+
+const MAX_REASON_LENGTH = 120;
+
+/** Reduces a push service response body to a short, log-safe reason. */
+export function pushFailureReason(body: unknown): string | null {
+	if (typeof body !== 'string') return null;
+	const text = body.trim();
+	if (!text) return null;
+	try {
+		const parsed: unknown = JSON.parse(text);
+		if (parsed && typeof parsed === 'object') {
+			const record = parsed as { reason?: unknown; message?: unknown };
+			const candidate =
+				typeof record.reason === 'string'
+					? record.reason
+					: typeof record.message === 'string'
+						? record.message
+						: null;
+			return candidate?.trim()
+				? candidate.trim().slice(0, MAX_REASON_LENGTH)
+				: null;
+		}
+	} catch {
+		// Not JSON; fall through to the plain-text case.
+	}
+	if (/[\r\n]/.test(text) || text.length > MAX_REASON_LENGTH) return null;
+	return text;
+}
+
+export function describePushFailure(
+	status: number | null,
+	reason: string | null
+): string {
+	if (status === null) return 'Push delivery failed';
+	return reason
+		? `Push service responded with ${status} (${reason})`
+		: `Push service responded with ${status}`;
 }
 
 export type PushTransport = (
@@ -50,13 +90,13 @@ export function createWebPushTransport(
 				}
 			);
 		} catch (error) {
-			const status =
-				error instanceof webPush.WebPushError ? error.statusCode : null;
+			const failure = error instanceof webPush.WebPushError ? error : null;
+			const status = failure?.statusCode ?? null;
+			const reason = failure ? pushFailureReason(failure.body) : null;
 			throw new PushDeliveryError(
-				status === null
-					? 'Push delivery failed'
-					: `Push service responded with ${status}`,
-				status
+				describePushFailure(status, reason),
+				status,
+				reason
 			);
 		}
 	};

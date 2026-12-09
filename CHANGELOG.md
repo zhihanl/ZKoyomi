@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-fix-ios-push-vapid-subject -->
+
+### fix-ios-push-vapid-subject
+
+- Reminder notifications identify the server to push services with the configured `VAPID_SUBJECT` or, when it is not set, the app's HTTPS `ORIGIN`, so iOS and iPadOS devices receive reminders and test notifications without extra configuration; the placeholder is used only when neither is available, and the server warns that Apple devices will reject it.
+- An existing `data/push-keys.json` keeps its keys and registered devices but no longer pins the placeholder subject: the subject is resolved from the configuration on every send.
+- Push delivery failures are logged, and a failed test notification is reported, with the push service's stated reason (for example `403 BadJwtToken`) in addition to the status code, without exposing registration secrets.
+- `docs/self-hosting.md` describes the subject default and when `VAPID_SUBJECT` is still worth setting.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-fix-ios-push-vapid-subject/proposal.md)
+
 <!-- openspec-archive: 2026-12-09-fix-editor-task-list-and-sync -->
 
 ### fix-editor-task-list-and-sync

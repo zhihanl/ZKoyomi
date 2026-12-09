@@ -91,8 +91,14 @@ and a one-week delivery ledger in `data/push-deliveries.json`. Include the
 keys and subscriptions in backups: losing `push-keys.json` invalidates every
 registered device, which must then disable and re-enable notifications.
 Alternatively set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and optionally
-`VAPID_SUBJECT` (a `mailto:` or HTTPS URL identifying the operator) in `.env`
-to manage keys yourself; rotating keys also requires devices to re-enable.
+`VAPID_SUBJECT` in `.env` to manage keys yourself; rotating keys also requires
+devices to re-enable. Push services receive `VAPID_SUBJECT` (a `mailto:` or
+HTTPS URL identifying the operator) as the sender identity; when it is unset,
+ZKoyomi uses the HTTPS `ORIGIN` instead. Apple's push service rejects
+placeholder identities, so if the reminder log shows `Push service responded
+with 403 (BadJwtToken)` for `web.push.apple.com`, set `VAPID_SUBJECT` to a real
+address or make sure `ORIGIN` is an HTTPS URL. Changing the subject does not
+require devices to re-enable notifications.
 Push registration needs the HTTPS `ORIGIN`; on iOS and iPadOS, notifications
 work only after adding ZKoyomi to the Home Screen. ZKoyomi has no accounts, so
 every registered device receives every reminder from enabled calendars.

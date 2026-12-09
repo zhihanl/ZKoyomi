@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import webPush from 'web-push';
 import {
 	createPushSubscriptionRepository,
 	validateSubscriptionInput
@@ -11,7 +12,11 @@ import {
 	createDeliveryLedger,
 	deliveryKey
 } from '#lib/server/push/deliveries.js';
-import { createVapidKeyRepository } from '#lib/server/push/keys.js';
+import {
+	PLACEHOLDER_SUBJECT,
+	createVapidKeyRepository
+} from '#lib/server/push/keys.js';
+import type { Logger } from '#lib/server/log.js';
 
 let directory: string;
 beforeEach(async () => {
@@ -128,12 +133,28 @@ describe('delivery ledger', () => {
 });
 
 describe('VAPID key repository', () => {
+	const silent: Logger = {
+		scope: 'test',
+		debug() {},
+		info() {},
+		warn() {},
+		error() {},
+		child() {
+			return silent;
+		}
+	};
+
 	it('generates keys once, persists them, and prefers environment overrides', async () => {
 		const file = join(directory, 'keys.json');
-		const repository = createVapidKeyRepository(file, {});
+		const repository = createVapidKeyRepository(file, {}, silent);
 		const keys = await repository.load();
 		expect(keys.publicKey).toMatch(/^[A-Za-z0-9_-]{87}$/);
-		expect(await createVapidKeyRepository(file, {}).load()).toEqual(keys);
+		expect(await createVapidKeyRepository(file, {}, silent).load()).toEqual(
+			keys
+		);
+		expect(JSON.parse(await fs.readFile(file, 'utf8'))).not.toHaveProperty(
+			'subject'
+		);
 		const configured = await createVapidKeyRepository(file, {
 			VAPID_PUBLIC_KEY: keys.publicKey,
 			VAPID_PRIVATE_KEY: keys.privateKey,
@@ -146,5 +167,54 @@ describe('VAPID key repository', () => {
 				VAPID_PRIVATE_KEY: keys.privateKey
 			}).load()
 		).rejects.toThrow(/invalid/);
+	});
+
+	it('resolves the subject from VAPID_SUBJECT, then the HTTPS origin, then a placeholder', async () => {
+		const file = join(directory, 'keys.json');
+		const warnings: string[] = [];
+		const log = {
+			...silent,
+			warn: (message: string) => void warnings.push(message)
+		};
+		const generated = await createVapidKeyRepository(file, {}, log).load();
+		expect(generated.subject).toBe(PLACEHOLDER_SUBJECT);
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0]).toMatch(/VAPID_SUBJECT/);
+		expect(warnings[0]).toMatch(/ORIGIN/);
+
+		const fromOrigin = await createVapidKeyRepository(file, {
+			ORIGIN: 'https://calendar.example.test/'
+		}).load();
+		expect(fromOrigin.subject).toBe('https://calendar.example.test');
+		expect(fromOrigin.publicKey).toBe(generated.publicKey);
+
+		const insecure = await createVapidKeyRepository(
+			file,
+			{ ORIGIN: 'http://localhost:5173' },
+			silent
+		).load();
+		expect(insecure.subject).toBe(PLACEHOLDER_SUBJECT);
+
+		const configured = await createVapidKeyRepository(file, {
+			ORIGIN: 'https://calendar.example.test',
+			VAPID_SUBJECT: 'mailto:ops@example.test'
+		}).load();
+		expect(configured.subject).toBe('mailto:ops@example.test');
+	});
+
+	it('ignores the subject recorded by an earlier version and keeps its keys', async () => {
+		const file = join(directory, 'keys.json');
+		const keys = webPush.generateVAPIDKeys();
+		await fs.writeFile(
+			file,
+			JSON.stringify({ ...keys, subject: 'mailto:admin@zkoyomi.invalid' })
+		);
+		const loaded = await createVapidKeyRepository(file, {
+			ORIGIN: 'https://calendar.example.test'
+		}).load();
+		expect(loaded).toEqual({
+			...keys,
+			subject: 'https://calendar.example.test'
+		});
 	});
 });
