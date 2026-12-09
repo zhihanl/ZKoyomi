@@ -534,7 +534,7 @@ for (const mode of ['week', 'three-day', 'day'] as const) {
 			.boundingBox())!;
 		expect(
 			columnBounds.x + columnBounds.width - areaBounds.x - areaBounds.width
-		).toBeCloseTo(16, 0);
+		).toBeCloseTo(7, 0); // 6px gutter plus the 1px column divider.
 		for (const title of ['Occupied time', 'Occupied task']) {
 			const bounds = await page
 				.getByRole('button', { name: new RegExp(`^${title}, `) })
@@ -563,7 +563,7 @@ for (const mode of ['week', 'three-day', 'day'] as const) {
 			});
 		}
 		const interactionBounds = (await column.boundingBox())!;
-		const gutterX = interactionBounds.x + interactionBounds.width - 8;
+		const gutterX = interactionBounds.x + interactionBounds.width - 5;
 		const startY = interactionBounds.y + 555;
 		await page.mouse.dblclick(gutterX, startY);
 		await expect(

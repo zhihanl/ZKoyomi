@@ -1,0 +1,30 @@
+# Design
+
+## Context
+
+Theme state lives in the per-browser `zkoyomi.general` preferences (`theme: 'system' | 'light' | 'dark'`). `AppShell` derives an effective `'light' | 'dark'` from the preference and a `prefers-color-scheme` media query, writes the raw preference to `document.documentElement.dataset.theme` on mount and on change, and passes the effective value to the sidebar and to `presentCalendars`. `app.css` defines all colour tokens on `:root`, overrides them for `[data-theme='dark']`, and repeats the dark set inside a media query for System mode. The shared palette in `presentation.ts` is a list of `{ id, name, light, dark }` swatches; `SidebarActions` renders `swatch[theme]` and `presentCalendars` substitutes it for `calendar.color`, which then flows into grid entries, tasks, and editors. A handful of components still hard-code accent (`#5366a4`) and error (`#c34343`, `#d34b4b`, `#b54141`) hex values.
+
+Colour IDs are persisted app-wide in the shared presentation file, so every ID must render in every theme, and IDs cannot be renamed without a data migration.
+
+## Goals / Non-Goals
+
+**Goals:** One preference, one resolved theme identifier, one place per theme for CSS tokens, and one place per swatch for its per-theme values. Existing saved preferences and colour choices must load unchanged.
+
+**Non-Goals:** A Catppuccin option that follows the operating system, generating CSS from TypeScript, or a theme plugin mechanism.
+
+## Decisions
+
+- **Theme preference is a flat union.** `theme` becomes `'system' | 'light' | 'dark' | 'catppuccin-latte' | 'catppuccin-frappe' | 'catppuccin-macchiato' | 'catppuccin-mocha'`, validated against a single exported `themes` list used by both validation and the Settings select. Preferences keep `version: 1` because existing values stay valid. Alternative considered: separate colour-theme and dark-flavour fields; rejected by the user in favour of a single control.
+- **Resolved theme replaces the light/dark boolean.** Introduce `ResolvedTheme = Exclude<Theme, 'system'>` and a pure `resolveTheme(theme, systemDark)` helper beside the preferences module. `AppShell` replaces `effectiveTheme` with the resolved theme and passes it through `CalendarSidebar` → `SidebarActions` and into `presentCalendars`. Each resolved theme declares whether it is dark via a small `isDarkTheme` helper for any remaining light/dark branches.
+- **`data-theme` carries the resolved theme.** `AppShell` sets `dataset.theme` to the resolved value (reactively, so System mode still updates on OS change) rather than the raw preference. `app.css` gains one `:root[data-theme='<theme>']` block per Catppuccin flavour and keeps the existing `[data-theme='dark']` block. The `prefers-color-scheme` fallback applies only while `data-theme` is absent before hydration; it must not override any resolved theme's surface, accent, or danger tokens. Alternative: separate `data-palette`/`data-mode` attributes with combinatorial selectors; rejected as more CSS for no benefit once the preference is flat.
+- **Token mapping per Catppuccin flavour.** `--surface-canvas` = mantle, `--surface` = base, `--surface-raised` = surface0, `--text` = text, `--text-muted` = subtext0, `--border` = surface1, `--border-strong` = overlay0, `--accent` = blue, `--accent-foreground` = a contrasting foreground for blue, `--danger` = red, `color-scheme` = light for Latte and dark otherwise. This follows Catppuccin's style guide (base for main content, mantle for secondary panes, surface tiers for raised elements) and keeps text on accent surfaces legible.
+- **Palette entries hold one value per resolved theme.** Swatches become `{ id, name, light, dark, 'catppuccin-latte', 'catppuccin-frappe', 'catppuccin-macchiato', 'catppuccin-mocha' }` so lookups stay `swatch[resolvedTheme]`. Existing IDs `orange` and `purple` are kept (mapped to Catppuccin peach and mauve) and six IDs are added: `rosewater`, `flamingo`, `maroon`, `sky`, `sapphire`, `lavender`. Picker order follows Catppuccin's spectrum (Rosewater → Lavender). ZKoyomi light/dark values for the six new swatches are chosen to match the existing swatches' lightness and saturation (mid-tone on light, lifted on dark) so they stay legible as entry backgrounds with white or dark text as the existing ones do. Alternative: a Catppuccin-only picker; rejected because shared choices must render in every browser's theme.
+- **Catppuccin values are embedded, not installed.** Hex values are copied into `app.css` (surfaces) and the palette module (accents) with an attribution comment and a note in the user guide; the palette is MIT licensed. Alternative: `@catppuccin/palette` npm package; rejected because it would add a dependency for a few dozen constants and still require CSS duplication.
+- **Hard-coded colours become tokens.** `#c34343`/`#d34b4b`/`#b54141` become `var(--danger)` (with `color-mix` where a tint is needed) and the `#5366a4` calendar-colour fallbacks become the accent token. Google's brand `#4285f4` on the Sources sign-in button is intentionally left as is.
+
+## Risks / Trade-offs
+
+- [Theme flashes before hydration for explicit themes, more noticeably for Mocha on a light OS] → Accept for this change; behaviour is unchanged from today's explicit Dark on a light OS. A pre-hydration inline script can be a follow-up.
+- [Catppuccin low-contrast pairings, e.g. Latte yellow text on base] → Palette values are used as entry backgrounds and dots, not body text; verify entry text contrast on each flavour during browser testing and prefer the flavour's `text`/`crust` for on-colour text where the existing code chooses per theme.
+- [Adding six swatch IDs changes the valid-colour contract of the presentation API] → Validation accepts the superset; no stored data becomes invalid. Older clients cannot be running simultaneously because the server and client ship together.
+- [Hex values duplicated between CSS and TypeScript] → Keep each theme's values in one clearly labelled block per file and add a unit test asserting every palette entry has a value for every resolved theme.

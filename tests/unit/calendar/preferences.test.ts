@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
 	defaultPreferences,
+	isDarkTheme,
 	preferenceKey,
 	readPreferences,
+	resolveTheme,
 	resolveDefaultEventCalendar,
 	resolveDefaultTaskCalendar,
 	savePreferences,
@@ -76,6 +78,32 @@ describe('General preferences', () => {
 			validatePreferences({ ...defaultPreferences, defaultView: 'three-day' })
 				.defaultView
 		).toBe('three-day');
+	});
+
+	it('resolves System by operating-system scheme and keeps explicit themes', () => {
+		expect(resolveTheme('system', false)).toBe('light');
+		expect(resolveTheme('system', true)).toBe('dark');
+		expect(resolveTheme('catppuccin-mocha', false)).toBe('catppuccin-mocha');
+		expect(isDarkTheme('catppuccin-latte')).toBe(false);
+		expect(isDarkTheme('catppuccin-frappe')).toBe(true);
+	});
+
+	it('rejects unknown themes while preserving older saved theme values', () => {
+		expect(
+			validatePreferences({ ...defaultPreferences, theme: 'catppuccin-mocha' })
+				.theme
+		).toBe('catppuccin-mocha');
+		expect(() =>
+			validatePreferences({ ...defaultPreferences, theme: 'catppuccin' })
+		).toThrow(/invalid/);
+		const legacy = JSON.stringify({
+			version: 1,
+			firstDayOfWeek: 1,
+			theme: 'dark',
+			timeZone: 'auto',
+			snapMinutes: 15
+		});
+		expect(readPreferences({ getItem: () => legacy }).theme).toBe('dark');
 	});
 
 	it('falls back to the first writable event calendar', () => {

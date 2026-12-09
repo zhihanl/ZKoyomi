@@ -681,7 +681,7 @@
 		line-height: 1.5;
 	}
 	.error {
-		color: #c34343;
+		color: var(--danger);
 	}
 	footer {
 		display: flex;

@@ -36,6 +36,7 @@
 	--border: rgb(40 41 37 / 12%);
 	--border-strong: rgb(40 41 37 / 20%);
 	--accent: #5366a4;
+	--accent-foreground: #ffffff;
 	--danger: #b83a3a;
 	--hairline: 1px;
 	--radius-small: 4px;
@@ -51,11 +52,69 @@
 	--border: rgb(237 237 235 / 12%);
 	--border-strong: rgb(237 237 235 / 20%);
 	--accent: #a2b3f2;
+	--accent-foreground: #282925;
 	--danger: #f08c8c;
 }
 
+/* Catppuccin palette colors are from the MIT-licensed Catppuccin project. */
+:root[data-theme='catppuccin-latte'] {
+	color-scheme: light;
+	--surface-canvas: #e6e9ef;
+	--surface: #eff1f5;
+	--surface-raised: #ccd0da;
+	--text: #4c4f69;
+	--text-muted: #6c6f85;
+	--border: #bcc0cc;
+	--border-strong: #9ca0b0;
+	--accent: #1e66f5;
+	--accent-foreground: #ffffff;
+	--danger: #d20f39;
+}
+
+:root[data-theme='catppuccin-frappe'] {
+	color-scheme: dark;
+	--surface-canvas: #292c3c;
+	--surface: #303446;
+	--surface-raised: #414559;
+	--text: #c6d0f5;
+	--text-muted: #a5adce;
+	--border: #51576d;
+	--border-strong: #737994;
+	--accent: #8caaee;
+	--accent-foreground: #303446;
+	--danger: #e78284;
+}
+
+:root[data-theme='catppuccin-macchiato'] {
+	color-scheme: dark;
+	--surface-canvas: #1e2030;
+	--surface: #24273a;
+	--surface-raised: #363a4f;
+	--text: #cad3f5;
+	--text-muted: #a5adcb;
+	--border: #494d64;
+	--border-strong: #6e738d;
+	--accent: #8aadf4;
+	--accent-foreground: #24273a;
+	--danger: #ed8796;
+}
+
+:root[data-theme='catppuccin-mocha'] {
+	color-scheme: dark;
+	--surface-canvas: #181825;
+	--surface: #1e1e2e;
+	--surface-raised: #313244;
+	--text: #cdd6f4;
+	--text-muted: #a6adc8;
+	--border: #45475a;
+	--border-strong: #6c7086;
+	--accent: #89b4fa;
+	--accent-foreground: #1e1e2e;
+	--danger: #f38ba8;
+}
+
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme='light']) {
+	:root:not([data-theme]) {
 		color-scheme: dark;
 
 		--surface-canvas: #191a18;
@@ -66,6 +125,7 @@
 		--border: rgb(237 237 235 / 12%);
 		--border-strong: rgb(237 237 235 / 20%);
 		--accent: #a2b3f2;
+		--accent-foreground: #282925;
 		--danger: #f08c8c;
 	}
 }

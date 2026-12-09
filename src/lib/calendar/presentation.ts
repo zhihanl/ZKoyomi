@@ -1,15 +1,157 @@
 import type { Calendar } from './types.js';
+import type { ResolvedTheme } from './preferences.js';
 
 export const calendarPalette = [
-	{ id: 'blue', name: 'Blue', light: '#4266a8', dark: '#8eafe8' },
-	{ id: 'teal', name: 'Teal', light: '#287c80', dark: '#75c5c7' },
-	{ id: 'green', name: 'Green', light: '#487c45', dark: '#9ac78e' },
-	{ id: 'yellow', name: 'Yellow', light: '#947118', dark: '#dbc36e' },
-	{ id: 'orange', name: 'Orange', light: '#b36935', dark: '#e8ab77' },
-	{ id: 'red', name: 'Red', light: '#b45257', dark: '#ea989e' },
-	{ id: 'pink', name: 'Pink', light: '#a65082', dark: '#db9ac0' },
-	{ id: 'purple', name: 'Purple', light: '#7956a3', dark: '#bca0df' }
-] as const;
+	{
+		id: 'rosewater',
+		name: 'Rosewater',
+		light: '#ad7772',
+		dark: '#e5b3ad',
+		'catppuccin-latte': '#dc8a78',
+		'catppuccin-frappe': '#f2d5cf',
+		'catppuccin-macchiato': '#f4dbd6',
+		'catppuccin-mocha': '#f5e0dc'
+	},
+	{
+		id: 'flamingo',
+		name: 'Flamingo',
+		light: '#b96c6c',
+		dark: '#edaaaa',
+		'catppuccin-latte': '#dd7878',
+		'catppuccin-frappe': '#eebebe',
+		'catppuccin-macchiato': '#f0c6c6',
+		'catppuccin-mocha': '#f2cdcd'
+	},
+	{
+		id: 'pink',
+		name: 'Pink',
+		light: '#a65082',
+		dark: '#db9ac0',
+		'catppuccin-latte': '#ea76cb',
+		'catppuccin-frappe': '#f4b8e4',
+		'catppuccin-macchiato': '#f5bde6',
+		'catppuccin-mocha': '#f5c2e7'
+	},
+	{
+		id: 'purple',
+		name: 'Purple',
+		light: '#7956a3',
+		dark: '#bca0df',
+		'catppuccin-latte': '#8839ef',
+		'catppuccin-frappe': '#ca9ee6',
+		'catppuccin-macchiato': '#c6a0f6',
+		'catppuccin-mocha': '#cba6f7'
+	},
+	{
+		id: 'red',
+		name: 'Red',
+		light: '#b45257',
+		dark: '#ea989e',
+		'catppuccin-latte': '#d20f39',
+		'catppuccin-frappe': '#e78284',
+		'catppuccin-macchiato': '#ed8796',
+		'catppuccin-mocha': '#f38ba8'
+	},
+	{
+		id: 'maroon',
+		name: 'Maroon',
+		light: '#a34454',
+		dark: '#e28d9b',
+		'catppuccin-latte': '#e64553',
+		'catppuccin-frappe': '#ea999c',
+		'catppuccin-macchiato': '#ee99a0',
+		'catppuccin-mocha': '#eba0ac'
+	},
+	{
+		id: 'orange',
+		name: 'Orange',
+		light: '#b36935',
+		dark: '#e8ab77',
+		'catppuccin-latte': '#fe640b',
+		'catppuccin-frappe': '#ef9f76',
+		'catppuccin-macchiato': '#f5a97f',
+		'catppuccin-mocha': '#fab387'
+	},
+	{
+		id: 'yellow',
+		name: 'Yellow',
+		light: '#947118',
+		dark: '#dbc36e',
+		'catppuccin-latte': '#df8e1d',
+		'catppuccin-frappe': '#e5c890',
+		'catppuccin-macchiato': '#eed49f',
+		'catppuccin-mocha': '#f9e2af'
+	},
+	{
+		id: 'green',
+		name: 'Green',
+		light: '#487c45',
+		dark: '#9ac78e',
+		'catppuccin-latte': '#40a02b',
+		'catppuccin-frappe': '#a6d189',
+		'catppuccin-macchiato': '#a6da95',
+		'catppuccin-mocha': '#a6e3a1'
+	},
+	{
+		id: 'teal',
+		name: 'Teal',
+		light: '#287c80',
+		dark: '#75c5c7',
+		'catppuccin-latte': '#179299',
+		'catppuccin-frappe': '#81c8be',
+		'catppuccin-macchiato': '#8bd5ca',
+		'catppuccin-mocha': '#94e2d5'
+	},
+	{
+		id: 'sky',
+		name: 'Sky',
+		light: '#3e7891',
+		dark: '#83b9d1',
+		'catppuccin-latte': '#04a5e5',
+		'catppuccin-frappe': '#99d1db',
+		'catppuccin-macchiato': '#91d7e3',
+		'catppuccin-mocha': '#89dceb'
+	},
+	{
+		id: 'sapphire',
+		name: 'Sapphire',
+		light: '#366b8d',
+		dark: '#80b0d1',
+		'catppuccin-latte': '#209fb5',
+		'catppuccin-frappe': '#85c1dc',
+		'catppuccin-macchiato': '#7dc4e4',
+		'catppuccin-mocha': '#74c7ec'
+	},
+	{
+		id: 'blue',
+		name: 'Blue',
+		light: '#4266a8',
+		dark: '#8eafe8',
+		'catppuccin-latte': '#1e66f5',
+		'catppuccin-frappe': '#8caaee',
+		'catppuccin-macchiato': '#8aadf4',
+		'catppuccin-mocha': '#89b4fa'
+	},
+	{
+		id: 'lavender',
+		name: 'Lavender',
+		light: '#6d64aa',
+		dark: '#aaa2e1',
+		'catppuccin-latte': '#7287fd',
+		'catppuccin-frappe': '#babbf1',
+		'catppuccin-macchiato': '#b7bdf8',
+		'catppuccin-mocha': '#b4befe'
+	}
+] as const satisfies readonly {
+	id: string;
+	name: string;
+	light: string;
+	dark: string;
+	'catppuccin-latte': string;
+	'catppuccin-frappe': string;
+	'catppuccin-macchiato': string;
+	'catppuccin-mocha': string;
+}[];
 export type CalendarColour = (typeof calendarPalette)[number]['id'];
 export interface CalendarGroup {
 	id: string;
@@ -268,7 +410,7 @@ export function mutatePresentation(
 export function presentCalendars(
 	calendars: readonly Calendar[],
 	presentation: CalendarPresentation,
-	theme: 'light' | 'dark'
+	theme: ResolvedTheme
 ): Calendar[] {
 	const order = reconcilePresentation(
 		presentation,

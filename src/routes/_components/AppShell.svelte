@@ -24,6 +24,7 @@
 		readPreferences,
 		resolveDefaultEventCalendar,
 		resolveDefaultTaskCalendar,
+		resolveTheme,
 		savePreferences,
 		validatePreferences,
 		type GeneralPreferences
@@ -124,15 +125,9 @@
 	let presentationBusy = $state(false);
 	let presentationRequest = 0;
 	let systemDark = $state(false);
-	const effectiveTheme = $derived(
-		preferences.theme === 'system'
-			? systemDark
-				? 'dark'
-				: 'light'
-			: preferences.theme
-	);
+	const resolvedTheme = $derived(resolveTheme(preferences.theme, systemDark));
 	const calendars = $derived(
-		presentCalendars(rawCalendars, presentation, effectiveTheme)
+		presentCalendars(rawCalendars, presentation, resolvedTheme)
 	);
 	let visibilityError = $state<string | null>(null);
 	let calendarLoadVersion = 0;
@@ -185,6 +180,9 @@
 	let editorDateError = $state<string | null>(null);
 	let overflowDay = $state<number | null>(null);
 	let mounted = $state(false);
+	$effect(() => {
+		if (mounted) document.documentElement.dataset.theme = resolvedTheme;
+	});
 	let scrollElement: HTMLDivElement;
 	let gridRoot: HTMLDivElement;
 	let calendarPanel: HTMLElement;
@@ -613,23 +611,25 @@
 		void tick().then(() => settingsTrigger?.focus());
 	}
 
-	function changePreferences(value: GeneralPreferences): void {
+	function changePreferences(value: GeneralPreferences): boolean {
 		try {
 			const valid = validatePreferences(value);
+			savePreferences(localStorage, valid);
 			cancelInteraction();
 			if (valid.defaultView && valid.defaultView !== preferences.defaultView)
 				viewMode = valid.defaultView;
 			preferences = valid;
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
 			initialScrollApplied = false;
-			document.documentElement.dataset.theme = valid.theme;
-			savePreferences(localStorage, valid);
 			preferenceError = null;
+			return true;
 		} catch (error) {
 			preferenceError =
 				error instanceof Error
 					? error.message
 					: 'Could not save General preferences';
+			preferences = { ...preferences };
+			return false;
 		}
 	}
 
@@ -1469,7 +1469,7 @@
 	function calendarColor(calendarId: string): string {
 		return (
 			calendars.find((calendar) => calendar.id === calendarId)?.color ??
-			'#5366a4'
+			'var(--accent)'
 		);
 	}
 
@@ -2474,7 +2474,6 @@
 		}
 		now = Temporal.Now.zonedDateTimeISO(displayZone);
 		focusDate = now.toPlainDate();
-		document.documentElement.dataset.theme = preferences.theme;
 		mounted = true;
 		void loadPresentation();
 		const unsubscribeClock = clock.subscribe((instant) => (clockNow = instant));
@@ -2628,7 +2627,7 @@
 			{presentation}
 			{presentationError}
 			presentationBusy={presentationBusy || presentationRevision === null}
-			{effectiveTheme}
+			{resolvedTheme}
 			{focusDate}
 			today={now.toPlainDate()}
 			{firstDayOfWeek}
@@ -3095,7 +3094,7 @@
 
 	.day-heading.today strong {
 		background: var(--accent);
-		color: white;
+		color: var(--accent-foreground);
 	}
 
 	.all-day-grid {
@@ -3331,7 +3330,7 @@
 
 	.timed-content-area {
 		position: absolute;
-		inset: 0 15px 0 0;
+		inset: 0 6px 0 0;
 		pointer-events: none;
 	}
 
@@ -3455,7 +3454,7 @@
 		right: 0;
 		left: 0;
 		height: 2px;
-		background: #d34b4b;
+		background: var(--danger);
 		pointer-events: none;
 	}
 
@@ -3466,7 +3465,7 @@
 		width: 10px;
 		height: 10px;
 		border-radius: 50%;
-		background: #d34b4b;
+		background: var(--danger);
 		content: '';
 	}
 
@@ -3484,7 +3483,7 @@
 	}
 
 	.notice {
-		background: color-mix(in srgb, #d34b4b 12%, var(--surface));
+		background: color-mix(in srgb, var(--danger) 12%, var(--surface));
 		color: var(--text);
 	}
 

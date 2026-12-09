@@ -47,11 +47,13 @@ The **...** menu opens to the right of its button when space permits.
 For calendars, it offers **Rename**, **Change colour**, and text identifying
 the owning connection. Rename edits the display name in place; Enter or leaving
 the field saves, and Escape cancels. Change colour opens a list of named swatches
-matched to the effective light/dark theme, with the selected choice marked.
-The same choice adapts when the theme changes; an untouched calendar keeps its
-provider colour. Choose **Use provider colour** to remove a colour override
-and follow the provider's colour again, without clearing a custom name.
-Read-only calendars can also be customised.
+matched to the active theme, with the selected choice marked. The 14 choices
+are Rosewater, Flamingo, Pink, Purple, Red, Maroon, Orange, Yellow, Green,
+Teal, Sky, Sapphire, Blue, and Lavender. Orange and Purple use Catppuccin's
+Peach and Mauve accents. The same choice adapts when the theme changes; an
+untouched calendar keeps its provider colour. Choose **Use provider colour**
+to remove a colour override and follow the provider's colour again, without
+clearing a custom name. Read-only calendars can also be customised.
 
 Group menus offer **Rename** and **Delete**. Deleting a group moves all its
 calendars to the end of the ungrouped area in their existing order, preserving
@@ -65,8 +67,8 @@ Choose Day, 3 days, or Week from the Calendar view dropdown. Day and 3 days
 start at the focused date; three-day ranges show that date and the next two
 local calendar dates. Week ranges continue to follow the configured first
 weekday. Previous/next moves by the selected range, while Today keeps the
-current view. Use the clear 16px strip at the right edge of a timed day column
-to create an entry even when the rest of the column is occupied.
+current view. Use the clear 6px strip just inside the right divider of a timed
+day column to create an entry even when the rest of the column is occupied.
 You can also double-click (or double-tap) or drag in the grid or all-day row,
 or press C outside an input or dialog to create an entry. A single click on
 empty space does nothing, which avoids accidental drafts.
@@ -215,10 +217,14 @@ shortcuts are suspended while it is open.
 
 General preferences apply immediately and persist only in the current
 browser. Defaults are Monday week start, System theme, Automatic browser time
-zone, Week view, and 15-minute snapping. Choose any weekday, System/Light/Dark,
-an IANA display time zone, Day/3 days/Week as the view shown when the app
-opens (changing it also switches the current view), or 5/10/15/30/60-minute
-snapping. When a writable event calendar exists, Default event calendar
+zone, Week view, and 15-minute snapping. Choose any weekday, System/Light/Dark
+or Catppuccin Latte/Frappé/Macchiato/Mocha, an IANA display time zone,
+Day/3 days/Week as the view shown when the app opens (changing it also switches
+the current view), or 5/10/15/30/60-minute snapping. System follows the
+operating system; the other themes override it for all surfaces and highlights,
+including overdue tasks and the calendar's current-time indicator. Catppuccin theme colours are
+from the MIT-licensed Catppuccin palette (https://github.com/catppuccin/catppuccin).
+When a writable event calendar exists, Default event calendar
 chooses where new events and tasks created on the grid are saved; if it is
 hidden or no longer writable, the first visible writable calendar is used
 instead. When a writable task

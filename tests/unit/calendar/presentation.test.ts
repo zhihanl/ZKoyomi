@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	calendarPalette,
 	emptyPresentation,
 	mutatePresentation,
 	parsePresentationMutation,
@@ -41,6 +42,36 @@ function grouped() {
 	});
 }
 describe('calendar presentation', () => {
+	it('provides all fourteen semantic swatches for every theme', () => {
+		expect(calendarPalette.map((swatch) => swatch.id)).toEqual([
+			'rosewater',
+			'flamingo',
+			'pink',
+			'purple',
+			'red',
+			'maroon',
+			'orange',
+			'yellow',
+			'green',
+			'teal',
+			'sky',
+			'sapphire',
+			'blue',
+			'lavender'
+		]);
+		for (const swatch of calendarPalette) {
+			for (const theme of [
+				'light',
+				'dark',
+				'catppuccin-latte',
+				'catppuccin-frappe',
+				'catppuccin-macchiato',
+				'catppuccin-mocha'
+			] as const)
+				expect(swatch[theme]).toMatch(/^#[0-9a-f]{6}$/i);
+		}
+	});
+
 	it('rejects invalid IDs, duplicate membership, empty names, tokens, and missing targets', () => {
 		expect(() =>
 			validatePresentation({ ...grouped(), ungrouped: [a] })
@@ -177,5 +208,56 @@ describe('calendar presentation', () => {
 				presentCalendars(updated, reset, theme).find((entry) => entry.id === a)
 			).toMatchObject({ name: 'Mine', color: '#abcdef', visible: false });
 		}
+	});
+
+	it('keeps legacy palette IDs valid and applies a new swatch per active theme', () => {
+		let state = mutatePresentation(
+			emptyPresentation(),
+			{
+				type: 'colour-calendar',
+				id: a,
+				colour: 'lavender'
+			},
+			[a]
+		);
+		state = mutatePresentation(
+			state,
+			{
+				type: 'colour-calendar',
+				id: b,
+				colour: 'orange'
+			},
+			[a, b]
+		);
+		state = mutatePresentation(
+			state,
+			{
+				type: 'colour-calendar',
+				id: c,
+				colour: 'purple'
+			},
+			[a, b, c]
+		);
+		expect(
+			presentCalendars(calendars, state, 'catppuccin-mocha').map(
+				(calendar) => calendar.color
+			)
+		).toEqual([
+			calendarPalette.find((swatch) => swatch.id === 'lavender')?.[
+				'catppuccin-mocha'
+			],
+			calendarPalette.find((swatch) => swatch.id === 'orange')?.[
+				'catppuccin-mocha'
+			],
+			calendarPalette.find((swatch) => swatch.id === 'purple')?.[
+				'catppuccin-mocha'
+			]
+		]);
+		expect(
+			validatePresentation({
+				...state,
+				overrides: { ...state.overrides, [a]: { colour: 'lavender' } }
+			}).overrides[a].colour
+		).toBe('lavender');
 	});
 });

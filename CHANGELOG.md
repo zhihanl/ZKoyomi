@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-08-add-catppuccin-themes -->
+
+### add-catppuccin-themes
+
+- Add the four Catppuccin flavours (Latte, Frappé, Macchiato, Mocha) as selectable themes that restyle every surface, text, border, accent, and error colour in the app.
+- Extend the single **Theme** select in Settings → General from System/Light/Dark to also offer Catppuccin Latte, Catppuccin Frappé, Catppuccin Macchiato, and Catppuccin Mocha. Existing saved themes keep working; System continues to switch between the ZKoyomi light and dark themes.
+- Extend the shared calendar colour palette from 8 to 14 named swatches matching Catppuccin's accents (adding Rosewater, Flamingo, Maroon, Sky, Sapphire, and Lavender). Every swatch has a value for each theme, so a shared choice renders correctly in browsers using different themes, and existing saved choices keep working unchanged.
+- Replace remaining hard-coded accent and error colours in components with theme tokens so Catppuccin applies consistently.
+
+Out of scope: an operating-system-following Catppuccin option (Latte/dark flavour auto-switch), user-defined custom themes, per-calendar arbitrary hex colours, changing provider-side calendar colours, and additional third-party palettes.
+
+[Archived proposal](openspec/changes/archive/2026-12-08-add-catppuccin-themes/proposal.md)
+
 ## [0.5.0] - 2026-12-09
 
 <!-- openspec-archive: 2026-12-08-sync-caldav-tasks-google-calendar -->

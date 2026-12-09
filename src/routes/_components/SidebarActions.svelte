@@ -4,6 +4,7 @@
 		calendarPalette,
 		type CalendarColour
 	} from '#lib/calendar/presentation.js';
+	import type { ResolvedTheme } from '#lib/calendar/preferences.js';
 
 	let {
 		name,
@@ -23,7 +24,7 @@
 		group?: boolean;
 		sourceName?: string;
 		selectedColour?: CalendarColour;
-		theme: 'light' | 'dark';
+		theme: ResolvedTheme;
 		disabled: boolean;
 		onToggle: () => void;
 		onRename: () => void;

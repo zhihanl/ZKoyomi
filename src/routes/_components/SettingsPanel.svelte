@@ -5,6 +5,7 @@
 		resolveDefaultEventCalendar,
 		resolveDefaultTaskCalendar,
 		snapIntervals,
+		themes,
 		type GeneralPreferences
 	} from '#lib/calendar/preferences.js';
 	import type {
@@ -31,7 +32,7 @@
 		calendars?: Calendar[];
 		sources?: Source[];
 		initialSection?: 'general' | 'sources' | 'sync';
-		onChange: (value: GeneralPreferences) => void;
+		onChange: (value: GeneralPreferences) => boolean;
 		onClose: () => void;
 		onSourceError: (message: string | null) => void;
 		onSourcesChanged: (sourceId?: string) => Promise<void>;
@@ -82,8 +83,31 @@
 	function sourceName(sourceId: string): string {
 		return sources.find((source) => source.id === sourceId)?.name ?? '';
 	}
+	function trapDialogTab(event: KeyboardEvent): void {
+		if (!dialog.open || event.key !== 'Tab') return;
+		const focusable = Array.from(
+			dialog.querySelectorAll<HTMLElement>(
+				'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+			)
+		).filter((element) => element.getClientRects().length > 0);
+		const first = focusable[0];
+		const last = focusable.at(-1);
+		if (!first || !last) return;
+		if (!dialog.contains(document.activeElement)) {
+			event.preventDefault();
+			(event.shiftKey ? last : first).focus();
+		} else if (event.shiftKey && document.activeElement === first) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && document.activeElement === last) {
+			event.preventDefault();
+			first.focus();
+		}
+	}
 	onMount(() => {
 		dialog.showModal();
+		document.addEventListener('keydown', trapDialogTab, true);
+		return () => document.removeEventListener('keydown', trapDialogTab, true);
 	});
 </script>
 
@@ -157,14 +181,17 @@
 						aria-label="Theme"
 						value={preferences.theme}
 						onchange={(event) => {
-							const theme = event.currentTarget.value;
-							if (theme === 'system' || theme === 'light' || theme === 'dark')
-								onChange({ ...preferences, theme });
+							const select = event.currentTarget;
+							const theme = themes.find(
+								(option) => option.value === select.value
+							)?.value;
+							if (theme && !onChange({ ...preferences, theme }))
+								select.value = preferences.theme;
 						}}
 					>
-						<option value="system">System</option><option value="light">
-							Light
-						</option><option value="dark">Dark</option>
+						{#each themes as theme (theme.value)}
+							<option value={theme.value}>{theme.label}</option>
+						{/each}
 					</select>
 				</label>
 				<label>
@@ -268,7 +295,7 @@
 		width: min(480px, calc(100vw - 24px));
 		max-width: calc(100vw - 24px);
 		height: fit-content;
-		max-height: calc(100dvh - 24px);
+		max-height: min(480px, calc(100dvh - 24px));
 		overflow: auto;
 		padding: 0;
 		border: 1px solid var(--border-strong);
@@ -306,7 +333,7 @@
 		font-size: 12px;
 	}
 	p[role='alert'] {
-		color: #c34343;
+		color: var(--danger);
 	}
 	button,
 	select {

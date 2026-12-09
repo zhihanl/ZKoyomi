@@ -506,6 +506,45 @@ test('loads task routes directly and handles unknown routes', async ({
 	await expect(page.locator('[data-quick-add]')).toHaveCount(0);
 });
 
+test('uses Catppuccin surfaces and overdue highlights on a dark operating system', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	await mockBackend(page);
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await page.goto('/tasks/today');
+	await expect(page.locator('.overdue-label').first()).toBeVisible();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	for (const [theme, surface, danger] of [
+		['catppuccin-latte', 'rgb(239, 241, 245)', 'rgb(210, 15, 57)'],
+		['catppuccin-frappe', 'rgb(48, 52, 70)', 'rgb(231, 130, 132)'],
+		['catppuccin-macchiato', 'rgb(36, 39, 58)', 'rgb(237, 135, 150)'],
+		['catppuccin-mocha', 'rgb(30, 30, 46)', 'rgb(243, 139, 168)']
+	] as const) {
+		await page.getByLabel('Theme', { exact: true }).selectOption(theme);
+		await expect(page.locator('.task-view')).toHaveCSS(
+			'background-color',
+			surface
+		);
+		await expect(page.locator('.overdue-section .section-toggle')).toHaveCSS(
+			'color',
+			danger
+		);
+		await expect(page.locator('.overdue-label').first()).toHaveCSS(
+			'color',
+			danger
+		);
+		await expect(page.locator('.overdue-when').first()).toHaveCSS(
+			'color',
+			danger
+		);
+		await expect(taskSidebar(page).locator('.badge.overdue')).toHaveCSS(
+			'background-color',
+			danger
+		);
+	}
+});
+
 test('shows Today sections, badges, and completes and reopens tasks', async ({
 	page
 }) => {

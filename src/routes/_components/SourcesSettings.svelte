@@ -758,7 +758,7 @@
 		color: var(--text-muted);
 	}
 	p[role='alert'] {
-		color: #c34343;
+		color: var(--danger);
 	}
 	section {
 		border-top: 1px solid var(--border);

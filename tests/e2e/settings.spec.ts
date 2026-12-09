@@ -488,8 +488,14 @@ test('settings persists General preferences, contains focus, and suspends calend
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toHaveCount(0);
 	for (let i = 0; i < 10; i += 1) await page.keyboard.press('Tab');
+	const focusedElement = await page.evaluate(
+		() => document.activeElement?.outerHTML ?? 'no active element'
+	);
 	expect(
-		await dialog.evaluate((element) => element.contains(document.activeElement))
+		await dialog.evaluate((element) =>
+			element.contains(document.activeElement)
+		),
+		`Focus escaped to ${focusedElement}`
 	).toBe(true);
 	await page.keyboard.press('Escape');
 	await expect(dialog).toHaveCount(0);

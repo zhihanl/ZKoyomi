@@ -287,7 +287,7 @@
 						class="calendar-dot"
 						style:--calendar-color={calendars.find(
 							(calendar) => calendar.id === editorCalendarId
-						)?.color ?? '#5366a4'}
+						)?.color ?? 'var(--accent)'}
 					></span>
 					<label class="visually-hidden" for="entry-calendar">Calendar</label>
 					<select
@@ -792,7 +792,7 @@
 
 	.inline-error {
 		padding: 8px 12px;
-		color: #c34343;
+		color: var(--danger);
 		font-size: 12px;
 	}
 
@@ -819,7 +819,7 @@
 		margin-left: auto;
 		border: 0;
 		background: var(--accent);
-		color: white;
+		color: var(--accent-foreground);
 	}
 
 	.save-button:disabled {
@@ -830,7 +830,7 @@
 	.delete-button {
 		border: 1px solid var(--border);
 		background: var(--surface);
-		color: #b54141;
+		color: var(--danger);
 	}
 
 	.visually-hidden {

@@ -340,6 +340,6 @@
 		flex-wrap: wrap;
 	}
 	p[role='alert'] {
-		color: #c34343;
+		color: var(--danger);
 	}
 </style>

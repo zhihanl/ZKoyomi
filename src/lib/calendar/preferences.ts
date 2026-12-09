@@ -3,6 +3,17 @@ import type { CalendarViewMode } from './types.js';
 
 export const preferenceKey = 'zkoyomi.general';
 export const snapIntervals = [5, 10, 15, 30, 60] as const;
+export const themes = [
+	{ value: 'system', label: 'System' },
+	{ value: 'light', label: 'Light' },
+	{ value: 'dark', label: 'Dark' },
+	{ value: 'catppuccin-latte', label: 'Catppuccin Latte' },
+	{ value: 'catppuccin-frappe', label: 'Catppuccin Frappé' },
+	{ value: 'catppuccin-macchiato', label: 'Catppuccin Macchiato' },
+	{ value: 'catppuccin-mocha', label: 'Catppuccin Mocha' }
+] as const;
+export type Theme = (typeof themes)[number]['value'];
+export type ResolvedTheme = Exclude<Theme, 'system'>;
 export const calendarViewModes: readonly CalendarViewMode[] = [
 	'day',
 	'three-day',
@@ -11,7 +22,7 @@ export const calendarViewModes: readonly CalendarViewMode[] = [
 export interface GeneralPreferences {
 	version: 1;
 	firstDayOfWeek: number;
-	theme: 'system' | 'light' | 'dark';
+	theme: Theme;
 	timeZone: string;
 	snapMinutes: number;
 	/** Quick-add destination; falls back to the first writable task calendar. */
@@ -31,6 +42,18 @@ export const defaultPreferences: GeneralPreferences = {
 	defaultEventCalendarId: null,
 	defaultView: 'week'
 };
+
+function isTheme(value: unknown): value is Theme {
+	return themes.some((theme) => theme.value === value);
+}
+
+export function resolveTheme(theme: Theme, systemDark: boolean): ResolvedTheme {
+	return theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+}
+
+export function isDarkTheme(theme: ResolvedTheme): boolean {
+	return theme !== 'light' && theme !== 'catppuccin-latte';
+}
 
 function optionalId(value: object, key: string): string | null {
 	const id = (value as Record<string, unknown>)[key];
@@ -52,9 +75,7 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 		value.firstDayOfWeek < 1 ||
 		value.firstDayOfWeek > 7 ||
 		!('theme' in value) ||
-		(value.theme !== 'system' &&
-			value.theme !== 'light' &&
-			value.theme !== 'dark') ||
+		!isTheme(value.theme) ||
 		!('timeZone' in value) ||
 		typeof value.timeZone !== 'string' ||
 		!('snapMinutes' in value) ||

@@ -24,7 +24,7 @@
 		presentation,
 		presentationError,
 		presentationBusy,
-		effectiveTheme,
+		resolvedTheme,
 		focusDate,
 		today,
 		firstDayOfWeek,
@@ -46,7 +46,7 @@
 		presentation: CalendarPresentation;
 		presentationError: string | null;
 		presentationBusy: boolean;
-		effectiveTheme: 'light' | 'dark';
+		resolvedTheme: import('#lib/calendar/preferences.js').ResolvedTheme;
 		focusDate: PlainDate;
 		today: PlainDate;
 		firstDayOfWeek: number;
@@ -684,7 +684,7 @@
 							name={section.name}
 							group
 							visible={groupVisible(section.calendarIds)}
-							theme={effectiveTheme}
+							theme={resolvedTheme}
 							disabled={presentationBusy}
 							onToggle={() =>
 								onSetVisibility(
@@ -770,7 +770,7 @@
 								<SidebarActions
 									name={calendar.name}
 									visible={calendar.visible}
-									theme={effectiveTheme}
+									theme={resolvedTheme}
 									disabled={presentationBusy}
 									sourceName={sources.find(
 										(source) => source.id === calendar.sourceId

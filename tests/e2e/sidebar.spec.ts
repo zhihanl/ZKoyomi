@@ -369,6 +369,49 @@ test('restores provider colour, preserves custom names, and retains overrides if
 	expect(state.providerWrites).toBe(0);
 });
 
+test('offers all palette swatches and adapts a saved colour to Catppuccin themes', async ({
+	page
+}) => {
+	const state = await setup(page);
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page
+		.getByLabel('Theme', { exact: true })
+		.selectOption('catppuccin-mocha');
+	await page
+		.getByRole('button', { name: 'Close settings', exact: true })
+		.click();
+
+	await openOptions(page, 'Personal');
+	await page
+		.getByRole('menuitem', { name: 'Change colour', exact: true })
+		.click();
+	await expect(page.getByRole('menuitemradio')).toHaveCount(15);
+	await page
+		.getByRole('menuitemradio', { name: 'Lavender', exact: true })
+		.click();
+	const dot = page.locator(`[data-entry-id="${c}"] .calendar-dot`);
+	await expect(dot).toHaveCSS('background-color', 'rgb(180, 190, 254)');
+	expect(state.presentation.overrides[c].colour).toBe('lavender');
+
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page
+		.getByLabel('Theme', { exact: true })
+		.selectOption('catppuccin-latte');
+	await page
+		.getByRole('button', { name: 'Close settings', exact: true })
+		.click();
+	await expect(dot).toHaveCSS('background-color', 'rgb(114, 135, 253)');
+	await openOptions(page, 'Personal');
+	await page
+		.getByRole('menuitem', { name: 'Change colour', exact: true })
+		.click();
+	await expect(
+		page.getByRole('menuitemradio', { name: 'Lavender', exact: true })
+	).toHaveAttribute('aria-checked', 'true');
+});
+
 test('pointer moves calendars across connections into collapsed groups and back to ungrouped', async ({
 	page
 }) => {
