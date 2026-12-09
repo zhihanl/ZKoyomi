@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Temporal } from 'temporal-polyfill';
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import {
 		additionalReminderCount,
 		describeReminder,
@@ -28,7 +28,8 @@
 		timeFormat,
 		limit,
 		disabled,
-		onChange
+		onChange,
+		icon
 	}: {
 		value: Reminder[];
 		/** `YYYY-MM-DD` for all-day entries, else `YYYY-MM-DDTHH:MM`. */
@@ -39,6 +40,8 @@
 		timeFormat: TimeFormat;
 		limit: number | undefined;
 		disabled: boolean;
+		/** Renders an icon-only trigger whose tooltip carries the label. */
+		icon?: Snippet;
 		onChange: (reminders: Reminder[]) => void;
 	} = $props();
 
@@ -187,7 +190,10 @@
 	bind:this={trigger}
 	type="button"
 	class="reminder-trigger"
-	aria-label="Reminder"
+	class:compact={Boolean(icon)}
+	class:active={Boolean(icon) && value.length > 0}
+	aria-label={icon ? `Reminder: ${label}` : 'Reminder'}
+	title={icon ? label : undefined}
 	aria-haspopup="menu"
 	aria-expanded={menuOpen}
 	disabled={disabled || !anchorValue}
@@ -200,7 +206,7 @@
 		}
 	}}
 >
-	<span>{label}</span>
+	{#if icon}{@render icon()}{:else}<span>{label}</span>{/if}
 </button>
 
 <div
@@ -321,6 +327,22 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
+	.reminder-trigger.compact {
+		flex: 0 0 auto;
+		width: 32px;
+		height: 32px;
+		justify-content: center;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		color: var(--text-muted);
+	}
+
+	.reminder-trigger.compact.active {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
 	.reminder-trigger {
 		display: flex;
 		align-items: center;
@@ -343,6 +365,7 @@
 		width: min(300px, calc(100vw - 24px));
 		max-height: calc(100dvh - 24px);
 		overflow: auto;
+		overscroll-behavior: none;
 		padding: 6px;
 		border: 1px solid var(--border);
 		border-radius: 10px;
@@ -394,6 +417,7 @@
 		max-width: calc(100vw - 24px);
 		max-height: calc(100dvh - 24px);
 		overflow: auto;
+		overscroll-behavior: none;
 		padding: 12px;
 		border: 1px solid var(--border);
 		border-radius: 10px;

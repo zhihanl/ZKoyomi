@@ -751,6 +751,7 @@
 		width: min(300px, calc(100vw - 24px));
 		max-height: min(620px, calc(100vh - 24px));
 		overflow: auto;
+		overscroll-behavior: none;
 		border: 1px solid var(--border);
 		border-radius: 10px;
 		padding: 10px 12px 8px;

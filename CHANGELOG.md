@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-improve-mobile-layout-and-quick-entry -->
+
+### improve-mobile-layout-and-quick-entry
+
+- On narrow screens the calendar shows Day view only, fitted to the device width with no horizontal scrolling; the view dropdown and the W/3-day shortcuts are unavailable there, and the saved default view is overridden automatically while the screen is narrow and restored when it widens.
+- A floating pill at the bottom of narrow screens holds the Calendar/Tasks switch and a separate **+** button; both sit above the home indicator, hide while the user scrolls down through entries or tasks and return on scroll up, and step aside for the entry sheet and drawer. The sidebar's own switch is hidden at that width.
+- Quick add understands natural language. Typing `Dentist tomorrow 3pm for 45 min #Personal every year !event remind 1 hour before` creates an event in the Personal calendar, repeating yearly, with a reminder. The recognised words are highlighted in the field itself, colour-coded by what they set, and a preview under the input shows the resulting title and one chip per field. A row of small field buttons (date, time, calendar, kind, repeat, reminder) sets the same fields directly through pickers, so nothing depends on phrasing; a button-set value wins over typed text for that field. A compact legend explains each symbol, and typing `#` or `!` offers calendar and task/event suggestions inline. The same control powers the existing task-view inputs on every screen size and the mobile **+** sheet, which also offers quick add from the calendar.
+- The narrow toolbar is simplified: the view dropdown is gone, controls meet a 40px touch height, and the title keeps its full text.
+- Touch scrolling is hard-capped everywhere: the page itself no longer bounces or scrolls, and the sidebar drawer, task lists, all-day overflow row, entry sheet, Settings, dialogs, and menus stop at their ends exactly as the time grid already does, so a drag never overshoots or reaches the page behind it.
+- Home Screen installs get safe-area padding, a status bar that follows the active theme, and manifest colours and maskable icons.
+- `docs/user-guide.md` documents the mobile layout and the quick-add grammar.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-improve-mobile-layout-and-quick-entry/proposal.md)
+
 ## [0.8.0] - 2026-12-09
 
 <!-- openspec-archive: 2026-12-09-fix-ios-push-vapid-subject -->

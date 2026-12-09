@@ -522,6 +522,7 @@
 		height: fit-content;
 		max-height: min(480px, calc(100dvh - 24px));
 		overflow: auto;
+		overscroll-behavior: none;
 		padding: 0;
 		border: 1px solid var(--border-strong);
 		border-radius: 10px;

@@ -235,8 +235,9 @@ test('keeps the narrow drawer open while dragging from the grid', async ({
 		kind: 'event',
 		title: 'Drawer move',
 		allDay: false,
-		start: '2026-12-10T10:00:00+00:00[UTC]',
-		end: '2026-12-10T11:00:00+00:00[UTC]',
+		// Narrow screens show only the focused day, so the item sits on today.
+		start: '2026-12-07T10:00:00+00:00[UTC]',
+		end: '2026-12-07T11:00:00+00:00[UTC]',
 		readOnly: false,
 		etag: '"v1"',
 		recurrence: null,

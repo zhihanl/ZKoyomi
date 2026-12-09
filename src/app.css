@@ -130,12 +130,23 @@
 	}
 }
 
+/* The shell fills the viewport and owns all scrolling, so the page itself never moves or bounces. */
+html,
+body {
+	height: 100%;
+	overflow: hidden;
+	overscroll-behavior: none;
+}
+
 body {
 	min-width: 320px;
-	min-height: 100vh;
 	margin: 0;
 	background: var(--surface-canvas);
 	color: var(--text);
+}
+
+.scroll-contained {
+	overscroll-behavior: none;
 }
 
 /* Calendar-colored task completion checkbox shared by the grid, task lists, and search. */

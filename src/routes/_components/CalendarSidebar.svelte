@@ -1014,6 +1014,12 @@
 		color: var(--text);
 		font-weight: 600;
 	}
+	/* Narrow screens switch views from the floating dock instead. */
+	@media (max-width: 760px) {
+		.view-switch {
+			display: none;
+		}
+	}
 	ul {
 		margin: 0;
 		padding: 0;

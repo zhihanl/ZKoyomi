@@ -1,16 +1,25 @@
 import { getContext, setContext } from 'svelte';
 import type { Readable } from 'svelte/store';
 import type { Temporal } from 'temporal-polyfill';
-import type { Calendar, CalendarItem, Source } from '../types.js';
+import type { Calendar, CalendarItem, Reminder, Source } from '../types.js';
 import type { TimeFormat } from '../preferences.js';
+import type { ItemCreate } from '../client-store.js';
 import type { TaskClock } from './derive.js';
 import type { CompletedCursor } from './store.js';
 
-export interface QuickAddRequest {
-	title: string;
-	calendarId: string;
-	/** A date-only task on this date, or undated when null. */
-	date: Temporal.PlainDate | null;
+/** What quick entry needs to parse text and build a create request. */
+export interface QuickEntryEnvironment {
+	/** Every calendar, so `#name` can target event calendars too. */
+	readonly calendars: Calendar[];
+	readonly timeZone: string;
+	readonly now: Temporal.ZonedDateTime;
+	readonly snapMinutes: number;
+	readonly allDayReminderTime: string;
+	defaultReminders(
+		kind: 'event' | 'task',
+		calendar: Calendar | undefined,
+		dated: boolean
+	): Reminder[];
 }
 
 /** Shared task state and actions the shell provides to task routes. */
@@ -29,10 +38,12 @@ export interface TaskContext {
 	readonly defaultCalendar: Calendar | null;
 	readonly editingItemId: string | null;
 	readonly historyVersion: number;
+	readonly quickEntry: QuickEntryEnvironment;
 	reload(): Promise<void>;
 	openTask(item: CalendarItem, anchor: HTMLElement): void;
 	toggleCompletion(item: CalendarItem): Promise<void>;
-	quickAdd(request: QuickAddRequest): Promise<void>;
+	/** Creates an entry optimistically for tasks and returns the saved item. */
+	quickAdd(request: ItemCreate): Promise<CalendarItem>;
 	loadCompleted(
 		calendarId: string,
 		cursor: CompletedCursor

@@ -397,6 +397,7 @@
 		min-height: 0;
 		flex: 1;
 		overflow: auto;
+		overscroll-behavior: none;
 		padding: 8px 0 12px;
 	}
 

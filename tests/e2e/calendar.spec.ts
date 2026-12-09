@@ -886,24 +886,29 @@ for (const mode of ['week', 'three-day', 'day'] as const) {
 		await expect(
 			page.getByRole('button', { name: /^Occupied time, / })
 		).toBeVisible();
-		if (mode !== 'week') {
+		if (mode === 'day') {
 			await page.getByLabel('Calendar view').selectOption(mode);
-			await expect(page.locator('.day-heading')).toHaveCount(
-				mode === 'day' ? 1 : 3
-			);
+			await expect(page.locator('.day-heading')).toHaveCount(1);
 		}
 		if (mode === 'three-day') {
+			// Narrow screens force the Day view and offer no view dropdown.
+			await expect(page.locator('.day-heading')).toHaveCount(1);
+			await expect(page.getByLabel('Calendar view')).toHaveCount(0);
 			const panelBounds = await page.locator('.calendar-panel').boundingBox();
 			expect(panelBounds?.width).toBe(375);
 			const toggleBounds = await page
 				.getByRole('button', { name: 'Open sidebar' })
 				.boundingBox();
 			expect(toggleBounds?.x).toBeCloseTo(panelBounds!.x + 10, 0);
+			// The single day column is wide enough to keep the task's time range.
 			await expect(
 				page
 					.getByRole('button', { name: /^Occupied task, / })
 					.locator('.time-range')
-			).toBeHidden();
+			).toBeVisible();
+			await page.setViewportSize({ width: 820, height: 800 });
+			await page.getByLabel('Calendar view').selectOption(mode);
+			await expect(page.locator('.day-heading')).toHaveCount(3);
 		}
 		await page.locator('.time-scroll').evaluate((element) => {
 			element.scrollTop = 480;
@@ -3248,7 +3253,7 @@ for (const theme of ['light', 'dark']) {
 				includeHidden: true
 			})
 		).toBeAttached();
-		await page.getByLabel('Calendar view').selectOption('day');
+		// Narrow screens show the Day view without a dropdown.
 		await expect(page.locator('.day-heading')).toHaveCount(1);
 		await expect(page.locator('.timed-item .repeat-indicator')).toHaveCount(3);
 		await expect(
@@ -3285,3 +3290,76 @@ for (const theme of ['light', 'dark']) {
 		).toHaveCount(0);
 	});
 }
+
+test('shows a width-fitted Day view on narrow screens and restores the saved view when widened', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		localStorage.setItem(
+			'zkoyomi.general',
+			JSON.stringify({
+				version: 1,
+				firstDayOfWeek: 1,
+				theme: 'system',
+				timeZone: 'UTC',
+				snapMinutes: 15,
+				defaultView: 'week'
+			})
+		);
+	});
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/');
+	await expect(page.locator('.day-column')).toHaveCount(1);
+	await expect(page.locator('.toolbar select')).toHaveCount(0);
+	const panel = page.locator('.calendar-panel');
+	await expect
+		.poll(() =>
+			panel.evaluate((element) => element.scrollWidth - element.clientWidth)
+		)
+		.toBe(0);
+	const widths = await page.evaluate(() => {
+		const panel = document.querySelector('.calendar-panel')!;
+		const measure = (selector: string) =>
+			Math.round(
+				document.querySelector(selector)!.getBoundingClientRect().width
+			);
+		return {
+			panel: Math.round(panel.getBoundingClientRect().width),
+			headings: measure('.day-heading-grid'),
+			allDay: measure('.all-day-grid'),
+			grid: measure('.time-grid'),
+			document: document.documentElement.scrollWidth,
+			viewport: window.innerWidth
+		};
+	});
+	expect(widths.headings).toBe(widths.panel);
+	expect(widths.allDay).toBe(widths.panel);
+	expect(widths.grid).toBe(widths.panel);
+	expect(widths.document).toBe(widths.viewport);
+
+	await page.keyboard.press('w');
+	await expect(page.locator('.day-column')).toHaveCount(1);
+
+	const controls = page.locator('.toolbar button, .toolbar select');
+	await expect(controls).toHaveCount(6);
+	for (const height of await controls.evaluateAll((elements) =>
+		elements.map((element) => element.getBoundingClientRect().height)
+	))
+		expect(height).toBeGreaterThanOrEqual(40);
+	const heading = page.locator('.toolbar h1');
+	await expect(heading).toHaveCSS('white-space', 'normal');
+	expect(
+		await heading.evaluate(
+			(element) => element.scrollWidth <= element.clientWidth
+		)
+	).toBe(true);
+
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await expect(page.locator('.day-column')).toHaveCount(7);
+	await expect(page.locator('.toolbar select')).toHaveValue('week');
+	expect(
+		await page.evaluate(
+			() => JSON.parse(localStorage.getItem('zkoyomi.general')!).defaultView
+		)
+	).toBe('week');
+});

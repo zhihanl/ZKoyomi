@@ -25,6 +25,7 @@
 	import type { TimeFormat } from '#lib/calendar/preferences.js';
 	import TaskTimeText from './TaskTimeText.svelte';
 	import RepeatIcon from './RepeatIcon.svelte';
+	import QuickEntryField from './QuickEntryField.svelte';
 
 	export type TaskListViewTarget =
 		{ kind: TaskViewName } | { kind: 'calendar'; calendarId: string };
@@ -34,10 +35,6 @@
 
 	let overdueOpen = $state(true);
 	let completedOpen = $state(false);
-	let quickAddTitle = $state('');
-	let quickAddError = $state<string | null>(null);
-	let quickAddBusy = $state(false);
-	let quickAddInput = $state<HTMLInputElement | null>(null);
 	let older = $state<CalendarItem[]>([]);
 	let historyEnd = $state(false);
 	let historyLoading = $state(false);
@@ -119,7 +116,6 @@
 		historyError = null;
 		historyRequest += 1;
 		completedOpen = false;
-		quickAddError = null;
 	});
 
 	$effect(() => {
@@ -172,29 +168,6 @@
 		});
 		observer.observe(element);
 		return () => observer.disconnect();
-	}
-
-	async function submitQuickAdd(event: SubmitEvent): Promise<void> {
-		event.preventDefault();
-		const title = quickAddTitle.trim();
-		if (!title || !destination || quickAddBusy) return;
-		quickAddBusy = true;
-		quickAddError = null;
-		quickAddTitle = '';
-		try {
-			await tasks.quickAdd({
-				title,
-				calendarId: destination.id,
-				date: quickAddDate
-			});
-		} catch (error) {
-			quickAddTitle = title;
-			quickAddError =
-				error instanceof Error ? error.message : 'Could not add task';
-		} finally {
-			quickAddBusy = false;
-			quickAddInput?.focus();
-		}
 	}
 
 	function calendarFor(item: CalendarItem) {
@@ -406,25 +379,21 @@
 		</div>
 	{:else}
 		{#if destination && tasks.calendarsLoaded}
-			<form class="quick-add" onsubmit={submitQuickAdd}>
-				<span class="quick-add-icon" aria-hidden="true">＋</span>
-				<input
-					bind:this={quickAddInput}
-					bind:value={quickAddTitle}
-					data-quick-add
-					aria-label={calendarId === null
+			{#key viewKey}
+				<QuickEntryField
+					environment={tasks.quickEntry}
+					defaults={{
+						kind: 'task',
+						calendarId: destination.id,
+						date: quickAddDate
+					}}
+					{timeFormat}
+					label={calendarId === null
 						? `Add a task to ${destination.name}`
 						: 'Add a task'}
-					placeholder={calendarId === null
-						? `Add a task to ${destination.name}`
-						: 'Add a task'}
-					autocomplete="off"
-					readonly={quickAddBusy}
+					onSubmit={(request) => tasks.quickAdd(request)}
 				/>
-			</form>
-			{#if quickAddError}
-				<p class="inline-error" role="alert">{quickAddError}</p>
-			{/if}
+			{/key}
 		{/if}
 		{#if tasks.error}
 			<p class="inline-error" role="alert">
@@ -538,38 +507,6 @@
 
 	.task-view > * {
 		max-width: 760px;
-	}
-
-	.quick-add {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-small);
-		margin-bottom: 18px;
-		padding: 0 12px;
-		background: var(--surface);
-	}
-
-	.quick-add:focus-within {
-		border-color: var(--accent);
-	}
-
-	.quick-add-icon {
-		color: var(--text-muted);
-	}
-
-	.quick-add input {
-		min-width: 0;
-		flex: 1;
-		height: 38px;
-		border: 0;
-		padding: 0;
-		background: transparent;
-		color: var(--text);
-		font: inherit;
-		font-size: 14px;
-		outline: none;
 	}
 
 	.task-section {
@@ -807,7 +744,7 @@
 
 	@media (max-width: 760px) {
 		.task-view {
-			padding: 14px 12px 40px;
+			padding: 14px 12px calc(40px + var(--dock-clearance, 0px));
 		}
 	}
 </style>

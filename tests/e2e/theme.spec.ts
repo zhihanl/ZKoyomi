@@ -177,3 +177,45 @@ test('applies and persists each explicit Catppuccin theme', async ({
 		'catppuccin-mocha'
 	);
 });
+
+test('keeps browser chrome and the Home Screen manifest in step with the theme', async ({
+	page
+}) => {
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.goto('/');
+	const themeColor = page.locator('meta[name="theme-color"]');
+	await expect(themeColor).toHaveAttribute('content', '#f7f7f5');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const theme = page.getByLabel('Theme', { exact: true });
+	await theme.selectOption('catppuccin-mocha');
+	await expect(themeColor).toHaveAttribute('content', '#181825');
+	await theme.selectOption('catppuccin-latte');
+	await expect(themeColor).toHaveAttribute('content', '#e6e9ef');
+
+	const viewport = page.locator('meta[name="viewport"]');
+	await expect(viewport).toHaveAttribute('content', /viewport-fit=cover/);
+	await expect(
+		page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')
+	).toHaveAttribute('content', 'black-translucent');
+
+	const manifestURL = await page
+		.locator('link[rel="manifest"]')
+		.evaluate((link: HTMLLinkElement) => link.href);
+	const manifest = await (await page.request.get(manifestURL)).json();
+	expect(manifest.theme_color).toBe('#f7f7f5');
+	expect(manifest.background_color).toBe('#f7f7f5');
+	const maskable = manifest.icons.filter((icon: { purpose?: string }) =>
+		icon.purpose?.includes('maskable')
+	);
+	expect(maskable.map((icon: { sizes: string }) => icon.sizes)).toEqual([
+		'192x192',
+		'512x512'
+	]);
+	for (const icon of maskable) {
+		const response = await page.request.get(
+			new URL(icon.src, manifestURL).href
+		);
+		await expect(response).toBeOK();
+		expect(response.headers()['content-type']).toContain('image/png');
+	}
+});

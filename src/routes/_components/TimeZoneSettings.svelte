@@ -198,6 +198,7 @@
 	.zone-results {
 		max-height: 220px;
 		overflow-y: auto;
+		overscroll-behavior: none;
 	}
 	h4 {
 		margin: 8px 6px 4px;

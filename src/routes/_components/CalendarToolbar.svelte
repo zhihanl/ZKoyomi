@@ -10,7 +10,8 @@
 		onSettings,
 		settingsEnabled,
 		onViewModeChange,
-		taskTitle = null
+		taskTitle = null,
+		narrowScreen = false
 	}: {
 		viewMode: 'week' | 'three-day' | 'day';
 		rangeTitle: string;
@@ -23,6 +24,8 @@
 		settingsEnabled: boolean;
 		onViewModeChange: (mode: 'week' | 'three-day' | 'day') => void;
 		taskTitle?: string | null;
+		/** Narrow screens show Day only, so the view dropdown is omitted. */
+		narrowScreen?: boolean;
 	} = $props();
 
 	const viewLabels = {
@@ -54,7 +57,7 @@
 	</svg>
 {/snippet}
 
-<header class="toolbar">
+<header class="toolbar" class:narrow={narrowScreen}>
 	<div class="toolbar-heading">
 		<button
 			class="sidebar-toggle"
@@ -117,27 +120,29 @@
 					<path d="m20 20-4-4" />
 				</svg>
 			</button>
-			<span class="view-select-wrap">
-				<!-- Every label is stacked in the sizer so the control keeps one width. -->
-				<span class="view-select-sizer" aria-hidden="true">
-					<span>{viewLabels.day}</span>
-					<span>{viewLabels['three-day']}</span>
-					<span>{viewLabels.week}</span>
+			{#if !narrowScreen}
+				<span class="view-select-wrap">
+					<!-- Every label is stacked in the sizer so the control keeps one width. -->
+					<span class="view-select-sizer" aria-hidden="true">
+						<span>{viewLabels.day}</span>
+						<span>{viewLabels['three-day']}</span>
+						<span>{viewLabels.week}</span>
+					</span>
+					<select
+						class="view-select"
+						aria-label="Calendar view"
+						value={viewMode}
+						onchange={(event) => changeView(event.currentTarget.value)}
+					>
+						<option value="day">{viewLabels.day}</option>
+						<option value="three-day">{viewLabels['three-day']}</option>
+						<option value="week">{viewLabels.week}</option>
+					</select>
+					<span class="view-select-chevron">
+						{@render chevron('m6 9 6 6 6-6')}
+					</span>
 				</span>
-				<select
-					class="view-select"
-					aria-label="Calendar view"
-					value={viewMode}
-					onchange={(event) => changeView(event.currentTarget.value)}
-				>
-					<option value="day">{viewLabels.day}</option>
-					<option value="three-day">{viewLabels['three-day']}</option>
-					<option value="week">{viewLabels.week}</option>
-				</select>
-				<span class="view-select-chevron">
-					{@render chevron('m6 9 6 6 6-6')}
-				</span>
-			</span>
+			{/if}
 		{/if}
 		<button
 			class="settings-button"
@@ -342,14 +347,43 @@
 	@media (max-width: 760px) {
 		.toolbar {
 			gap: 8px;
+			padding-top: env(safe-area-inset-top, 0px);
 		}
 
-		.toolbar-heading h1 {
-			font-size: 13px;
+		h1 {
+			font-size: 14px;
+			line-height: 1.25;
+			white-space: normal;
+			overflow-wrap: anywhere;
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
 		}
 
 		.toolbar-controls {
-			gap: 5px;
+			gap: 6px;
+		}
+
+		.date-navigation {
+			height: 42px;
+		}
+
+		.view-select-wrap,
+		.view-select {
+			height: 40px;
+		}
+
+		.date-navigation button {
+			min-width: 36px;
+		}
+
+		.settings-button,
+		.search-button,
+		.sidebar-toggle {
+			width: 40px;
+			height: 40px;
+			flex-basis: 40px;
 		}
 	}
 </style>

@@ -17,6 +17,8 @@
 	import EntryPanel from './EntryPanel.svelte';
 	import RecurrenceDialog from './RecurrenceDialog.svelte';
 	import SearchDialog from './SearchDialog.svelte';
+	import MobileDock from './MobileDock.svelte';
+	import AddSheet from './AddSheet.svelte';
 	import RepeatIcon from './RepeatIcon.svelte';
 	import TimeAxisHeader from './TimeAxisHeader.svelte';
 	import {
@@ -58,14 +60,15 @@
 		createItemStore,
 		getPrefetchRange,
 		requestItemDelete,
-		requestItemPatch
+		requestItemPatch,
+		type ItemCreate
 	} from '#lib/calendar/client-store.js';
 	import { createClock } from '#lib/calendar/tasks/clock.js';
 	import { taskCounts } from '#lib/calendar/tasks/derive.js';
 	import { createTaskStore } from '#lib/calendar/tasks/store.js';
 	import {
 		setTaskContext,
-		type QuickAddRequest
+		type TaskContext
 	} from '#lib/calendar/tasks/context.js';
 	import {
 		allDaySpan,
@@ -99,6 +102,7 @@
 	import type {
 		Calendar,
 		CalendarItem,
+		CalendarDateTime,
 		CalendarViewMode,
 		EventAvailability,
 		EventVisibility,
@@ -159,6 +163,9 @@
 	);
 	let settingsTrigger: HTMLElement | null = null;
 	let searchOpen = $state(false);
+	let addSheetOpen = $state(false);
+	let workspaceElement = $state<HTMLDivElement | null>(null);
+	let gridScroller = $state<HTMLDivElement | null>(null);
 	const itemState = $state({
 		items: [] as CalendarItem[],
 		loading: false,
@@ -182,7 +189,11 @@
 	let calendarLoadVersion = 0;
 	let calendarStateVersion = 0;
 	const calendarInvalidatedAt = $state<Record<string, number>>({});
-	let viewMode = $state<CalendarViewMode>('week');
+	/** The grid mode chosen for wide screens; narrow screens always show Day. */
+	let wideViewMode = $state<CalendarViewMode>('week');
+	const viewMode = $derived<CalendarViewMode>(
+		narrowScreen ? 'day' : wideViewMode
+	);
 	const firstDayOfWeek = $derived(preferences.firstDayOfWeek);
 	let focusDate = $state(Temporal.Now.zonedDateTimeISO().toPlainDate());
 	const axisReferenceTime = $derived(
@@ -239,7 +250,16 @@
 	let overflowDay = $state<number | null>(null);
 	let mounted = $state(false);
 	$effect(() => {
-		if (mounted) document.documentElement.dataset.theme = resolvedTheme;
+		if (!mounted) return;
+		document.documentElement.dataset.theme = resolvedTheme;
+		// Browser chrome and the installed app's status bar follow the canvas colour.
+		const canvas = getComputedStyle(document.documentElement)
+			.getPropertyValue('--surface-canvas')
+			.trim();
+		if (canvas)
+			document
+				.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+				?.setAttribute('content', canvas);
 	});
 	let scrollElement: HTMLDivElement;
 	let gridRoot: HTMLDivElement;
@@ -340,7 +360,7 @@
 		return 'Tasks';
 	});
 
-	setTaskContext({
+	const taskContext: TaskContext = {
 		get tasks() {
 			return taskState.tasks;
 		},
@@ -375,13 +395,33 @@
 		get historyVersion() {
 			return historyVersion;
 		},
+		quickEntry: {
+			get calendars() {
+				return calendars;
+			},
+			get timeZone() {
+				return displayZone;
+			},
+			get now() {
+				return clockNow.toZonedDateTimeISO(displayZone);
+			},
+			get snapMinutes() {
+				return preferences.snapMinutes;
+			},
+			get allDayReminderTime() {
+				return preferences.allDayReminderTime ?? '08:00';
+			},
+			defaultReminders: (kind, calendar, dated) =>
+				defaultReminders(preferences, kind, calendar, dated)
+		},
 		reload: () => taskStore.load(),
 		openTask,
 		toggleCompletion: (item) => toggleTaskCompletion(item),
 		quickAdd,
 		loadCompleted: (calendarId, cursor) =>
 			taskStore.loadCompleted(calendarId, cursor)
-	});
+	};
+	setTaskContext(taskContext);
 
 	const visibleRange = $derived.by(() => {
 		const focus = zonedStartOfDay(focusDate);
@@ -760,7 +800,7 @@
 			savePreferences(localStorage, valid);
 			cancelInteraction();
 			if (valid.defaultView && valid.defaultView !== preferences.defaultView)
-				viewMode = valid.defaultView;
+				wideViewMode = valid.defaultView;
 			const registrationChanged =
 				valid.timeZone !== preferences.timeZone ||
 				valid.allDayReminderTime !== preferences.allDayReminderTime;
@@ -2068,8 +2108,9 @@
 		} else if (event.key.toLowerCase() === 't') goToday();
 		else if (event.key === 'ArrowLeft') navigate(-1);
 		else if (event.key === 'ArrowRight') navigate(1);
-		else if (event.key.toLowerCase() === 'w') viewMode = 'week';
-		else if (event.key.toLowerCase() === 'c') {
+		else if (event.key.toLowerCase() === 'w') {
+			if (!narrowScreen) wideViewMode = 'week';
+		} else if (event.key.toLowerCase() === 'c') {
 			event.preventDefault();
 			const date =
 				dayDates.find((candidate) => candidate.toString() === today) ??
@@ -2241,51 +2282,115 @@
 		}
 	}
 
-	async function quickAdd({
-		title,
-		calendarId,
-		date
-	}: QuickAddRequest): Promise<void> {
-		const placeholder: CalendarItem = {
-			id: `pending:${crypto.randomUUID()}`,
-			calendarId,
-			kind: 'task',
-			title,
-			allDay: date !== null,
-			start: date,
-			end: date?.add({ days: 1 }) ?? null,
-			readOnly: true,
-			etag: null,
-			recurrence: null,
-			task: {
-				status: 'NEEDS-ACTION',
-				completedAt: null,
-				timing: date ? 'date' : 'undated',
-				start: null,
-				due: date
-			}
-		};
-		taskStore.upsertLocal(placeholder);
-		try {
-			const reminders = defaultReminders(
-				preferences,
-				'task',
-				calendars.find((calendar) => calendar.id === calendarId),
-				date !== null
-			);
-			const created = await itemStore.create({
-				calendarId,
-				title,
-				kind: 'task',
-				allDay: date !== null,
-				start: date?.toString() ?? null,
-				end: date?.add({ days: 1 }).toString() ?? null,
-				...(reminders.length ? { reminders } : {})
-			});
-			taskStore.upsertLocal(created);
-		} finally {
-			taskStore.removeLocal(placeholder.id);
+	/** Where the mobile add sheet sends entries: the task view's destination, or an event on the focused date. */
+	const addSheetDefaults = $derived.by(() => {
+		if (tasksMode) {
+			const viewed =
+				currentTaskView?.startsWith('calendar:') === true
+					? (calendars.find(
+							(calendar) => calendar.id === currentTaskView.slice(9)
+						) ?? null)
+					: null;
+			const destination =
+				viewed && !viewed.readOnly ? viewed : defaultTaskCalendar;
+			const today = clockNow.toZonedDateTimeISO(displayZone).toPlainDate();
+			return {
+				kind: 'task' as const,
+				calendarId: destination?.id ?? null,
+				date:
+					currentTaskView === 'today'
+						? today
+						: currentTaskView === 'tomorrow'
+							? today.add({ days: 1 })
+							: null
+			};
 		}
+		return {
+			kind: 'event' as const,
+			calendarId: writableCalendarId() || null,
+			date: focusDate
+		};
+	});
+
+	function openAddSheet(): void {
+		addSheetOpen = true;
+	}
+
+	function closeAddSheet(): void {
+		addSheetOpen = false;
+		void tick().then(() =>
+			document
+				.querySelector<HTMLButtonElement>('.dock [aria-label="Add entry"]')
+				?.focus()
+		);
+	}
+
+	function handleAddSheetCreated(created: CalendarItem): void {
+		if (!tasksMode && created.start) {
+			const date =
+				created.start instanceof Temporal.PlainDate
+					? created.start
+					: created.start.withTimeZone(displayZone).toPlainDate();
+			if (!date.equals(focusDate)) {
+				focusDate = date;
+				initialScrollApplied = false;
+			}
+		}
+		closeAddSheet();
+	}
+
+	/** Creates a quick entry; tasks appear immediately as a pending placeholder. */
+	async function quickAdd(request: ItemCreate): Promise<CalendarItem> {
+		const placeholder: CalendarItem | null =
+			request.kind === 'task'
+				? {
+						id: `pending:${crypto.randomUUID()}`,
+						calendarId: request.calendarId,
+						kind: 'task',
+						title: request.title,
+						allDay: request.allDay,
+						start: quickEntryValue(request.start, request.allDay),
+						end: quickEntryValue(request.end, request.allDay),
+						readOnly: true,
+						etag: null,
+						recurrence: null,
+						task: {
+							status: 'NEEDS-ACTION',
+							completedAt: null,
+							timing: request.start
+								? request.allDay
+									? 'date'
+									: 'start-due'
+								: 'undated',
+							start: request.allDay
+								? null
+								: quickEntryValue(request.start, false),
+							due: quickEntryValue(
+								request.allDay ? request.start : request.end,
+								request.allDay
+							)
+						}
+					}
+				: null;
+		if (placeholder) taskStore.upsertLocal(placeholder);
+		try {
+			const created = await itemStore.create(request);
+			taskStore.upsertLocal(created);
+			if (isRecurring(created)) await refreshRecurringViews();
+			return created;
+		} finally {
+			if (placeholder) taskStore.removeLocal(placeholder.id);
+		}
+	}
+
+	function quickEntryValue(
+		value: string | null | undefined,
+		allDay: boolean
+	): CalendarDateTime | null {
+		if (!value) return null;
+		return allDay
+			? Temporal.PlainDate.from(value)
+			: Temporal.ZonedDateTime.from(value);
 	}
 
 	function handleZoomWheel(event: WheelEvent): void {
@@ -3065,7 +3170,7 @@
 		try {
 			preferences = readPreferences(localStorage);
 			taskTimeFormat.set(preferences.timeFormat);
-			viewMode = preferences.defaultView ?? 'week';
+			wideViewMode = preferences.defaultView ?? 'week';
 		} catch (error) {
 			preferenceError =
 				error instanceof Error
@@ -3084,6 +3189,7 @@
 		now = Temporal.Now.zonedDateTimeISO(displayZone);
 		focusDate = now.toPlainDate();
 		mounted = true;
+		gridScroller = scrollElement;
 		const supportsHomeScreenBadge =
 			window.matchMedia('(display-mode: standalone)').matches &&
 			typeof navigator.setAppBadge === 'function' &&
@@ -3320,7 +3426,7 @@
 		/>
 	</div>
 
-	<div class="workspace">
+	<div class="workspace" bind:this={workspaceElement}>
 		{#if recurrenceRefreshError}
 			<div class="notice" role="alert">
 				{recurrenceRefreshError}
@@ -3339,7 +3445,8 @@
 			onSearch={openSearch}
 			onSettings={openSettings}
 			settingsEnabled={mounted}
-			onViewModeChange={(mode) => (viewMode = mode)}
+			onViewModeChange={(mode) => (wideViewMode = mode)}
+			{narrowScreen}
 			taskTitle={showGrid ? null : (taskTitle ?? '')}
 		/>
 
@@ -3706,6 +3813,29 @@
 		<RecurrenceDialog {...scopeDialog} onChoose={finishRecurrenceScope} />
 	{/if}
 
+	{#if narrowScreen && mounted}
+		<MobileDock
+			mode={tasksMode ? 'tasks' : 'calendar'}
+			{lastTaskView}
+			overdueCount={overdueTaskCount ?? 0}
+			scroller={tasksMode ? workspaceElement : gridScroller}
+			suppressed={sidebarOpen || addSheetOpen || editorOpen || settingsOpen}
+			onNavigate={() => (sidebarOpen = false)}
+			onAdd={openAddSheet}
+		/>
+	{/if}
+
+	{#if addSheetOpen}
+		<AddSheet
+			environment={taskContext.quickEntry}
+			defaults={addSheetDefaults}
+			timeFormat={preferences.timeFormat}
+			onSubmit={quickAdd}
+			onCreated={handleAddSheetCreated}
+			onClose={closeAddSheet}
+		/>
+	{/if}
+
 	{#if searchOpen}
 		<SearchDialog
 			{calendars}
@@ -3820,6 +3950,7 @@
 	.sidebar-shell {
 		min-height: 0;
 		overflow-y: auto;
+		overscroll-behavior: none;
 	}
 
 	.sidebar-shell[hidden] {
@@ -3837,6 +3968,7 @@
 		min-height: 0;
 		flex-direction: column;
 		overflow-y: auto;
+		overscroll-behavior: none;
 	}
 
 	.calendar-panel {
@@ -4072,6 +4204,7 @@
 		flex-direction: column;
 		gap: 3px;
 		overflow-y: auto;
+		overscroll-behavior: none;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-small);
 		padding: 22px 4px 4px;
@@ -4092,7 +4225,7 @@
 		min-height: 0;
 		flex: 1;
 		overflow: auto;
-		overscroll-behavior: contain;
+		overscroll-behavior: none;
 		overscroll-behavior-y: none;
 		/* No visible scrollbar: a classic one would narrow the grid and misalign its columns from the fixed day headings. */
 		scrollbar-width: none;
@@ -4293,18 +4426,27 @@
 	}
 
 	@media (max-width: 760px) {
+		.calendar-app {
+			--dock-clearance: calc(76px + env(safe-area-inset-bottom, 0px));
+		}
+
 		.calendar-app.sidebar-open {
 			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.time-scroll {
+			padding-bottom: var(--dock-clearance);
 		}
 
 		.sidebar-shell {
 			position: fixed;
 			z-index: 6;
-			top: 64px;
+			top: calc(64px + env(safe-area-inset-top, 0px));
 			bottom: 0;
 			left: 0;
 			width: min(var(--sidebar-width), 100vw);
 			overflow-y: auto;
+			overscroll-behavior: none;
 			box-shadow: 4px 0 16px #0003;
 		}
 
@@ -4313,18 +4455,14 @@
 		.time-grid {
 			grid-template-columns: var(--axis-width) repeat(
 					var(--day-count),
-					minmax(90px, 1fr)
+					minmax(0, 1fr)
 				);
 		}
 
 		.calendar-panel {
-			overflow-x: auto;
-		}
-
-		.day-heading-grid,
-		.all-day-grid,
-		.time-grid {
-			min-width: 520px;
+			--axis-zone-width: 40px;
+			--axis-label-padding: 3px;
+			overflow-x: hidden;
 		}
 	}
 </style>

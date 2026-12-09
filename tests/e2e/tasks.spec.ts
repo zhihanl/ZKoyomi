@@ -244,12 +244,31 @@ async function mockBackend(
 			});
 		}
 		const start = (body.start as string | null) ?? null;
-		const created = task(
+		const base = task(
 			`created-${backend.requests.length}`,
 			String(body.title),
-			start === null ? { undated: true } : { date: start },
+			start === null || body.allDay
+				? start === null
+					? { undated: true }
+					: { date: start }
+				: { undated: true },
 			{ calendarId: String(body.calendarId) }
 		);
+		const created: Wire =
+			start !== null && !body.allDay
+				? {
+						...base,
+						allDay: false,
+						start,
+						end: String(body.end),
+						task: {
+							...base.task!,
+							timing: 'start-due',
+							start,
+							due: String(body.end)
+						}
+					}
+				: base;
 		backend.tasks.push(created);
 		return route.fulfill({ status: 201, json: created });
 	});
@@ -1231,6 +1250,28 @@ test('quick-add applies the default task reminder only to dated tasks', async ({
 		start: '2026-12-07',
 		reminders: [{ method: 'popup', minutes: 1440 }]
 	});
+
+	// The Reminder button shows the Settings default and can decline it.
+	await input.fill('Quiet chore');
+	const reminderButton = page
+		.locator('[data-quick-entry]')
+		.getByRole('button', { name: /^Reminder/ });
+	await expect(reminderButton).toHaveAttribute('title', /^1 day before/);
+	await reminderButton.click();
+	await page
+		.getByRole('menu', { name: 'Reminder options' })
+		.getByRole('menuitemradio', { name: /No reminder/ })
+		.click();
+	await expect(reminderButton).toHaveAttribute('title', 'No reminder');
+	await expect(
+		page.locator('[data-quick-entry] .chip[data-field="reminder"]')
+	).toHaveText(/None/);
+	await input.press('Enter');
+	await expect(
+		page.getByRole('button', { name: /^Quiet chore/ })
+	).toBeVisible();
+	expect(backend.requests.at(-1)?.body).toMatchObject({ start: '2026-12-07' });
+	expect(backend.requests.at(-1)?.body).not.toHaveProperty('reminders');
 });
 
 test('quick-adds tasks in each view and recovers from a failure', async ({
@@ -1848,4 +1889,216 @@ test('shows repeat context in overdue, completed, read-only and older history ro
 	await expect(
 		page.getByRole('button', { name: /^Historical repeat/ })
 	).toHaveCount(1);
+});
+
+test('quick-add parses natural language with highlighted tokens and chips', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const backend = await mockBackend(page);
+	await page.goto('/tasks/inbox');
+	const input = page.locator('[data-quick-add]');
+	await input.fill('Gym tomorrow 7am every mon, wed');
+	const preview = page.locator('[data-quick-entry] .preview');
+	await expect(preview.locator('.title')).toHaveText('Gym');
+	const chips = preview.locator('.chip');
+	await expect(chips).toHaveText([
+		/Date\s*Tomorrow/,
+		/Time\s*7:00 AM/,
+		/Repeat\s*Weekly on Mon, Wed/
+	]);
+	const marks = page.locator('[data-quick-entry] mark');
+	await expect(marks).toHaveText(['tomorrow', '7am', 'every mon, wed']);
+	await expect(marks.nth(0)).toHaveAttribute('data-field', 'date');
+	await expect(marks.nth(1)).toHaveAttribute('data-field', 'time');
+	await expect(marks.nth(2)).toHaveAttribute('data-field', 'repeat');
+	// The mirror's marks sit exactly where the textarea draws the same words.
+	const offsets = await input.evaluate((element, markText) => {
+		const textarea = element as HTMLTextAreaElement;
+		const mark = textarea.parentElement!.querySelector('mark')!;
+		const style = getComputedStyle(textarea);
+		const context = document.createElement('canvas').getContext('2d')!;
+		context.font = style.font;
+		const prefix = textarea.value.slice(0, textarea.value.indexOf(markText));
+		return {
+			expected: context.measureText(prefix).width,
+			actual:
+				mark.getBoundingClientRect().left -
+				textarea.getBoundingClientRect().left -
+				parseFloat(style.paddingLeft),
+			sameBox:
+				textarea.getBoundingClientRect().width ===
+					mark.parentElement!.getBoundingClientRect().width &&
+				textarea.getBoundingClientRect().top ===
+					mark.parentElement!.getBoundingClientRect().top
+		};
+	}, 'tomorrow');
+	expect(offsets.sameBox).toBe(true);
+	expect(Math.abs(offsets.actual - offsets.expected)).toBeLessThan(1.5);
+
+	await chips.filter({ hasText: 'Repeat' }).click();
+	await expect(input).toHaveValue('Gym tomorrow 7am');
+	await expect(chips).toHaveCount(2);
+
+	await input.fill('Order 3 chairs');
+	await expect(marks).toHaveCount(0);
+	await expect(preview).toHaveCount(0);
+
+	const before = backend.requests.length;
+	await input.fill('tomorrow 3pm');
+	await expect(preview.locator('.title')).toHaveText('Title needed');
+	await input.press('Enter');
+	await expect(page.locator('[data-task-view] [role="alert"]')).toContainText(
+		'Enter a title'
+	);
+	expect(backend.requests.length).toBe(before);
+	await expect(input).toHaveValue('tomorrow 3pm');
+});
+
+test('quick-add overrides the view defaults from the text', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const backend = await mockBackend(page);
+	await page.goto('/tasks/inbox');
+	const input = page.locator('[data-quick-add]');
+	await input.fill('Dentist tomorrow 3pm #Errands');
+	await expect(
+		page.locator('[data-quick-entry] .chip[data-field="calendar"]')
+	).toContainText('Errands');
+	await input.press('Enter');
+	await expect
+		.poll(() => backend.requests.filter((r) => r.method === 'POST').length)
+		.toBe(1);
+	expect(backend.requests.at(-1)?.body).toMatchObject({
+		calendarId: 'errands',
+		kind: 'task',
+		allDay: false,
+		start: '2026-12-08T15:00:00+00:00[UTC]',
+		end: '2026-12-08T15:30:00+00:00[UTC]'
+	});
+	await expect(input).toHaveValue('');
+	await expect(
+		page.locator('[data-task-view]').getByRole('button', { name: /^Dentist/ })
+	).toHaveCount(0);
+});
+
+test('quick-add field buttons set fields and win over typed text', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const backend = await mockBackend(page);
+	await page.goto('/tasks/inbox');
+	const input = page.locator('[data-quick-add]');
+	const entry = page.locator('[data-quick-entry]');
+	const chips = entry.locator('.chip');
+	await input.fill('Dentist tomorrow');
+	await expect(chips).toHaveText([/Date\s*Tomorrow/]);
+
+	const setNative = (selector: string, value: string) =>
+		entry.locator(selector).evaluate((element, next) => {
+			const control = element as HTMLInputElement;
+			control.value = next;
+			control.dispatchEvent(new Event('change', { bubbles: true }));
+		}, value);
+	await setNative('.tool input[type="date"]', '2026-12-18');
+	await expect(chips.filter({ hasText: 'Date' })).toContainText('Fri, Dec 18');
+	await expect(entry.locator('mark[data-field="date"]')).toHaveClass(
+		/overridden/
+	);
+	await expect(
+		entry.getByRole('button', { name: /^Date: Fri, Dec 18/ })
+	).toHaveClass(/active/);
+
+	await chips.filter({ hasText: 'Date' }).click();
+	await expect(chips.filter({ hasText: 'Date' })).toContainText('Tomorrow');
+	await expect(entry.locator('mark[data-field="date"]')).not.toHaveClass(
+		/overridden/
+	);
+
+	await setNative('.tool input[type="date"]', '2026-12-18');
+	await setNative('.tool input[type="time"]', '15:00');
+	await expect(chips.filter({ hasText: 'Time' })).toContainText('3:00 PM');
+
+	await entry.getByRole('button', { name: /^Repeat/ }).click();
+	const menu = page.getByRole('menu', { name: 'Repeat options' });
+	await expect(menu).toBeVisible();
+	await menu.getByRole('menuitemradio', { name: /Every weekday/ }).click();
+	await expect(chips.filter({ hasText: 'Repeat' })).toContainText(
+		'Weekly on Mon, Tue, Wed, Thu, Fri'
+	);
+
+	await input.press('Enter');
+	await expect
+		.poll(() => backend.requests.filter((r) => r.method === 'POST').length)
+		.toBe(1);
+	expect(backend.requests.at(-1)?.body).toMatchObject({
+		title: 'Dentist',
+		start: '2026-12-18T15:00:00+00:00[UTC]',
+		end: '2026-12-18T15:30:00+00:00[UTC]',
+		recurrenceRule: {
+			frequency: 'weekly',
+			byDay: ['MO', 'TU', 'WE', 'TH', 'FR']
+		}
+	});
+	await expect(input).toHaveValue('');
+	await expect(chips).toHaveCount(0);
+});
+
+test('quick-add suggests calendars and types for # and ! and explains its symbols', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	const backend = await mockBackend(page, {
+		calendars: [...CALENDARS, calendar('work-tasks', 'Work tasks')]
+	});
+	await page.goto('/tasks/inbox');
+	const input = page.locator('[data-quick-add]');
+	const entry = page.locator('[data-quick-entry]');
+	await input.fill('Plan trip #wo');
+	const listbox = entry.getByRole('listbox', { name: 'Calendars' });
+	await expect(listbox).toBeVisible();
+	await expect(listbox.getByRole('option')).toHaveText([
+		/Work\s*#Work/,
+		/Work tasks/
+	]);
+	await expect(input).toHaveAttribute('aria-expanded', 'true');
+	await input.press('ArrowDown');
+	await expect(listbox.getByRole('option').nth(1)).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+	await input.press('Enter');
+	await expect(input).toHaveValue('Plan trip #"Work tasks" ');
+	await expect(listbox).toHaveCount(0);
+	await expect(entry.locator('.chip[data-field="calendar"]')).toContainText(
+		'Work tasks'
+	);
+	expect(backend.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+
+	await input.fill('Standup !');
+	const kinds = entry.getByRole('listbox', { name: 'Entry types' });
+	await expect(kinds.getByRole('option')).toHaveText([/task/, /event/]);
+	await input.press('Enter');
+	await expect(input).toHaveValue('Standup !task ');
+	expect(backend.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+
+	await input.fill('Standup !ev');
+	await expect(kinds.getByRole('option')).toHaveText([/event/]);
+	await input.press('Escape');
+	await expect(kinds).toHaveCount(0);
+	await expect(input).toHaveValue('Standup !ev');
+
+	await expect(entry.getByRole('button', { name: 'Calendar' })).toHaveAttribute(
+		'title',
+		/#name/
+	);
+	await entry.getByRole('button', { name: 'Quick add help' }).click();
+	const legend = entry.locator('.legend');
+	await expect(legend).toBeVisible();
+	await expect(legend).toContainText('#');
+	await expect(legend).toContainText('!');
+	await expect(legend).toContainText('Calendar');
+	await expect(legend).toContainText('Type');
+	await expect(legend).toContainText('remind');
 });

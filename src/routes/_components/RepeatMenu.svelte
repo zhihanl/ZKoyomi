@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Temporal } from 'temporal-polyfill';
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import {
 		editableRecurrence,
 		recurrenceDays,
@@ -15,12 +15,15 @@
 		start,
 		timeZone,
 		disabled,
-		onChange
+		onChange,
+		icon
 	}: {
 		value: RecurrenceRule | null;
 		start: string;
 		timeZone: string;
 		disabled: boolean;
+		/** Renders an icon-only trigger whose tooltip carries the label. */
+		icon?: Snippet;
 		onChange: (rule: RecurrenceRule | null) => void;
 	} = $props();
 
@@ -277,7 +280,10 @@
 	bind:this={trigger}
 	type="button"
 	class="repeat-trigger"
-	aria-label="Repeat"
+	class:compact={Boolean(icon)}
+	class:active={Boolean(icon) && value !== null}
+	aria-label={icon ? `Repeat: ${label}` : 'Repeat'}
+	title={icon ? label : undefined}
 	aria-haspopup="menu"
 	aria-expanded={menuOpen}
 	disabled={disabled || !date}
@@ -290,7 +296,7 @@
 		}
 	}}
 >
-	<span>{label}</span>
+	{#if icon}{@render icon()}{:else}<span>{label}</span>{/if}
 </button>
 
 <div
@@ -484,6 +490,22 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
+	.repeat-trigger.compact {
+		flex: 0 0 auto;
+		width: 32px;
+		height: 32px;
+		justify-content: center;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		color: var(--text-muted);
+	}
+
+	.repeat-trigger.compact.active {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
 	.repeat-trigger {
 		display: flex;
 		align-items: center;
@@ -506,6 +528,7 @@
 		width: min(280px, calc(100vw - 24px));
 		max-height: calc(100dvh - 24px);
 		overflow: auto;
+		overscroll-behavior: none;
 		padding: 6px;
 		border: 1px solid var(--border);
 		border-radius: 10px;
@@ -560,6 +583,7 @@
 		max-width: calc(100vw - 24px);
 		max-height: calc(100dvh - 24px);
 		overflow: auto;
+		overscroll-behavior: none;
 		padding: 12px;
 		border: 1px solid var(--border);
 		border-radius: 10px;

@@ -843,6 +843,7 @@
 	.calendar-list {
 		max-height: 240px;
 		overflow-y: auto;
+		overscroll-behavior: none;
 	}
 	.calendar-option {
 		position: relative;
@@ -941,6 +942,7 @@
 		height: fit-content;
 		max-height: calc(100dvh - 32px);
 		overflow: auto;
+		overscroll-behavior: none;
 		padding: 20px;
 		border: 1px solid var(--border);
 		border-radius: 14px;

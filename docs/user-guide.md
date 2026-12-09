@@ -14,6 +14,29 @@ is open, not while the app is closed. Reminder notifications are separate and
 arrive even when the app is closed once **Settings > Reminders > Enable
 reminder notifications** is turned on; see [Reminders and notifications](#reminders-and-notifications).
 
+## Phones and narrow screens
+
+On screens up to 760px wide ZKoyomi uses a phone layout. The calendar shows
+one day at a time, fitted to the screen width, so nothing scrolls sideways;
+the view dropdown and the W shortcut are unavailable, and the saved default
+view is used again as soon as the window is wider. The toolbar keeps the
+sidebar toggle, the date, previous/Today/next, search, and Settings with
+larger touch targets.
+
+A floating pill at the bottom switches between **Calendar** and **Tasks**
+(with the overdue count), and the round **+** beside it opens an add sheet
+with the [quick add](#quick-add) field: from the calendar it adds an event on
+the shown date, from a task view it adds a task where that view's own quick
+add would. The pill slides away while you scroll down through entries or
+tasks and returns when you scroll up, stays out of the way while the editor,
+a sheet, or the sidebar drawer is open, and always appears when it has
+keyboard focus. The last hour and the last task can be scrolled clear of it.
+
+Touch scrolling stops exactly at the ends of the grid, the drawer, task lists,
+sheets, and menus; the page itself never bounces. When added to the Home
+Screen, the app extends under the status bar, pads its toolbar and pill by the
+device's safe areas, and colours the status bar to match the active theme.
+
 ## Calendar grid
 
 The time axis uses 12-hour labels such as `1 PM` by default. Choose 24-hour
@@ -38,7 +61,9 @@ and its interactions continue to use the display time zone.
 Use the sidebar toggle immediately before the date to hide or reopen the
 sidebar. On narrow screens it opens a drawer over the calendar; use the same
 toggle or Escape to close it. Use the Calendar and Tasks links at the top of
-the sidebar to switch between the calendar grid and the task views. In
+the sidebar to switch between the calendar grid and the task views (on
+narrow screens this switch lives in the floating pill instead; see
+[Phones and narrow screens](#phones-and-narrow-screens)). In
 Calendar mode the sidebar lists enabled calendars with their visibility
 controls. Calendars not assigned to a group appear first, without a heading.
 Use **Add group** at the bottom to create a named group. Groups can mix calendars
@@ -213,12 +238,52 @@ Today and Tomorrow show completed tasks scheduled for that day. A calendar list 
 tasks completed in the last 30 days and loads older completed tasks as you
 scroll to the end of the section; use Retry if loading fails.
 
+### Quick add
+
 Use the field at the top of a task view to quick-add a task: type a title
 and press Enter. Press C outside an input or dialog to focus it. Inbox adds
 an undated task, Today and Tomorrow add a task due that day, and a writable
 calendar list adds an undated task to that calendar. Inbox, Today, and
 Tomorrow add to the Default task list chosen in Settings; when it is unset or
-unavailable, the first writable task calendar is used.
+unavailable, the first writable task calendar is used. The same field is in
+the **+** sheet on phones, where it can also add events to the calendar.
+
+The field understands plain English. Anything it recognises is highlighted in
+the text, colour-coded by the field it sets, and listed as a chip under the
+field together with the title that will be saved, so you can check the
+interpretation before pressing Enter. Tap a chip to remove that part of the
+text. Words it does not recognise stay in the title; a bare number such as
+`Order 3 chairs` is never treated as a time. When the same kind of clause
+appears twice, the right-most one wins.
+
+| You type           | Sets                                                                                                        | Examples                                                                                                                                 |
+| ------------------ | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `#name`            | Calendar (prefix match on the display name; quote names with spaces)                                        | `#Work`, `#"Work tasks"`                                                                                                                 |
+| `!task` / `!event` | Type (task views default to task, the calendar sheet to event)                                              | `Team lunch fri noon !event`                                                                                                             |
+| date words         | Date                                                                                                        | `today`, `tomorrow`, `tmr`, `fri`, `next wed`, `this wed`, `next week`, `in 3 days`, `Dec 12`, `12 Dec`, `4/15`, `2026-12-25`, `the 1st` |
+| clock time         | Start time; a past time without a date means tomorrow                                                       | `3pm`, `3:30pm`, `15:00`, `at 3`, `noon`, `midnight`                                                                                     |
+| time range         | Start and end                                                                                               | `3-4pm`, `3pm to 4:30pm`, `13:00-16:30`                                                                                                  |
+| `for …`            | Duration (otherwise the default duration)                                                                   | `for 45 min`, `for 1.5h`, `for 2 hours`                                                                                                  |
+| `every …`          | Repeat                                                                                                      | `daily`, `every weekday`, `every mon, wed`, `every 3 days`, `every other week`, `monthly`                                                |
+| `remind …`         | Reminder (otherwise the Settings default; the Reminder button shows which applies and can pick No reminder) | `remind 10 min before`, `remind 1 day before`, `remind at 8am` (timed entries only)                                                      |
+
+A bare weekday means its next occurrence; today counts only when the time you
+give is still ahead. Dates and times use the display time zone. A task with
+a time gets a start and the default duration; a task with only a date is due
+that day; an event without a date goes on the shown date as all-day. Date-only
+entries keep the app's all-day reminder time, so `remind at` is left in the
+title for them.
+
+Below the field, small buttons set **Date**, **Time**, **Calendar**, **Type**,
+**Repeat**, and **Reminder** directly through pickers, using the same repeat
+and reminder menus as the editor. A value chosen with a button wins over
+typed text for that field: the chip shows the chosen value and the typed
+words stay highlighted but struck through. Removing the chip restores the
+typed value; removing it again deletes the words. Each button's tooltip
+names the words it stands for, and the **?** button shows a legend of all
+symbols. Typing `#` or `!` offers suggestions — your writable calendars or
+task/event — under the field; use the arrow keys and Enter or Tab to insert
+one, or Escape to dismiss them.
 
 ## Entry editor
 
@@ -347,7 +412,8 @@ tab; on read-only entries the location text itself is that link.
 Open Settings using the cog at the far right of the calendar toolbar. The
 toolbar groups previous, Today, and next navigation, then the search button,
 beside the Calendar view dropdown, with Settings last. The controls remain
-available on narrow screens.
+available on narrow screens, where the view dropdown is omitted because only
+the Day view is shown.
 The popup has General, Time zones, Reminders, Sources, and Sync sections;
 Escape closes it and calendar shortcuts are suspended while it is open.
 
