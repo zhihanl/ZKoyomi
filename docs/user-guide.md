@@ -58,12 +58,16 @@ primary and all configured secondary time zones, even when the grid's secondary
 columns are collapsed. The clocks follow the time format in General settings.
 
 Drag anywhere on a calendar row or group header except its eye or **...**
-button to reorder it. Calendars can move between groups and the ungrouped area;
-empty and collapsed groups accept drops. An empty ungrouped area takes no space
-until dragging, when a drop target appears above the first group.
-With a calendar name or group name focused, press Alt+Space to start moving,
-use the arrow keys (or Home/End) to choose an insertion point, and press Space
-or Enter to save; Escape cancels. On touch devices, briefly hold a row before
+button to reorder it. While you drag, a copy of the row follows the pointer
+and a thin line shows where it will land; nothing moves until you release.
+Drop on the upper half of a row to go above it or the lower half to go below
+it. Calendars can move between groups and the ungrouped area; drop on a
+group's header to add a calendar to an empty or collapsed group, or just above
+the first group to make it ungrouped. Groups and rows sit flush against each
+other with no spacing. With a calendar name or group name focused, press
+Alt+Space to start moving, use the arrow keys (or Home/End) to choose an
+insertion point (the line shows each step), and press Space or Enter to save;
+Escape cancels. On touch devices, briefly hold a row before
 dragging; ordinary swipes scroll. Click a group name to collapse or expand its
 rows; this does not hide its calendar entries. Collapse is remembered in this
 browser.
@@ -104,7 +108,10 @@ current view. Use the clear 6px strip just inside the right divider of a timed
 day column to create an entry even when the rest of the column is occupied.
 You can also double-click (or double-tap) or drag in the grid or all-day row,
 or press C outside an input or dialog to create an entry. A single click on
-empty space does nothing, which avoids accidental drafts.
+empty space does nothing, which avoids accidental drafts. New drafts open as
+whichever type, event or task, you last chose for a draft in this browser, in
+your default task list when that is a task; if no writable task list exists
+they open as events.
 
 ### Searching for entries
 
@@ -123,15 +130,36 @@ the other results still appear with a notice. The search is unavailable in
 task views.
 
 Timed entries show a title and, when the block has room, a time range in the
-active display time zone (for example, `9:00am - 1:20pm`).
-Overnight or multi-day entries include dates on both endpoints. Short or
+active display time zone (for example, `9:00am - 1:20pm`). When a block is too
+short for that second line, because the entry is brief or the grid is zoomed
+out, the start time is appended to the title instead (for example,
+`Standup, 9:00am`). Overnight entries include dates on both endpoints. Short or
 crowded blocks prioritize the title; the complete title and range remain
 available on hover and to assistive technology. All-day entries remain
 date-based and do not show clock times.
 
+Timed events and tasks that touch three or more calendar dates in the display
+time zone move out of the day columns into the all-day row, so a long trip no
+longer blocks out whole days. Their bar shows the start time at its left edge
+and the end time at its right edge (each omitted when that end is outside the
+visible range) and the full date range on hover. Dragging such a bar along the
+all-day row moves it by whole days and dragging its right edge changes the end
+date, keeping the clock times in both cases; dropping it into a day column
+turns it into a default-length timed entry at that time, as for an all-day
+entry. Entries touching only two dates, such as one ending at 2am, keep their
+overnight segments in the day columns.
+
+Hold Ctrl (Cmd on macOS) and scroll, or pinch on a trackpad, to zoom the time
+grid around the pointer. Zooming out stops once the full day fits the grid's
+visible height, and the zoom is raised automatically if the window grows past
+that point. The grid, toolbar, and all-day row fill the window without page
+scrolling, and a long calendar list scrolls within the sidebar on its own.
+
 Recurring events and tasks show a monochrome, unboxed two-arrow repeat icon on timed blocks, all-day
-bars, overflow entries, task rows, and in the editor. On calendar entries and
-task rows, it is right-aligned with equal top and right spacing. The indicator remains visible for completed
+bars, overflow entries, task rows, and in the editor. On calendar entries it is
+right-aligned with equal top and right spacing; on task rows it is vertically
+centred with the title at the row's right edge, in line with the calendar dot
+of other rows. The indicator remains visible for completed
 tasks and read-only entries.
 
 ## Tasks
@@ -379,8 +407,8 @@ calendars remain in that list for re-enabling
 but are hidden from calendar and task views and cannot be selected as
 destinations. Newly discovered calendars are enabled automatically. This
 selection applies to everyone; sidebar visibility choices remain per browser
-and apply only to the grid. The x icon opens a confirmation dialog before
-removing a connection. Removal only affects local configuration and cached
+and apply only to the grid. The trash icon in a connection card's corner
+opens a confirmation dialog before removing a connection. Removal only affects local configuration and cached
 data, never remote calendars, events, or tasks.
 
 Source mutations use configuration revisions. If another save wins, reload
@@ -396,15 +424,25 @@ only one connection; each connection has its own card, health, issues, and
 and the mirrored Google events.
 
 Mirroring is one-way. Each scheduled task becomes a Google event whose title
-starts with its state: ⬜ NEEDS-ACTION, 🔄 IN-PROCESS, ✅ COMPLETED, or ❌
-CANCELLED. The event's description, location, schedule, and reminders follow
-the task, and the description ends with a note that the event is managed by
-ZKoyomi. Edits made to mirrored events in Google, including time or reminder
-changes or deletions,
-are overwritten on the next sync and never update the task. Deleting a task
-or removing its schedule deletes its mirrored event. Google events that ZKoyomi
-did not create are never changed. Sync runs in the background while the server
-is running and can also be started manually.
+starts with its state: ⬜ NEEDS-ACTION, 🔄 IN-PROCESS, or ✅ COMPLETED. A
+cancelled task has no mirrored event; cancelling a task deletes its event and
+reopening it creates the event again. The event's description, location,
+schedule, and reminders follow the task, and the description ends with a note
+that the event is managed by ZKoyomi. Edits made to mirrored events in Google,
+including time or reminder changes or deletions, are overwritten on the next
+full reconciliation and never update the task. Deleting a task or removing its
+schedule deletes its mirrored event. Google events that ZKoyomi did not create
+are never changed.
+
+Sync runs in the background while the server is running and can also be
+started manually. Every minute the server re-reads the CalDAV calendar and,
+when any task changed, reconciles with Google, writing only the events that
+differ. When nothing changed it makes no Google requests until the **Reconcile
+with Google every** interval in Settings -> Sync has passed (default 15
+minutes, 1 to 1440); that periodic full reconciliation is what reverts edits
+made in Google, so a longer interval means fewer Google API requests but a
+longer wait before such edits are undone. **Sync now** always reconciles
+fully.
 
 Mirrored reminders keep the task's lead time before the event start (for a
 task with only a due time, the lead time is measured from the 30-minute block
@@ -419,7 +457,9 @@ for the mirrored calendar, it is alerted twice; turn off one of them.
 Recurring tasks are mirrored as individual events for their next 7 upcoming
 occurrences; occurrences already mirrored stay in Google after they pass.
 Undated tasks and tasks that cannot be expanded are listed as issues on the
-connection card. Both the task and its mirrored event appear on the calendar
+connection card; expand an issue to see each task's title, UID (or resource
+URL when it could not be read), and the reason it was skipped. The server log
+records each unsynced task the first time it is seen and when it clears. Both the task and its mirrored event appear on the calendar
 grid when both calendars are visible; hide one calendar to avoid the duplicate
 display.
 display.

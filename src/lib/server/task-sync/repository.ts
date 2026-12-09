@@ -13,10 +13,25 @@ export interface SyncConnection {
 	state: SyncOperationalState;
 }
 
+export interface SyncIssueDetail {
+	/** Task UID, or the resource URL when the task could not be read. */
+	taskId: string;
+	title: string | null;
+	reason: string;
+}
+
 export interface SyncIssue {
 	id: string;
 	type: 'undated' | 'unsupported';
 	taskIds: string[];
+	details: SyncIssueDetail[];
+}
+
+/** Human-readable fallback used when stored issues predate per-task details. */
+export function defaultIssueReason(type: SyncIssue['type']): string {
+	return type === 'undated'
+		? 'Task has neither a start nor a due date'
+		: 'Task or schedule could not be mirrored';
 }
 
 export interface SyncOperationalState {
@@ -35,6 +50,25 @@ export interface SyncOperationalState {
 export interface SyncConfiguration {
 	version: 1;
 	connections: SyncConnection[];
+	/** Minutes between full reconciliations with Google while CalDAV is unchanged. */
+	reconcileMinutes: number;
+}
+
+export const DEFAULT_RECONCILE_MINUTES = 15;
+export const MIN_RECONCILE_MINUTES = 1;
+export const MAX_RECONCILE_MINUTES = 24 * 60;
+
+export function validateReconcileMinutes(value: unknown): number {
+	if (
+		typeof value !== 'number' ||
+		!Number.isInteger(value) ||
+		value < MIN_RECONCILE_MINUTES ||
+		value > MAX_RECONCILE_MINUTES
+	)
+		throw new TypeError(
+			`Reconcile interval must be a whole number of minutes from ${MIN_RECONCILE_MINUTES} to ${MAX_RECONCILE_MINUTES}`
+		);
+	return value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -51,6 +85,26 @@ function hasOnlyKeys(record: Record<string, unknown>, keys: string[]): boolean {
 
 function nonempty(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0;
+}
+
+function validateIssueDetails(value: unknown): SyncIssueDetail[] {
+	if (!Array.isArray(value))
+		throw new TypeError('Sync issue details are invalid');
+	return value.map((entry: unknown): SyncIssueDetail => {
+		if (
+			!isRecord(entry) ||
+			!hasOnlyKeys(entry, ['taskId', 'title', 'reason']) ||
+			!nonempty(entry.taskId) ||
+			(entry.title !== null && typeof entry.title !== 'string') ||
+			!nonempty(entry.reason)
+		)
+			throw new TypeError('Sync issue detail is invalid');
+		return {
+			taskId: entry.taskId,
+			title: entry.title ?? null,
+			reason: entry.reason
+		};
+	});
 }
 
 function validateOperationalState(value: unknown): SyncOperationalState {
@@ -73,14 +127,23 @@ function validateOperationalState(value: unknown): SyncOperationalState {
 	const issues = value.issues.map((entry: unknown): SyncIssue => {
 		if (
 			!isRecord(entry) ||
-			!hasOnlyKeys(entry, ['id', 'type', 'taskIds']) ||
+			!hasOnlyKeys(entry, ['id', 'type', 'taskIds', 'details']) ||
 			!nonempty(entry.id) ||
 			(entry.type !== 'undated' && entry.type !== 'unsupported') ||
 			!Array.isArray(entry.taskIds) ||
 			!entry.taskIds.every(nonempty)
 		)
 			throw new TypeError('Sync issue is invalid');
-		return { id: entry.id, type: entry.type, taskIds: entry.taskIds };
+		const type = entry.type;
+		const details: SyncIssueDetail[] =
+			entry.details === undefined
+				? entry.taskIds.map((taskId: string) => ({
+						taskId,
+						title: null,
+						reason: defaultIssueReason(type)
+					}))
+				: validateIssueDetails(entry.details);
+		return { id: entry.id, type, taskIds: entry.taskIds, details };
 	});
 	if (new Set(issues.map((issue) => issue.id)).size !== issues.length)
 		throw new TypeError('Sync issue IDs are duplicated');
@@ -96,9 +159,15 @@ function validateConfiguration(value: unknown): SyncConfiguration {
 		!isRecord(value) ||
 		value.version !== 1 ||
 		!Array.isArray(value.connections) ||
-		Object.keys(value).some((key) => key !== 'version' && key !== 'connections')
+		Object.keys(value).some(
+			(key) => !['version', 'connections', 'reconcileMinutes'].includes(key)
+		)
 	)
 		throw new TypeError('Sync configuration is invalid');
+	const reconcileMinutes =
+		value.reconcileMinutes === undefined
+			? DEFAULT_RECONCILE_MINUTES
+			: validateReconcileMinutes(value.reconcileMinutes);
 
 	const ids = new Set<string>();
 	const taskCalendars = new Set<string>();
@@ -156,7 +225,7 @@ function validateConfiguration(value: unknown): SyncConfiguration {
 			};
 		}
 	);
-	return { version: 1, connections };
+	return { version: 1, connections, reconcileMinutes };
 }
 
 export function createTaskSyncRepository(
@@ -184,7 +253,11 @@ export function createTaskSyncRepository(
 				'code' in error &&
 				error.code === 'ENOENT'
 			)
-				return snapshot({ version: 1, connections: [] });
+				return snapshot({
+					version: 1,
+					connections: [],
+					reconcileMinutes: DEFAULT_RECONCILE_MINUTES
+				});
 			throw new HttpError(500, 'Could not read task sync configuration');
 		}
 		try {

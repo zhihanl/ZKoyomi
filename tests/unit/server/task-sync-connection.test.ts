@@ -7,7 +7,10 @@ import type {
 	SyncConnection,
 	SyncOperationalState
 } from '#lib/server/task-sync/repository.js';
-import { syncTaskConnection } from '#lib/server/task-sync/sync-connection.js';
+import {
+	resetTaskSyncRunnerForTests,
+	syncTaskConnection
+} from '#lib/server/task-sync/sync-connection.js';
 
 const mocks = vi.hoisted(() => ({
 	read: vi.fn(),
@@ -26,7 +29,10 @@ vi.mock('#lib/server/task-sync/repository.js', () => ({
 vi.mock('#lib/server/task-sync/selection.js', () => ({
 	resolveSyncSelection: mocks.resolveSyncSelection
 }));
-vi.mock('#lib/server/sources.js', () => ({ getSources: mocks.getSources }));
+vi.mock('#lib/server/sources.js', () => ({
+	getSources: mocks.getSources,
+	getSourceGeneration: () => 1
+}));
 vi.mock('#lib/server/cache.js', () => ({
 	providerCache: { invalidate: mocks.invalidate }
 }));
@@ -80,12 +86,22 @@ function eventFor(uid: string): GoogleEvent | undefined {
 	return google.get(mirroredEventId(identity, uid, ''));
 }
 
+let warn: ReturnType<typeof vi.spyOn>;
+
+const RECONCILE_MINUTES = 15;
+
 beforeEach(() => {
 	vi.resetAllMocks();
+	resetTaskSyncRunnerForTests();
+	warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+	vi.spyOn(console, 'info').mockImplementation(() => undefined);
 	google = new Map();
 	state = structuredClone(connection.state);
 	mocks.read.mockResolvedValue({
-		configuration: { connections: [structuredClone(connection)] }
+		configuration: {
+			connections: [structuredClone(connection)],
+			reconcileMinutes: RECONCILE_MINUTES
+		}
 	});
 	mocks.updateState.mockImplementation(
 		async (
@@ -166,13 +182,36 @@ describe('one-way task mirror runner', () => {
 		expect(state).toMatchObject({
 			lastSuccessfulSync: new Date(now).toISOString(),
 			lastError: null,
-			issues: [{ type: 'undated', taskIds: ['undated'] }]
+			issues: [
+				{
+					type: 'undated',
+					taskIds: ['undated'],
+					details: [
+						{
+							taskId: 'undated',
+							title: 'Someday',
+							reason: 'Task has neither a start nor a due date'
+						}
+					]
+				}
+			]
 		});
 		expect(mocks.invalidate).toHaveBeenCalledTimes(1);
+		// Each unsynced task is logged once, when it first appears.
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn.mock.calls[0][0]).toMatch(
+			/^\[Task sync\] caldav:tasks:YQ → google:events:Yg: Task has no schedule: "Someday" \(undated\) — Task has neither a start nor a due date$/
+		);
 
 		mocks.writeGoogleSyncEvent.mockClear();
+		mocks.read.mockResolvedValue({
+			configuration: {
+				connections: [{ ...structuredClone(connection), state }]
+			}
+		});
 		await syncTaskConnection('connection', now);
 		expect(mocks.writeGoogleSyncEvent).not.toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledTimes(1);
 	});
 
 	it('overwrites Google edits and restores deleted mirrored events', async () => {
@@ -196,7 +235,10 @@ describe('one-way task mirror runner', () => {
 		const deleted = eventFor('deleted')!;
 		google.set(deleted.id!, { ...deleted, status: 'cancelled' });
 
-		await syncTaskConnection('connection', now);
+		// CalDAV is unchanged, so Google is only re-read once the interval passes.
+		await syncTaskConnection('connection', now + 60_000);
+		expect(eventFor('edited')!.summary).toBe('✅ Edited');
+		await syncTaskConnection('connection', now + RECONCILE_MINUTES * 60_000);
 		expect(eventFor('edited')).toMatchObject({
 			summary: '⬜ Edited',
 			start: { dateTime: '2026-06-01T09:00:00+00:00' },
@@ -207,6 +249,96 @@ describe('one-way task mirror runner', () => {
 		expect(eventFor('deleted')).toMatchObject({
 			status: 'confirmed',
 			summary: '⬜ Deleted'
+		});
+	});
+
+	it('skips Google while CalDAV is unchanged and reconciles on change, interval, or request', async () => {
+		mocks.fetchCaldavSyncSnapshot.mockResolvedValue([
+			task('steady', 'SUMMARY:Steady', 'DUE;VALUE=DATE:20260601')
+		]);
+		await syncTaskConnection('connection', now);
+		expect(mocks.listGoogleSyncEvents).toHaveBeenCalledTimes(1);
+		expect(mocks.resolveSyncSelection).toHaveBeenCalledTimes(1);
+		const firstSync = state.lastSuccessfulSync;
+
+		// Unchanged CalDAV within the interval: no Google traffic, still a success.
+		await syncTaskConnection('connection', now + 60_000);
+		await syncTaskConnection('connection', now + 120_000);
+		expect(mocks.listGoogleSyncEvents).toHaveBeenCalledTimes(1);
+		expect(mocks.writeGoogleSyncEvent).toHaveBeenCalledTimes(1);
+		expect(mocks.resolveSyncSelection).toHaveBeenCalledTimes(1);
+		expect(state.lastSuccessfulSync).not.toBe(firstSync);
+		expect(state.lastError).toBeNull();
+
+		// A manual run always reconciles.
+		await syncTaskConnection('connection', now + 180_000, { full: true });
+		expect(mocks.listGoogleSyncEvents).toHaveBeenCalledTimes(2);
+
+		// The interval elapsing reconciles.
+		await syncTaskConnection(
+			'connection',
+			now + 180_000 + RECONCILE_MINUTES * 60_000
+		);
+		expect(mocks.listGoogleSyncEvents).toHaveBeenCalledTimes(3);
+
+		// A CalDAV change reconciles immediately and writes only that event.
+		mocks.fetchCaldavSyncSnapshot.mockResolvedValue([
+			task('steady', 'SUMMARY:Steady again', 'DUE;VALUE=DATE:20260601')
+		]);
+		await syncTaskConnection('connection', now + 240_000);
+		expect(mocks.listGoogleSyncEvents).toHaveBeenCalledTimes(4);
+		expect(mocks.writeGoogleSyncEvent).toHaveBeenCalledTimes(2);
+		expect(eventFor('steady')!.summary).toBe('⬜ Steady again');
+		expect(mocks.resolveSyncSelection).toHaveBeenCalledTimes(1);
+	});
+
+	it('honours the configured reconciliation interval', async () => {
+		mocks.read.mockResolvedValue({
+			configuration: {
+				connections: [structuredClone(connection)],
+				reconcileMinutes: 2
+			}
+		});
+		mocks.fetchCaldavSyncSnapshot.mockResolvedValue([
+			task('steady', 'SUMMARY:Steady', 'DUE;VALUE=DATE:20260601')
+		]);
+		await syncTaskConnection('connection', now);
+		await syncTaskConnection('connection', now + 60_000);
+		expect(mocks.listGoogleSyncEvents).toHaveBeenCalledTimes(1);
+		await syncTaskConnection('connection', now + 120_000);
+		expect(mocks.listGoogleSyncEvents).toHaveBeenCalledTimes(2);
+	});
+
+	it('deletes the Google event of a cancelled task instead of marking it', async () => {
+		mocks.fetchCaldavSyncSnapshot.mockResolvedValue([
+			task('plan', 'SUMMARY:Plan', 'DUE;VALUE=DATE:20260601')
+		]);
+		await syncTaskConnection('connection', now);
+		expect(eventFor('plan')?.status).toBe('confirmed');
+		mocks.fetchCaldavSyncSnapshot.mockResolvedValue([
+			task(
+				'plan',
+				'SUMMARY:Plan',
+				'DUE;VALUE=DATE:20260601',
+				'STATUS:CANCELLED'
+			)
+		]);
+		await syncTaskConnection('connection', now + 60_000);
+		expect(eventFor('plan')?.status).toBe('cancelled');
+		expect(state.issues).toEqual([]);
+		// Reopening the task recreates its event.
+		mocks.fetchCaldavSyncSnapshot.mockResolvedValue([
+			task(
+				'plan',
+				'SUMMARY:Plan',
+				'DUE;VALUE=DATE:20260601',
+				'STATUS:NEEDS-ACTION'
+			)
+		]);
+		await syncTaskConnection('connection', now + 120_000);
+		expect(eventFor('plan')).toMatchObject({
+			status: 'confirmed',
+			summary: '⬜ Plan'
 		});
 	});
 

@@ -113,4 +113,114 @@ describe('task mirror planning', () => {
 		expect([...result.preservedUids]).toEqual(['no-start', 'too-many']);
 		expect(result.deleteOrphans).toBe(true);
 	});
+
+	it('plans no events for cancelled tasks and cancelled occurrences', () => {
+		const result = plan(
+			[
+				[
+					'UID:gone',
+					'SUMMARY:Gone',
+					'DUE;VALUE=DATE:20260601',
+					'STATUS:CANCELLED'
+				],
+				[...series, 'STATUS:CANCELLED'],
+				[
+					'UID:partial',
+					'SUMMARY:Partial',
+					'DTSTART;VALUE=DATE:20260501',
+					'RRULE:FREQ=DAILY;COUNT=3'
+				],
+				[
+					'UID:partial',
+					'RECURRENCE-ID;VALUE=DATE:20260502',
+					'DTSTART;VALUE=DATE:20260502',
+					'STATUS:CANCELLED'
+				]
+			],
+			{ series: ['2026-04-25'] }
+		);
+		expect(
+			result.events.map((event) => `${event.uid}:${event.occurrence}`)
+		).toEqual(['partial:2026-05-01', 'partial:2026-05-03']);
+		expect(result.issues).toEqual([]);
+		expect([...result.preservedUids]).toEqual([]);
+	});
+
+	it('names each unsynced task and the reason it was skipped', () => {
+		const result = plan([
+			['UID:undated', 'SUMMARY:Someday'],
+			[
+				'UID:no-start',
+				'SUMMARY:Daily',
+				'RRULE:FREQ=DAILY',
+				'DUE;VALUE=DATE:20260601'
+			],
+			[
+				'UID:both',
+				'SUMMARY:Both',
+				'DTSTART:20260601T090000Z',
+				'DUE:20260601T100000Z',
+				'DURATION:PT1H'
+			],
+			['UID:dup', 'SUMMARY:First'],
+			['UID:dup', 'SUMMARY:Second', 'DUE;VALUE=DATE:20260601']
+		]);
+		expect(result.issues).toEqual([
+			{
+				id: expect.any(String),
+				type: 'undated',
+				taskIds: ['undated'],
+				details: [
+					{
+						taskId: 'undated',
+						title: 'Someday',
+						reason: 'Task has neither a start nor a due date'
+					}
+				]
+			},
+			{
+				id: expect.any(String),
+				type: 'unsupported',
+				taskIds: ['no-start', 'both', 'dup'],
+				details: [
+					{
+						taskId: 'no-start',
+						title: 'Daily',
+						reason: 'Recurring task has no start'
+					},
+					{
+						taskId: 'both',
+						title: 'Both',
+						reason: 'Task has both due and duration'
+					},
+					{
+						taskId: 'dup',
+						title: 'First',
+						reason: 'More than one master task shares this UID'
+					}
+				]
+			}
+		]);
+	});
+
+	it('names an unreadable resource by URL', () => {
+		const result = planTaskMirror({
+			objects: [
+				{ url: 'https://calendar.example/tasks/broken.ics', data: 'BROKEN' }
+			],
+			taskCalendarIdentity: 'a'.repeat(64),
+			existing: new Map(),
+			now,
+			floatingZone: 'UTC'
+		});
+		expect(result.issues[0].details).toEqual([
+			{
+				taskId: 'https://calendar.example/tasks/broken.ics',
+				title: null,
+				reason: expect.stringMatching(
+					/^Resource could not be parsed as iCalendar: /
+				)
+			}
+		]);
+	});
 });

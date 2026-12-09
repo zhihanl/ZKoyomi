@@ -9,6 +9,30 @@ export type ZoomInput = {
 	metaKey?: boolean;
 };
 
+export const MAX_PX_PER_MIN = 4;
+/** Guards against a hidden (zero-height) grid producing a non-positive limit. */
+export const MIN_PX_PER_MIN_FLOOR = 0.1;
+const MINUTES_PER_DAY = 1440;
+
+/**
+ * Zoom limits for a time grid whose visible height is `viewportHeight` pixels:
+ * the minimum is the level at which the full day exactly fills that height.
+ */
+export function zoomLimits(viewportHeight: number): ZoomLimits {
+	if (!Number.isFinite(viewportHeight) || viewportHeight < 0) {
+		throw new RangeError('Zoom viewport height must be a non-negative number');
+	}
+	const fit = viewportHeight / MINUTES_PER_DAY;
+	return {
+		min: Math.min(MAX_PX_PER_MIN, Math.max(MIN_PX_PER_MIN_FLOOR, fit)),
+		max: MAX_PX_PER_MIN
+	};
+}
+
+export function clampZoom(pxPerMin: number, limits: ZoomLimits): number {
+	return Math.min(limits.max, Math.max(limits.min, pxPerMin));
+}
+
 /**
  * Apply queued wheel samples in order once per animation frame. The caller
  * handles event cancellation, delta-mode normalization, DOM scroll clamping,

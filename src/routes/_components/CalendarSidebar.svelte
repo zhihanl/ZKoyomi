@@ -123,12 +123,13 @@
 	let moving = $state<Moving | null>(null);
 	let target = $state<Target | null>(null);
 	let keyboardMove = $state(false);
+	/** Pointer position while dragging, for the floating copy of the row. */
+	let dragPoint = $state<{ x: number; y: number; width: number } | null>(null);
 	let pointer: {
 		id: number;
 		x: number;
 		y: number;
 		moving: Moving;
-		row: HTMLElement;
 		touch: boolean;
 		touchReady: boolean;
 	} | null = null;
@@ -298,6 +299,18 @@
 			{ groupId: section.id, beforeId: null }
 		]);
 	}
+	/** Where the current target lands, for the insertion line. */
+	function dropLine(
+		section: { id: string | null; calendarIds: string[] },
+		rowId: string | null,
+		isLastRow: boolean
+	): 'before' | 'after' | null {
+		if (!moving || !target || moving.kind !== 'calendar') return null;
+		if (target.groupId !== section.id) return null;
+		if (target.beforeId !== null)
+			return target.beforeId === rowId ? 'before' : null;
+		return isLastRow ? 'after' : null;
+	}
 	function announceTarget() {
 		if (!moving || !target) return;
 		const group = organised.groups.find(
@@ -430,7 +443,6 @@
 			x: event.clientX,
 			y: event.clientY,
 			moving: move,
-			row: event.currentTarget,
 			touch: event.pointerType === 'touch',
 			touchReady: false
 		};
@@ -455,10 +467,15 @@
 			return;
 		}
 		if (!moving && distance < 5) return;
-		if (!pointer.row.hasPointerCapture(event.pointerId))
-			pointer.row.setPointerCapture(event.pointerId);
+		if (!root.hasPointerCapture(event.pointerId))
+			root.setPointerCapture(event.pointerId);
 		moving = pointer.moving;
 		keyboardMove = false;
+		dragPoint = {
+			x: event.clientX,
+			y: event.clientY,
+			width: Math.max(120, root.clientWidth - 40)
+		};
 		const element = document.elementFromPoint(event.clientX, event.clientY);
 		const entry = element?.closest<HTMLElement>('[data-drop-id]');
 		if (!entry || !root.contains(entry)) {
@@ -467,7 +484,11 @@
 		}
 		if (moving.kind === 'group') {
 			const section = entry.closest<HTMLElement>('[data-group-id]');
-			if (!section?.dataset.groupId || section.dataset.groupId === moving.id) {
+			if (!section?.dataset.groupId) {
+				target = null;
+				return;
+			}
+			if (section.dataset.groupId === moving.id) {
 				target = null;
 				return;
 			}
@@ -514,9 +535,10 @@
 		if (!pointer || pointer.id !== event.pointerId) return;
 		if (touchTimer !== null) clearTimeout(touchTimer);
 		touchTimer = null;
-		if (pointer.row.hasPointerCapture(event.pointerId))
-			pointer.row.releasePointerCapture(event.pointerId);
+		if (root.hasPointerCapture(event.pointerId))
+			root.releasePointerCapture(event.pointerId);
 		pointer = null;
+		dragPoint = null;
 		if (moving && !keyboardMove) {
 			suppressClick = true;
 			if (target) void commitMove();
@@ -530,9 +552,10 @@
 		if (moving && !keyboardMove) suppressClick = true;
 		if (touchTimer !== null) clearTimeout(touchTimer);
 		touchTimer = null;
-		if (pointer?.row.hasPointerCapture(pointer.id))
-			pointer.row.releasePointerCapture(pointer.id);
+		if (pointer && root.hasPointerCapture(pointer.id))
+			root.releasePointerCapture(pointer.id);
 		pointer = null;
+		dragPoint = null;
 		moving = null;
 		target = null;
 		keyboardMove = false;
@@ -674,9 +697,21 @@
 	{/if}
 	<div class="calendar-list" class:moving={moving !== null}>
 		{#each sections as section (section.id ?? 'ungrouped')}
+			{@const visibleRows =
+				!section.id || !collapsed.includes(section.id)
+					? shown(section.calendarIds)
+					: []}
 			<section
 				class="calendar-group"
 				class:empty={!section.id && shown(section.calendarIds).length === 0}
+				class:drop-before={moving?.kind === 'group' &&
+					section.id !== null &&
+					target?.beforeId === section.id}
+				class:drop-after={(moving?.kind === 'group' &&
+					target?.beforeId === null &&
+					section.id === organised.groups.at(-1)?.id) ||
+					(!section.id &&
+						dropLine(section, null, visibleRows.length === 0) === 'after')}
 				data-group-id={section.id ?? ''}
 				aria-label={section.id ? section.name : 'Ungrouped calendars'}
 			>
@@ -688,8 +723,9 @@
 						data-entry-id={section.id}
 						data-drop-id=""
 						data-group-id={section.id}
-						class:drop-before={moving?.kind === 'group' &&
-							target?.beforeId === section.id}
+						class:drag-source={moving?.id === section.id}
+						class:drop-after={visibleRows.length === 0 &&
+							dropLine(section, null, true) === 'after'}
 						onpointerdown={(event) =>
 							pointerDown(event, {
 								kind: 'group',
@@ -735,14 +771,20 @@
 				{/if}
 				{#if !section.id || !collapsed.includes(section.id)}
 					<ul>
-						{#each shown(section.calendarIds) as calendar (calendar.id)}
+						{#each visibleRows as calendar, index (calendar.id)}
+							{@const line = dropLine(
+								section,
+								calendar.id,
+								index === visibleRows.length - 1
+							)}
 							<li
 								class="sidebar-row calendar-row"
+								class:drag-source={moving?.id === calendar.id}
+								class:drop-before={line === 'before'}
+								class:drop-after={line === 'after'}
 								data-entry-id={calendar.id}
 								data-drop-id={calendar.id}
 								data-group-id={section.id ?? ''}
-								class:drop-before={moving?.kind === 'calendar' &&
-									target?.beforeId === calendar.id}
 								onpointerdown={(event) =>
 									pointerDown(event, {
 										kind: 'calendar',
@@ -755,7 +797,9 @@
 								{:else if mode === 'tasks'}
 									<a
 										class="calendar-target row-target"
-										href={resolve('/tasks/calendar/[id]', { id: calendar.id })}
+										href={resolve('/tasks/calendar/[id]', {
+											id: calendar.id
+										})}
 										draggable="false"
 										aria-keyshortcuts="Alt+Space"
 										aria-current={currentView === `calendar:${calendar.id}`
@@ -827,22 +871,33 @@
 						{/each}
 					</ul>
 				{/if}
+				<!-- Invisible hit area above the first group so an empty ungrouped section can be targeted. -->
 				<div
 					class="drop-end"
-					class:active={moving?.kind === 'calendar' &&
-						target?.groupId === section.id &&
-						target?.beforeId === null}
 					data-drop-id=""
 					data-group-id={section.id ?? ''}
-				>
-					{#if moving?.kind === 'calendar'}Move here{/if}
-				</div>
+				></div>
 			</section>
 		{/each}
-		{#if moving?.kind === 'group' && target?.beforeId === null}<div
-				class="group-drop-end drop-before"
-			></div>{/if}
 	</div>
+	{#if moving && dragPoint}
+		{@const dragged = moving.kind === 'calendar' ? byId.get(moving.id) : null}
+		<div
+			class="drag-image"
+			aria-hidden="true"
+			style:top={`${dragPoint.y}px`}
+			style:left={`${dragPoint.x}px`}
+			style:width={`${dragPoint.width}px`}
+		>
+			{#if dragged}<span
+					class="calendar-dot"
+					style:--calendar-color={dragged.color}
+				></span>{/if}
+			<span class="calendar-name" class:group-name={!dragged}>
+				{moving.label}
+			</span>
+		</div>
+	{/if}
 	<div class="add-group">
 		{#if editing?.kind === 'create'}{@render nameInput()}{/if}
 		<button
@@ -999,7 +1054,8 @@
 		flex-direction: column;
 	}
 	.calendar-group {
-		margin: 0 0 8px;
+		position: relative;
+		margin: 0;
 	}
 	.calendar-group.empty {
 		position: relative;
@@ -1011,6 +1067,7 @@
 		top: -20px;
 		left: 0;
 		right: 0;
+		height: 20px;
 		visibility: hidden;
 	}
 	.moving .empty .drop-end {
@@ -1072,34 +1129,53 @@
 	.disclosure span {
 		overflow-wrap: anywhere;
 	}
-	.drop-before::before {
+	.drop-end {
+		height: 0;
+	}
+	/* A thin line marks where the dragged row or group will land. */
+	.drop-before::before,
+	.drop-after::after {
 		content: '';
 		position: absolute;
-		top: -1px;
-		left: 0;
-		right: 0;
+		z-index: 1;
+		left: 6px;
+		right: 6px;
 		height: 2px;
+		border-radius: 1px;
 		background: var(--accent);
+		pointer-events: none;
 	}
-	.group-drop-end {
+	.drop-before::before {
+		top: -1px;
+	}
+	.drop-after::after {
+		bottom: -1px;
+	}
+	.calendar-group.drop-before,
+	.calendar-group.drop-after {
 		position: relative;
-		min-height: 2px;
 	}
-	.drop-end {
-		min-height: 20px;
+	.sidebar-row.drag-source {
+		opacity: 0.45;
+	}
+	/* Floating copy of the dragged row that follows the pointer. */
+	.drag-image {
+		position: fixed;
+		z-index: 7;
+		display: flex;
+		align-items: center;
+		gap: 6px;
 		box-sizing: border-box;
-		border: 1px solid transparent;
-		color: var(--text-muted);
-		font-size: 11px;
-	}
-	.moving .drop-end {
-		padding: 0 18px;
-		border: 1px dashed var(--border-strong);
 		border-radius: var(--radius-small);
+		padding: 6px 12px;
+		background: var(--surface-raised);
+		box-shadow: 0 4px 14px rgb(0 0 0 / 22%);
+		font-size: 13px;
+		pointer-events: none;
+		transform: translate(-16px, -50%);
 	}
-	.drop-end.active {
-		background: var(--surface-canvas);
-		outline: 2px solid var(--accent);
+	.drag-image .group-name {
+		font-weight: 600;
 	}
 	.add-group {
 		margin-top: auto;

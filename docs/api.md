@@ -67,13 +67,19 @@ provider calendar or item is deleted.
 
 ## Task calendar sync
 
-`GET /api/task-sync` returns `{ revision, connections }`. Each connection
+`GET /api/task-sync` returns `{ revision, reconcileMinutes, connections }`.
+`reconcileMinutes` is the interval (1-1440, default 15) between full
+reconciliations with Google while the CalDAV calendar is unchanged. Each connection
 includes its ID, paired calendar IDs, last successful sync, health error, and
-issue summaries (`{ id, type, taskIds }` where `type` is `undated` or
-`unsupported`). It never returns provider credentials.
+issue summaries (`{ id, type, taskIds, details }` where `type` is `undated` or
+`unsupported` and each `details` entry is `{ taskId, title, reason }` naming the
+task UID, or the resource URL when it could not be read, its summary when
+known, and why it was skipped). It never returns provider credentials.
 
 `POST /api/task-sync` requires the configured same-origin `Origin` and a JSON
-body containing the current `revision`. Supported actions:
+body containing the current `revision`. Supported actions (`run` always
+performs a full reconciliation; `configure` with `reconcileMinutes` sets the
+interval):
 
 - `{ "action": "create", "revision": "...", "taskCalendarId": "...",
 "googleCalendarId": "..." }` creates an exclusive CalDAV task calendar to
@@ -82,7 +88,9 @@ body containing the current `revision`. Supported actions:
 "confirmed": true }` removes the connection and keeps tasks and mirrored
   Google events.
 - `{ "action": "run", "revision": "...", "connectionId": "..." }` runs a
-  sync immediately.
+  full sync immediately.
+- `{ "action": "configure", "revision": "...", "reconcileMinutes": 15 }` sets
+  the full reconciliation interval in whole minutes (1-1440).
 
 Successful POST responses return the latest revision and safe connection
 summaries. Stale configuration returns 409; invalid input returns 400.

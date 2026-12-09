@@ -129,6 +129,20 @@ function grouped(): CalendarPresentation {
 		});
 	return state;
 }
+/**
+ * Waits for the web font and any FLIP animation (rows and groups slide after
+ * moves) before measuring sidebar geometry.
+ */
+async function settleSidebar(page: Page) {
+	await page.locator('.calendar-list').evaluate(async (element) => {
+		await document.fonts.ready;
+		await Promise.all(
+			element
+				.getAnimations({ subtree: true })
+				.map((animation) => animation.finished.catch(() => undefined))
+		);
+	});
+}
 async function openOptions(page: Page, name: string) {
 	const options = page.getByRole('button', {
 		name: `Options for ${name}`,
@@ -460,6 +474,10 @@ test('pointer moves calendars across connections into collapsed groups and back 
 	await expect
 		.poll(() => state.presentation.groups.map((entry) => entry.id))
 		.toEqual(['other', 'work']);
+	// Wait for the commit's announcement so it cannot overwrite the cancel one.
+	await expect(page.getByText('Other moved.', { exact: true })).toHaveText(
+		'Other moved.'
+	);
 	await move.focus();
 	await move.press('Space');
 	await move.press('End');
@@ -488,6 +506,7 @@ test('empty ungrouped placement adds no gap and row drags preserve group collaps
 	await page.goto('/');
 	const first = page.locator('.group-header').first();
 	await expect(first).toContainText('Together');
+	await settleSidebar(page);
 	const list = (await page.locator('.calendar-list').boundingBox())!;
 	expect((await first.boundingBox())!.y).toBe(list.y);
 	expect(
@@ -512,6 +531,7 @@ test('empty ungrouped placement adds no gap and row drags preserve group collaps
 		'Other',
 		'Together'
 	]);
+	await settleSidebar(page);
 	await expect(
 		page.getByRole('button', { name: 'Move Personal', exact: true })
 	).toBeEnabled();
@@ -532,6 +552,99 @@ test('empty ungrouped placement adds no gap and row drags preserve group collaps
 	await expect(
 		page.getByRole('button', { name: 'Personal visibility', exact: true })
 	).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('leaves no gap between groups and shows a drag copy with an insertion line', async ({
+	page
+}) => {
+	let initial = mutatePresentation(grouped(), {
+		type: 'create-group',
+		id: 'other',
+		name: 'Other'
+	});
+	initial = mutatePresentation(initial, {
+		type: 'move-calendar',
+		id: c,
+		groupId: 'other',
+		beforeId: null
+	});
+	const state = await setup(page, backend(initial));
+	await page.goto('/');
+	const rowA = page.locator(`[data-entry-id="${a}"]`);
+	const rowB = page.locator(`[data-entry-id="${b}"]`);
+	const otherHeader = page.locator('[data-entry-id="other"]');
+	await expect(otherHeader).toBeVisible();
+	await settleSidebar(page);
+	const bBefore = (await rowB.boundingBox())!;
+	const header = (await otherHeader.boundingBox())!;
+	expect(header.y - (bBefore.y + bBefore.height)).toBeLessThanOrEqual(1);
+
+	// Starting a drag shows a floating copy of the row and moves nothing.
+	const aBefore = (await rowA.boundingBox())!;
+	await page.mouse.move(aBefore.x + 1, aBefore.y + aBefore.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(aBefore.x + 12, aBefore.y + aBefore.height / 2);
+	const dragImage = page.locator('.drag-image');
+	await expect(dragImage).toHaveText('Work');
+	await expect(rowA).toHaveClass(/drag-source/);
+	expect((await otherHeader.boundingBox())!.y).toBe(header.y);
+	expect((await rowB.boundingBox())!.y).toBe(bBefore.y);
+
+	// Hovering the lower half of Events marks the slot below it; rows stay put.
+	await page.mouse.move(bBefore.x + 20, bBefore.y + bBefore.height * 0.75, {
+		steps: 4
+	});
+	await expect(rowB).toHaveClass(/drop-after/);
+	await expect(page.locator('.drop-before')).toHaveCount(0);
+	expect((await rowB.boundingBox())!.y).toBe(bBefore.y);
+	expect((await rowA.boundingBox())!.y).toBe(aBefore.y);
+	const imageBox = (await dragImage.boundingBox())!;
+	expect(
+		Math.abs(
+			imageBox.y + imageBox.height / 2 - (bBefore.y + bBefore.height * 0.75)
+		)
+	).toBeLessThan(2);
+	expect(state.presentation.groups[0].calendarIds[0]).toBe(a);
+
+	// Hovering the upper half of Events marks the slot above it instead.
+	await page.mouse.move(bBefore.x + 20, bBefore.y + bBefore.height * 0.25, {
+		steps: 2
+	});
+	await expect(rowB).toHaveClass(/drop-before/);
+	await expect(rowB).not.toHaveClass(/drop-after/);
+
+	await page.keyboard.press('Escape');
+	await page.mouse.up();
+	await expect(dragImage).toHaveCount(0);
+	await expect(page.locator('.drop-before, .drop-after')).toHaveCount(0);
+	expect((await rowA.boundingBox())!.y).toBe(aBefore.y);
+	expect(state.presentation.groups[0].calendarIds[0]).toBe(a);
+
+	// Dragging a group to the very end draws one line, below the last group.
+	const togetherHeader = page.locator('[data-entry-id="work"]');
+	const headerBox = (await togetherHeader.boundingBox())!;
+	await page.mouse.move(headerBox.x + 10, headerBox.y + headerBox.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(headerBox.x + 20, headerBox.y + headerBox.height / 2, {
+		steps: 2
+	});
+	const otherSection = (await page
+		.locator('[data-group-id="other"]')
+		.first()
+		.boundingBox())!;
+	await page.mouse.move(
+		otherSection.x + 20,
+		otherSection.y + otherSection.height * 0.8,
+		{ steps: 4 }
+	);
+	await expect(page.locator('.drop-after')).toHaveCount(1);
+	await expect(page.locator('section.drop-after')).toHaveAttribute(
+		'data-group-id',
+		'other'
+	);
+	await expect(page.locator('.drop-before')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await page.mouse.up();
 });
 
 test('row actions cannot start drags and dragging a Tasks name does not navigate', async ({

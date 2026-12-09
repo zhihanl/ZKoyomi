@@ -1,5 +1,7 @@
 export { layoutAllDayItems } from './all-day.js';
 export type { AllDayLayout, AllDayLayoutItem } from './all-day.js';
+export { allDaySpan, MULTI_DAY_DATE_THRESHOLD } from './partition.js';
+export type { AllDaySpan } from './partition.js';
 export {
 	assignTimedLanes,
 	expandTimedLanes,

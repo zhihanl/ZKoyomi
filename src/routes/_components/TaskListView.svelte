@@ -530,7 +530,7 @@
 <style>
 	.task-view {
 		min-width: 0;
-		min-height: calc(100vh - 64px);
+		min-height: calc(100dvh - 64px);
 		box-sizing: border-box;
 		padding: 18px 24px 48px;
 		background: var(--surface);
@@ -681,13 +681,10 @@
 		overflow-wrap: anywhere;
 	}
 
-	.task-open:has(> .task-repeat) {
-		padding-right: 10px;
-	}
-
 	.task-repeat {
+		display: flex;
 		flex: 0 0 auto;
-		align-self: flex-start;
+		align-items: center;
 		color: var(--text-muted);
 	}
 

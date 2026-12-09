@@ -1,4 +1,5 @@
 import { Temporal } from 'temporal-polyfill';
+import { allDaySpan } from './partition.js';
 import type { CalendarItem, PlainDate } from '../types.js';
 
 export interface AllDayLayoutItem {
@@ -40,11 +41,16 @@ function dayIndex(date: PlainDate, visibleStart: PlainDate): number {
 	return visibleStart.until(date, { largestUnit: 'day' }).days;
 }
 
+/**
+ * Without a display time zone only all-day items are laid out; with one, timed
+ * items spanning enough dates join the row through `allDaySpan`.
+ */
 export function layoutAllDayItems(
 	items: readonly CalendarItem[],
 	visibleStart: PlainDate,
 	visibleEnd: PlainDate,
-	rowCap = 3
+	rowCap = 3,
+	displayTimeZone?: string
 ): AllDayLayout {
 	if (Temporal.PlainDate.compare(visibleStart, visibleEnd) >= 0) {
 		throw new RangeError('Visible all-day range must have a positive length');
@@ -56,23 +62,27 @@ export function layoutAllDayItems(
 	const dayCount = dayIndex(visibleEnd, visibleStart);
 	const clipped: ClippedItem[] = [];
 	for (const item of items) {
-		if (!item.allDay || !isPlainDate(item.start) || !isPlainDate(item.end))
-			continue;
+		const span = displayTimeZone
+			? allDaySpan(item, displayTimeZone)
+			: item.allDay && isPlainDate(item.start) && isPlainDate(item.end)
+				? { start: item.start, end: item.end }
+				: null;
+		if (!span) continue;
 		if (
-			Temporal.PlainDate.compare(item.start, item.end) >= 0 ||
-			Temporal.PlainDate.compare(item.start, visibleEnd) >= 0 ||
-			Temporal.PlainDate.compare(item.end, visibleStart) <= 0
+			Temporal.PlainDate.compare(span.start, span.end) >= 0 ||
+			Temporal.PlainDate.compare(span.start, visibleEnd) >= 0 ||
+			Temporal.PlainDate.compare(span.end, visibleStart) <= 0
 		) {
 			continue;
 		}
 		const start =
-			Temporal.PlainDate.compare(item.start, visibleStart) < 0
+			Temporal.PlainDate.compare(span.start, visibleStart) < 0
 				? visibleStart
-				: item.start;
+				: span.start;
 		const end =
-			Temporal.PlainDate.compare(item.end, visibleEnd) > 0
+			Temporal.PlainDate.compare(span.end, visibleEnd) > 0
 				? visibleEnd
-				: item.end;
+				: span.end;
 		const startDayIndex = dayIndex(start, visibleStart);
 		const endDayIndex = dayIndex(end, visibleStart);
 		clipped.push({
@@ -82,8 +92,8 @@ export function layoutAllDayItems(
 			startDayIndex,
 			endDayIndex,
 			span: endDayIndex - startDayIndex,
-			continuesLeft: Temporal.PlainDate.compare(item.start, visibleStart) < 0,
-			continuesRight: Temporal.PlainDate.compare(item.end, visibleEnd) > 0
+			continuesLeft: Temporal.PlainDate.compare(span.start, visibleStart) < 0,
+			continuesRight: Temporal.PlainDate.compare(span.end, visibleEnd) > 0
 		});
 	}
 

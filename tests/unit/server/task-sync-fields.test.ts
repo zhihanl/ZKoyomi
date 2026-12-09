@@ -35,8 +35,7 @@ describe('task sync mirrored fields', () => {
 	it.each([
 		['NEEDS-ACTION', '⬜'],
 		['IN-PROCESS', '🔄'],
-		['COMPLETED', '✅'],
-		['CANCELLED', '❌']
+		['COMPLETED', '✅']
 	] as const)('prefixes %s tasks with %s', (status, prefix) => {
 		const task = taskComponent(
 			taskData.replace('STATUS:NEEDS-ACTION', `STATUS:${status}`)

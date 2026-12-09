@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { calendar_v3 } from 'googleapis';
 import { providerCache } from '../cache.js';
 import { HttpError } from '../errors.js';
@@ -8,7 +9,7 @@ import {
 	writeGoogleSyncEvent,
 	type GoogleSyncEventFields
 } from '../providers/google.js';
-import { getSources } from '../sources.js';
+import { getSourceGeneration, getSources } from '../sources.js';
 import { googleTaskEventPatch, sameGoogleReminders } from './fields.js';
 import {
 	mirroredEventId,
@@ -18,7 +19,8 @@ import {
 import {
 	taskSyncRepository,
 	updateConnectionState,
-	type SyncConnection
+	type SyncConnection,
+	type SyncIssue
 } from './repository.js';
 import {
 	googleEventSchedule,
@@ -42,12 +44,33 @@ function sourceId(calendarId: string): string {
 	return id;
 }
 
+/**
+ * Resolved calendar identities per connection and source configuration, so
+ * the Google calendar list is fetched once per configuration, not every run.
+ */
+const identityCache = new Map<
+	string,
+	{
+		generation: number;
+		identities: Awaited<ReturnType<typeof resolveSyncSelection>>;
+	}
+>();
+
+async function resolveIdentities(connection: SyncConnection) {
+	const generation = getSourceGeneration();
+	const cached = identityCache.get(connection.id);
+	if (cached && cached.generation === generation) return cached.identities;
+	const identities = await resolveSyncSelection(
+		connection.taskCalendarId,
+		connection.googleCalendarId
+	);
+	identityCache.set(connection.id, { generation, identities });
+	return identities;
+}
+
 async function loadSources(connection: SyncConnection) {
 	const [identities, sources] = await Promise.all([
-		resolveSyncSelection(
-			connection.taskCalendarId,
-			connection.googleCalendarId
-		),
+		resolveIdentities(connection),
 		getSources()
 	]);
 	if (
@@ -138,19 +161,63 @@ function healthError(error: unknown): SyncConnection['state']['lastError'] {
 	return 'unexpected';
 }
 
+/** Last successful full reconciliation per connection, in memory. */
+const reconciliations = new Map<
+	string,
+	{ fingerprint: string; reconciledAt: number }
+>();
+
+function snapshotFingerprint(
+	objects: { url: string; etag?: string; data?: unknown }[]
+): string {
+	const hash = createHash('sha256');
+	for (const object of [...objects].sort((a, b) => a.url.localeCompare(b.url)))
+		hash.update(
+			`${object.url}\u0000${object.etag ?? ''}\u0000${String(object.data ?? '')}\u0000`
+		);
+	return hash.digest('hex');
+}
+
+/** Clears in-memory run state so tests start from a cold server. */
+export function resetTaskSyncRunnerForTests(): void {
+	identityCache.clear();
+	reconciliations.clear();
+}
+
+export interface SyncRunOptions {
+	/** Reconcile against Google even if the CalDAV calendar is unchanged. */
+	full?: boolean;
+}
+
 async function mirrorConnection(
 	connection: SyncConnection,
-	now: number
-): Promise<SyncConnection['state']['issues']> {
+	now: number,
+	options: SyncRunOptions,
+	reconcileMs: number
+): Promise<{ issues: SyncConnection['state']['issues']; skipped: boolean }> {
 	const { taskSource, googleSource } = await loadSources(connection);
-	const [objects, listed] = await Promise.all([
-		fetchCaldavSyncSnapshot(taskSource, connection.taskCalendarId),
-		listGoogleSyncEvents(
-			googleSource,
-			connection.googleCalendarId,
-			connection.taskCalendarIdentity
-		)
-	]);
+	const objects = await fetchCaldavSyncSnapshot(
+		taskSource,
+		connection.taskCalendarId
+	);
+	const fingerprint = snapshotFingerprint(objects);
+	const previous = reconciliations.get(connection.id);
+	if (
+		!options.full &&
+		previous &&
+		previous.fingerprint === fingerprint &&
+		now - previous.reconciledAt < reconcileMs
+	) {
+		// Nothing changed on the CalDAV side: Google was reconciled recently, so
+		// this run costs no Google requests.
+		return { issues: connection.state.issues, skipped: true };
+	}
+	reconciliations.delete(connection.id);
+	const listed = await listGoogleSyncEvents(
+		googleSource,
+		connection.googleCalendarId,
+		connection.taskCalendarIdentity
+	);
 	const owned = ownedEvents(listed, connection.taskCalendarIdentity);
 	const existing = new Map<string, Set<string>>();
 	for (const entry of owned) {
@@ -205,12 +272,47 @@ async function mirrorConnection(
 	} finally {
 		if (changed) providerCache.invalidate();
 	}
-	return plan.issues;
+	reconciliations.set(connection.id, { fingerprint, reconciledAt: now });
+	return { issues: plan.issues, skipped: false };
+}
+
+const ISSUE_LABELS: Record<SyncIssue['type'], string> = {
+	undated: 'Task has no schedule',
+	unsupported: 'Unsupported item or schedule'
+};
+
+/** Logs each unsynced task the first time it appears and when it clears. */
+function logIssueChanges(
+	connection: SyncConnection,
+	issues: SyncIssue[]
+): void {
+	const key = (type: SyncIssue['type'], taskId: string) =>
+		`${type}\u0000${taskId}`;
+	const previous = new Set(
+		connection.state.issues.flatMap((issue) =>
+			issue.details.map((detail) => key(issue.type, detail.taskId))
+		)
+	);
+	const current = new Set<string>();
+	const label = `[Task sync] ${connection.taskCalendarId} → ${connection.googleCalendarId}`;
+	for (const issue of issues) {
+		for (const detail of issue.details) {
+			current.add(key(issue.type, detail.taskId));
+			if (previous.has(key(issue.type, detail.taskId))) continue;
+			console.warn(
+				`${label}: ${ISSUE_LABELS[issue.type]}: ${detail.title ? `"${detail.title}" ` : ''}(${detail.taskId}) — ${detail.reason}`
+			);
+		}
+	}
+	const cleared = [...previous].filter((entry) => !current.has(entry)).length;
+	if (cleared)
+		console.info(`${label}: ${cleared} previously unsynced task(s) now sync`);
 }
 
 export async function syncTaskConnection(
 	connectionId: string,
-	now = Date.now()
+	now = Date.now(),
+	options: SyncRunOptions = {}
 ): Promise<void> {
 	try {
 		const { configuration } = await taskSyncRepository.read();
@@ -218,13 +320,20 @@ export async function syncTaskConnection(
 			(entry) => entry.id === connectionId
 		);
 		if (!connection) throw new HttpError(404, 'Sync connection not found');
-		const issues = await mirrorConnection(connection, now);
+		const { issues, skipped } = await mirrorConnection(
+			connection,
+			now,
+			options,
+			configuration.reconcileMinutes * 60_000
+		);
+		if (!skipped) logIssueChanges(connection, issues);
 		await updateConnectionState(taskSyncRepository, connectionId, () => ({
 			lastSuccessfulSync: new Date(now).toISOString(),
 			lastError: null,
 			issues
 		}));
 	} catch (error) {
+		reconciliations.delete(connectionId);
 		try {
 			await updateConnectionState(
 				taskSyncRepository,

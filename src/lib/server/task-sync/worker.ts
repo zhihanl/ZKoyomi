@@ -1,16 +1,19 @@
 import { taskSyncRepository } from './repository.js';
-import { syncTaskConnection } from './sync-connection.js';
+import { syncTaskConnection, type SyncRunOptions } from './sync-connection.js';
 
 const running = new Map<string, Promise<void>>();
 const paused = new Map<string, number>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let startup: ReturnType<typeof setTimeout> | null = null;
 
-export function runTaskSync(connectionId: string): Promise<void> {
+export function runTaskSync(
+	connectionId: string,
+	options: SyncRunOptions = {}
+): Promise<void> {
 	const active = running.get(connectionId);
 	if (active) return active;
 	if (paused.has(connectionId)) return Promise.resolve();
-	const operation = syncTaskConnection(connectionId);
+	const operation = syncTaskConnection(connectionId, Date.now(), options);
 	running.set(connectionId, operation);
 	const clear = () => {
 		if (running.get(connectionId) === operation) running.delete(connectionId);

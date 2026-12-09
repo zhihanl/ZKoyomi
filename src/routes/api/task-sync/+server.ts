@@ -20,25 +20,30 @@ function safeConfiguration(
 			googleCalendarId,
 			lastSuccessfulSync: state.lastSuccessfulSync,
 			lastError: state.lastError,
-			issues: state.issues.map(({ id: issueId, type, taskIds }) => ({
+			issues: state.issues.map(({ id: issueId, type, taskIds, details }) => ({
 				id: issueId,
 				type,
-				taskIds
+				taskIds,
+				details
 			}))
 		})
 	);
 }
 
+function payload(current: Awaited<ReturnType<typeof taskSyncRepository.read>>) {
+	return {
+		revision: current.revision,
+		reconcileMinutes: current.configuration.reconcileMinutes,
+		connections: safeConfiguration(current.configuration)
+	};
+}
+
 export const GET: RequestHandler = async () => {
 	try {
 		const current = await taskSyncRepository.read();
-		return Response.json(
-			{
-				revision: current.revision,
-				connections: safeConfiguration(current.configuration)
-			},
-			{ headers: { 'Cache-Control': 'no-store' } }
-		);
+		return Response.json(payload(current), {
+			headers: { 'Cache-Control': 'no-store' }
+		});
 	} catch (error) {
 		return errorResponse(error);
 	}
@@ -72,13 +77,9 @@ export const POST: RequestHandler = async ({ request }) => {
 					`[Task sync] Connection ${created.id} initial sync failed; see health state in Settings`
 				);
 			});
-			return Response.json(
-				{
-					revision: saved.revision,
-					connections: safeConfiguration(saved.configuration)
-				},
-				{ headers: { 'Cache-Control': 'no-store' } }
-			);
+			return Response.json(payload(saved), {
+				headers: { 'Cache-Control': 'no-store' }
+			});
 		}
 		if (value.action === 'remove') {
 			if (value.confirmed !== true || typeof value.connectionId !== 'string')
@@ -87,26 +88,28 @@ export const POST: RequestHandler = async ({ request }) => {
 				value.revision,
 				value.connectionId
 			);
-			return Response.json(
-				{
-					revision: saved.revision,
-					connections: safeConfiguration(saved.configuration)
-				},
-				{ headers: { 'Cache-Control': 'no-store' } }
-			);
+			return Response.json(payload(saved), {
+				headers: { 'Cache-Control': 'no-store' }
+			});
 		}
 		if (value.action === 'run') {
 			if (typeof value.connectionId !== 'string')
 				throw new HttpError(400, 'Sync connection ID is required');
-			await runTaskSync(value.connectionId);
+			// A manual run always reconciles against Google.
+			await runTaskSync(value.connectionId, { full: true });
 			const current = await taskSyncRepository.read();
-			return Response.json(
-				{
-					revision: current.revision,
-					connections: safeConfiguration(current.configuration)
-				},
-				{ headers: { 'Cache-Control': 'no-store' } }
+			return Response.json(payload(current), {
+				headers: { 'Cache-Control': 'no-store' }
+			});
+		}
+		if (value.action === 'configure') {
+			const saved = await connections.configure(
+				value.revision,
+				value.reconcileMinutes
 			);
+			return Response.json(payload(saved), {
+				headers: { 'Cache-Control': 'no-store' }
+			});
 		}
 		throw new HttpError(400, 'Task sync operation is not supported');
 	} catch (error) {

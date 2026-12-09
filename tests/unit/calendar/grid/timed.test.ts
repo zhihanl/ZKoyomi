@@ -76,8 +76,13 @@ describe('timed item splitting', () => {
 		]);
 	});
 
-	it('splits a multi-day item into one segment per visible day', () => {
+	it('leaves multi-day items touching three or more dates to the all-day row', () => {
 		const item = event('multi-day', '2026-12-07T09:30', '2026-12-10T10:15');
+		expect(splitTimedItems([item], days, zone)).toEqual([]);
+	});
+
+	it('fills the whole second day of an item ending at midnight on the third', () => {
+		const item = event('two-dates', '2026-12-07T09:30', '2026-12-09T00:00');
 		const result = splitTimedItems([item], days, zone);
 
 		expect(
@@ -88,9 +93,7 @@ describe('timed item splitting', () => {
 			])
 		).toEqual([
 			[0, 570, 1440],
-			[1, 0, 1440],
-			[2, 0, 1440],
-			[3, 0, 615]
+			[1, 0, 1440]
 		]);
 	});
 });

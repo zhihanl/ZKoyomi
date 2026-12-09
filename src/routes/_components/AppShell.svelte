@@ -68,6 +68,7 @@
 		type QuickAddRequest
 	} from '#lib/calendar/tasks/context.js';
 	import {
+		allDaySpan,
 		layoutAllDayItems,
 		layoutTimedItems
 	} from '#lib/calendar/grid/index.js';
@@ -81,6 +82,9 @@
 	} from '#lib/calendar/interaction/pointer.js';
 	import {
 		applyZoomBatch,
+		clampZoom,
+		zoomLimits,
+		MAX_PX_PER_MIN,
 		type ZoomInput
 	} from '#lib/calendar/interaction/zoom.js';
 	import {
@@ -421,10 +425,11 @@
 	);
 	const allDayLayout = $derived(
 		layoutAllDayItems(
-			visibleItems.filter((item) => item.allDay),
+			visibleItems,
 			visibleRange.start.toPlainDate(),
 			visibleRange.end.toPlainDate(),
-			3
+			3,
+			displayZone
 		)
 	);
 	const visibleAllDayBars = $derived(
@@ -1099,6 +1104,7 @@
 		editorReminders = [];
 		editorParticipants = [];
 		editorCalendarId = writableCalendarId();
+		applyRememberedDraftKind();
 		applyDraftReminderDefault();
 		if (allDay) {
 			editorStart = date.toString();
@@ -1156,6 +1162,7 @@
 		}
 		editorCalendarId = compatible.id;
 		editorError = null;
+		if (!selectedItem) rememberDraftKind(kind);
 		applyDraftReminderDefault(previousDefault);
 		updateEditorPreview();
 	}
@@ -1242,23 +1249,45 @@
 		);
 	}
 
-	function draftAllDayGeometry() {
-		if (!editorOpen || !editorPreview?.allDay || !draftGhostVisible())
-			return null;
+	/** Dates the editor draft occupies in the all-day row, if any. */
+	function draftSpan(): { start: PlainDate; end: PlainDate } | null {
+		if (!editorPreview) return null;
 		try {
-			const visibleStart = visibleRange.start.toPlainDate();
-			const start = Temporal.PlainDate.from(editorPreview.start);
-			const end = Temporal.PlainDate.from(editorPreview.end);
-			const startDayIndex = Math.max(0, start.since(visibleStart).days);
-			const endDayIndex = Math.min(
-				dayDates.length,
-				end.since(visibleStart).days
+			if (editorPreview.allDay) {
+				return {
+					start: Temporal.PlainDate.from(editorPreview.start),
+					end: Temporal.PlainDate.from(editorPreview.end)
+				};
+			}
+			return allDaySpan(
+				{
+					allDay: false,
+					start: Temporal.PlainDateTime.from(editorPreview.start)
+						.toZonedDateTime(editorTimeZone)
+						.withTimeZone(displayZone),
+					end: Temporal.PlainDateTime.from(editorPreview.end)
+						.toZonedDateTime(editorTimeZone)
+						.withTimeZone(displayZone)
+				},
+				displayZone
 			);
-			if (startDayIndex >= endDayIndex) return null;
-			return { startDayIndex, endDayIndex };
 		} catch {
 			return null;
 		}
+	}
+
+	function draftAllDayGeometry() {
+		if (!editorOpen || !draftGhostVisible()) return null;
+		const span = draftSpan();
+		if (!span) return null;
+		const visibleStart = visibleRange.start.toPlainDate();
+		const startDayIndex = Math.max(0, span.start.since(visibleStart).days);
+		const endDayIndex = Math.min(
+			dayDates.length,
+			span.end.since(visibleStart).days
+		);
+		if (startDayIndex >= endDayIndex) return null;
+		return { startDayIndex, endDayIndex };
 	}
 
 	function draftTimedGeometry(date: PlainDate) {
@@ -1266,7 +1295,8 @@
 			!editorOpen ||
 			!editorPreview ||
 			editorPreview.allDay ||
-			!draftGhostVisible()
+			!draftGhostVisible() ||
+			draftSpan()
 		)
 			return null;
 		try {
@@ -1322,6 +1352,34 @@
 				preferences.defaultEventCalendarId
 			)?.id ?? ''
 		);
+	}
+
+	const DRAFT_KIND_KEY = 'zkoyomi.draftKind';
+
+	function rememberDraftKind(kind: 'event' | 'task'): void {
+		try {
+			localStorage.setItem(DRAFT_KIND_KEY, kind);
+		} catch {
+			// Remembering the draft type is best effort.
+		}
+	}
+
+	/** Starts a new draft as a task when that was the last choice and a task list can take it. */
+	function applyRememberedDraftKind(): void {
+		let remembered: string | null;
+		try {
+			remembered = localStorage.getItem(DRAFT_KIND_KEY);
+		} catch {
+			return;
+		}
+		if (remembered !== 'task') return;
+		const destination = resolveDefaultTaskCalendar(
+			calendars,
+			preferences.defaultTaskCalendarId ?? editorCalendarId
+		);
+		if (!destination) return;
+		editorKind = 'task';
+		editorCalendarId = destination.id;
 	}
 
 	function changeEditorAllDay(allDay: boolean): void {
@@ -1641,6 +1699,7 @@
 						: {})
 				});
 				taskStore.upsertLocal(created);
+				rememberDraftKind(editorKind);
 				if (isRecurring(created)) await refreshRecurringViews();
 				if (created.task && editorCompleted)
 					await updateItem(created, {
@@ -1671,8 +1730,38 @@
 		return item;
 	}
 
+	/** True for all-day items and timed items long enough to live in the all-day row. */
+	function inAllDayRow(item: Pick<CalendarItem, 'allDay' | 'start' | 'end'>) {
+		return allDaySpan(item, displayZone) !== null;
+	}
+
+	function multiDayBarLabel(item: CalendarItem): {
+		start: string | null;
+		end: string | null;
+		range: string | null;
+	} {
+		if (
+			item.allDay ||
+			!(item.start instanceof Temporal.ZonedDateTime) ||
+			!(item.end instanceof Temporal.ZonedDateTime)
+		) {
+			return { start: null, end: null, range: null };
+		}
+		return {
+			start: formatClockTime(item.start, displayZone, preferences.timeFormat),
+			end: formatClockTime(item.end, displayZone, preferences.timeFormat),
+			range: formatTimedRange(
+				item.start,
+				item.end,
+				displayZone,
+				preferences.timeFormat
+			)
+		};
+	}
+
 	function timedItemLabel(item: CalendarItem): {
 		title: string;
+		start: string;
 		range: string;
 		label: string;
 	} {
@@ -1691,6 +1780,7 @@
 		);
 		return {
 			title,
+			start: formatClockTime(item.start, displayZone, preferences.timeFormat),
 			range,
 			label: `${title}, ${range}${isRecurring(item) ? ', Repeats' : ''}`
 		};
@@ -1708,7 +1798,8 @@
 	}
 
 	function timedPreviewForDay(date: PlainDate) {
-		if (!pointerPreview || pointerPreview.allDay) return null;
+		if (!pointerPreview || pointerPreview.allDay || pointerPreviewSpan())
+			return null;
 		const start = Temporal.ZonedDateTime.from(
 			pointerPreview.start
 		).withTimeZone(displayZone);
@@ -1724,13 +1815,58 @@
 		return { top, height: Math.max(snapMinutes, endMinute - top) };
 	}
 
+	/** The existing item behind a pointer preview, if the drag moves one. */
+	function pointerPreviewItem(): CalendarItem | null {
+		if (!pointerPreview?.itemId) return null;
+		return (
+			itemState.items.find((item) => item.id === pointerPreview?.itemId) ?? null
+		);
+	}
+
+	/** Clock-time text for a timed pointer preview, formatted like a real block. */
+	function pointerPreviewTimes(): {
+		start: string;
+		end: string;
+		range: string;
+	} | null {
+		if (!pointerPreview || pointerPreview.allDay) return null;
+		const start = Temporal.ZonedDateTime.from(pointerPreview.start);
+		const end = Temporal.ZonedDateTime.from(pointerPreview.end);
+		return {
+			start: formatClockTime(start, displayZone, preferences.timeFormat),
+			end: formatClockTime(end, displayZone, preferences.timeFormat),
+			range: formatTimedRange(start, end, displayZone, preferences.timeFormat)
+		};
+	}
+
+	/** Dates a pointer preview occupies in the all-day row, if any. */
+	function pointerPreviewSpan(): { start: PlainDate; end: PlainDate } | null {
+		if (!pointerPreview) return null;
+		if (pointerPreview.allDay) {
+			return {
+				start: Temporal.PlainDate.from(pointerPreview.start),
+				end: Temporal.PlainDate.from(pointerPreview.end)
+			};
+		}
+		return allDaySpan(
+			{
+				allDay: false,
+				start: Temporal.ZonedDateTime.from(pointerPreview.start),
+				end: Temporal.ZonedDateTime.from(pointerPreview.end)
+			},
+			displayZone
+		);
+	}
+
 	function allDayPreviewGeometry() {
-		if (!pointerPreview?.allDay) return null;
+		const span = pointerPreviewSpan();
+		if (!span) return null;
 		const visibleStart = visibleRange.start.toPlainDate();
-		const start = Temporal.PlainDate.from(pointerPreview.start);
-		const end = Temporal.PlainDate.from(pointerPreview.end);
-		const startDayIndex = Math.max(0, start.since(visibleStart).days);
-		const endDayIndex = Math.min(dayDates.length, end.since(visibleStart).days);
+		const startDayIndex = Math.max(0, span.start.since(visibleStart).days);
+		const endDayIndex = Math.min(
+			dayDates.length,
+			span.end.since(visibleStart).days
+		);
 		if (startDayIndex >= endDayIndex) return null;
 		return { startDayIndex, endDayIndex };
 	}
@@ -1849,7 +1985,10 @@
 
 	function nextFreeSlot(date: PlainDate): number {
 		const candidates = visibleItems
-			.filter((item) => !item.allDay && isTimedItemOnDate(item, date))
+			.filter(
+				(item) =>
+					!item.allDay && !inAllDayRow(item) && isTimedItemOnDate(item, date)
+			)
 			.map((item) => {
 				const start = toDisplayZone(item.start as ZonedDateTime, displayZone);
 				const end = toDisplayZone(item.end as ZonedDateTime, displayZone);
@@ -2085,20 +2224,34 @@
 			const next = applyZoomBatch(
 				{ pxPerMin, scrollTop: scrollElement.scrollTop },
 				inputs,
-				{ min: 0.5, max: 4 }
+				zoomLimits(scrollElement.clientHeight)
 			);
 			pxPerMin = next.pxPerMin;
 			gridRoot.style.setProperty('--px-per-min', String(next.pxPerMin));
 			scrollElement.scrollTop = next.scrollTop;
-			try {
-				localStorage.setItem('zkoyomi.pxPerMin', String(next.pxPerMin));
-			} catch (error) {
-				itemState.notice =
-					error instanceof Error
-						? error.message
-						: 'Could not save calendar zoom';
-			}
+			persistZoom(next.pxPerMin);
 		});
+	}
+
+	function persistZoom(value: number): void {
+		try {
+			localStorage.setItem('zkoyomi.pxPerMin', String(value));
+		} catch (error) {
+			itemState.notice =
+				error instanceof Error ? error.message : 'Could not save calendar zoom';
+		}
+	}
+
+	/** Raises the zoom when the grid's visible height outgrows the full day. */
+	function enforceZoomFit(): void {
+		if (!scrollElement || !gridRoot || scrollElement.clientHeight === 0) return;
+		const next = clampZoom(pxPerMin, zoomLimits(scrollElement.clientHeight));
+		if (next === pxPerMin) return;
+		const topMinute = scrollElement.scrollTop / pxPerMin;
+		pxPerMin = next;
+		gridRoot.style.setProperty('--px-per-min', String(next));
+		scrollElement.scrollTop = topMinute * next;
+		persistZoom(next);
 	}
 
 	function createAtPointer(date: PlainDate, event: MouseEvent): void {
@@ -2232,7 +2385,7 @@
 		if (!item) return { kind: 'empty' };
 		const bounds = itemElement.getBoundingClientRect();
 		const edgeDistance = 7;
-		if (item.allDay) {
+		if (inAllDayRow(item)) {
 			if (bounds.right - event.clientX <= edgeDistance) {
 				return { kind: 'edge', itemId, editable: !item.readOnly, edge: 'end' };
 			}
@@ -2318,6 +2471,7 @@
 
 		if (gesture.target.kind === 'empty') return null;
 		const original = itemById(gesture.target.itemId);
+		const originalInAllDayRow = inAllDayRow(original);
 		if (gesture.operation === 'resize') {
 			if (original.allDay) {
 				const originalStart = original.start as PlainDate;
@@ -2339,6 +2493,29 @@
 			}
 			const start = toDisplayZone(original.start as ZonedDateTime, displayZone);
 			const end = toDisplayZone(original.end as ZonedDateTime, displayZone);
+			if (originalInAllDayRow) {
+				// Multi-day bars resize by whole days, keeping the end clock time.
+				const earliestEnd = start.toPlainDate().add({ days: 1 });
+				const targetDate = visibleRange.start
+					.toPlainDate()
+					.add({ days: to.dayIndex });
+				const endDate =
+					Temporal.PlainDate.compare(targetDate, earliestEnd) < 0
+						? earliestEnd
+						: targetDate;
+				return {
+					itemId: original.id,
+					allDay: false,
+					start: start.toString(),
+					end: endDate
+						.toPlainDateTime(end.toPlainTime())
+						.toZonedDateTime(displayZone)
+						.toString(),
+					dayIndex: to.dayIndex,
+					title: original.title,
+					calendarId: original.calendarId
+				};
+			}
 			const target = instantOnGrid(to.dayIndex, to.minute);
 			const minimumEnd = start.add({ minutes: snapMinutes });
 			const nextStart =
@@ -2370,6 +2547,29 @@
 
 		if (to.allDay) {
 			const start = visibleRange.start.toPlainDate().add({ days: to.dayIndex });
+			if (originalInAllDayRow && !original.allDay) {
+				// Multi-day bars move by whole days, keeping their clock times.
+				const originalStart = toDisplayZone(
+					original.start as ZonedDateTime,
+					displayZone
+				);
+				const originalEnd = toDisplayZone(
+					original.end as ZonedDateTime,
+					displayZone
+				);
+				const deltaDays = originalStart.toPlainDate().until(start, {
+					largestUnit: 'day'
+				}).days;
+				return {
+					itemId: original.id,
+					allDay: false,
+					start: originalStart.add({ days: deltaDays }).toString(),
+					end: originalEnd.add({ days: deltaDays }).toString(),
+					dayIndex: to.dayIndex,
+					title: original.title,
+					calendarId: original.calendarId
+				};
+			}
 			const daySpan = original.allDay
 				? (original.end as PlainDate).since(original.start as PlainDate).days
 				: 1;
@@ -2383,7 +2583,7 @@
 				calendarId: original.calendarId
 			};
 		}
-		if (original.allDay) {
+		if (originalInAllDayRow) {
 			const start = instantOnGrid(to.dayIndex, to.minute);
 			return {
 				itemId: original.id,
@@ -2600,6 +2800,7 @@
 		editorCompleted = false;
 		editorAllDay = values.allDay;
 		editorNoDate = false;
+		applyRememberedDraftKind();
 		applyDraftReminderDefault();
 		editorStart = values.allDay
 			? values.start
@@ -2843,7 +3044,11 @@
 		}
 		try {
 			const storedZoom = Number(localStorage.getItem('zkoyomi.pxPerMin'));
-			if (Number.isFinite(storedZoom) && storedZoom >= 0.5 && storedZoom <= 4) {
+			if (
+				Number.isFinite(storedZoom) &&
+				storedZoom > 0 &&
+				storedZoom <= MAX_PX_PER_MIN
+			) {
 				pxPerMin = storedZoom;
 			}
 		} catch (error) {
@@ -2852,6 +3057,8 @@
 					? error.message
 					: 'Could not restore calendar zoom';
 		}
+		const zoomFitObserver = new ResizeObserver(enforceZoomFit);
+		zoomFitObserver.observe(scrollElement);
 		const minuteTimer = window.setInterval(() => {
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
 		}, 60_000);
@@ -2880,6 +3087,7 @@
 		return () => {
 			window.clearInterval(minuteTimer);
 			window.clearInterval(pollTimer);
+			zoomFitObserver.disconnect();
 			if (zoomFrame !== null) cancelAnimationFrame(zoomFrame);
 			stopEdgeAutoScroll();
 			window.removeEventListener('focus', refreshOnFocus);
@@ -2955,6 +3163,19 @@
 			aria-label={`Complete ${item.title}`}
 			onclick={(event) => event.stopPropagation()}
 			onchange={(event) => void toggleTaskCompletion(item, event)}
+		/>
+	{/if}
+{/snippet}
+
+<!-- Visual-only copy of a task's checkbox for drag previews. -->
+{#snippet ghostCheck(item: CalendarItem | null)}
+	{#if item?.kind === 'task' && !item.readOnly}
+		<input
+			class="task-check"
+			type="checkbox"
+			tabindex="-1"
+			aria-hidden="true"
+			checked={item.task?.status === 'COMPLETED'}
 		/>
 	{/if}
 {/snippet}
@@ -3096,6 +3317,8 @@
 				{/each}
 				{#each visibleAllDayBars as bar (`${bar.itemId}:${bar.startDayIndex}`)}
 					{@const item = itemById(bar.itemId)}
+					{@const times = multiDayBarLabel(item)}
+					{@const barTitle = `${item.title || '(No title)'}${times.range ? `, ${times.range}` : ''}${isRecurring(item) ? ', Repeats' : ''}`}
 					<button
 						class="item-chip all-day-bar"
 						data-item-id={bar.itemId}
@@ -3105,10 +3328,10 @@
 						class:dragging={pointerPreview?.itemId === item.id}
 						style={`--calendar-color:${calendarColor(item.calendarId)}; grid-column:${bar.startDayIndex + 2} / ${bar.endDayIndex + 2}; grid-row:${bar.row + 1};`}
 						onclick={(event) => openItem(item, event)}
-						title={`${item.title}${isRecurring(item) ? ', Repeats' : ''}`}
+						title={barTitle}
 						aria-label={[
 							bar.continuesLeft && 'Continues before visible range',
-							`${item.title || '(No title)'}${isRecurring(item) ? ', Repeats' : ''}`,
+							barTitle,
 							bar.continuesRight && 'Continues after visible range'
 						]
 							.filter(Boolean)
@@ -3120,7 +3343,17 @@
 								‹
 							</span>{/if}
 						{@render taskCheck(item)}
+						{#if times.start && !bar.continuesLeft}<span
+								class="bar-time bar-time-start"
+							>
+								{times.start}
+							</span>{/if}
 						<span class="chip-title">{item.title || '(No title)'}</span>
+						{#if times.end && !bar.continuesRight}<span
+								class="bar-time bar-time-end"
+							>
+								{times.end}
+							</span>{/if}
 						{#if isRecurring(item)}<span
 								class="repeat-indicator"
 								aria-label="Repeats"
@@ -3135,12 +3368,30 @@
 							</span>{/if}
 					</button>
 				{/each}
-				{#if previewBar}
+				{#if previewBar && pointerPreview}
+					{@const ghostItem = pointerPreviewItem()}
+					{@const ghostTimes = pointerPreviewTimes()}
 					<div
-						class="all-day-ghost"
-						style={`grid-column:${previewBar.startDayIndex + 2} / ${previewBar.endDayIndex + 2}; grid-row:1`}
+						class="item-chip all-day-bar all-day-ghost"
+						class:completed={ghostItem?.task?.status === 'COMPLETED'}
+						style={`--calendar-color:${calendarColor(pointerPreview.calendarId)}; grid-column:${previewBar.startDayIndex + 2} / ${previewBar.endDayIndex + 2}; grid-row:1`}
 					>
-						{pointerPreview?.title || 'New entry'}
+						{@render ghostCheck(ghostItem)}
+						{#if ghostTimes}<span class="bar-time bar-time-start">
+								{ghostTimes.start}
+							</span>{/if}
+						<span class="chip-title">
+							{pointerPreview.title || 'New entry'}
+						</span>
+						{#if ghostTimes}<span class="bar-time bar-time-end">
+								{ghostTimes.end}
+							</span>{/if}
+						{#if ghostItem && isRecurring(ghostItem)}<span
+								class="repeat-indicator"
+								aria-hidden="true"
+							>
+								<RepeatIcon />
+							</span>{/if}
 					</div>
 				{/if}
 				{#if editorPreviewBar}
@@ -3278,7 +3529,11 @@
 									>
 										{@render taskCheck(block.item)}
 										<span class="timed-item-content">
-											<span class="timed-title">{label.title}</span>
+											<span class="timed-title">
+												{label.title}<span class="start-suffix">
+													, {label.start}
+												</span>
+											</span>
 											<span class="time-range">{label.range}</span>
 										</span>
 										{#if isRecurring(block.item)}<span
@@ -3290,12 +3545,34 @@
 											</span>{/if}
 									</button>
 								{/each}
-								{#if timePreview}
+								{#if timePreview && pointerPreview}
+									{@const ghostItem = pointerPreviewItem()}
+									{@const ghostTimes = pointerPreviewTimes()}
 									<div
-										class="timed-ghost"
-										style={`--top-min:${timePreview.top}; --height-min:${timePreview.height};`}
+										class="timed-item timed-ghost"
+										class:completed={ghostItem?.task?.status === 'COMPLETED'}
+										style={`--calendar-color:${calendarColor(pointerPreview.calendarId)}; --top-min:${timePreview.top}; --height-min:${timePreview.height}; --left-frac:0; --width-frac:1;`}
 									>
-										{pointerPreview?.title || 'New entry'}
+										{@render ghostCheck(ghostItem)}
+										<span class="timed-item-content">
+											<span class="timed-title">
+												{pointerPreview.title ||
+													'New entry'}{#if ghostTimes}<span
+														class="start-suffix"
+													>
+														, {ghostTimes.start}
+													</span>{/if}
+											</span>
+											{#if ghostTimes}<span class="time-range">
+													{ghostTimes.range}
+												</span>{/if}
+										</span>
+										{#if ghostItem && isRecurring(ghostItem)}<span
+												class="repeat-indicator"
+												aria-hidden="true"
+											>
+												<RepeatIcon />
+											</span>{/if}
 									</div>
 								{/if}
 								{#if editorTimePreview}
@@ -3434,14 +3711,21 @@
 		--sidebar-width: 220px;
 		--px-per-min: 1;
 		display: grid;
+		height: 100vh;
+		height: 100dvh;
 		grid-template-columns: minmax(0, 1fr);
-		min-height: 100vh;
+		overflow: hidden;
 		color: var(--text);
 		background: var(--surface-canvas);
 	}
 
 	.calendar-app.sidebar-open {
 		grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+	}
+
+	.sidebar-shell {
+		min-height: 0;
+		overflow-y: auto;
 	}
 
 	.sidebar-shell[hidden] {
@@ -3454,8 +3738,11 @@
 	}
 
 	.workspace {
+		display: flex;
 		min-width: 0;
-		min-height: 100vh;
+		min-height: 0;
+		flex-direction: column;
+		overflow-y: auto;
 	}
 
 	.calendar-panel {
@@ -3464,9 +3751,17 @@
 		--axis-zone-tracks: repeat(var(--axis-zone-count), minmax(0, 1fr));
 		--axis-width: calc(var(--axis-zone-count) * var(--axis-zone-width));
 		position: relative;
+		display: flex;
 		min-width: 0;
+		min-height: 0;
+		flex: 1;
+		flex-direction: column;
 		overflow: hidden;
 		background: var(--surface);
+	}
+
+	.calendar-panel[hidden] {
+		display: none;
 	}
 
 	.day-heading-grid,
@@ -3525,7 +3820,7 @@
 
 	.all-day-grid {
 		position: relative;
-		grid-template-rows: repeat(var(--row-count), minmax(30px, auto));
+		grid-template-rows: repeat(var(--row-count), minmax(28px, auto));
 		border-bottom: 1px solid var(--border-strong);
 		background: var(--surface);
 	}
@@ -3554,8 +3849,8 @@
 		overflow: hidden;
 		border: 0;
 		border-left: 3px solid var(--calendar-color);
-		border-radius: 6px;
-		margin: 2px;
+		border-radius: 3px;
+		margin: 0 0 2px 2px;
 		padding: 3px 5px;
 		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
 		font-size: 11px;
@@ -3569,6 +3864,16 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.bar-time {
+		flex: 0 0 auto;
+		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.bar-time-end {
+		margin-left: auto;
 	}
 
 	.all-day-bar {
@@ -3614,40 +3919,39 @@
 	}
 
 	.all-day-ghost,
-	.timed-ghost {
+	.timed-ghost,
+	.item-chip.all-day-ghost,
+	.timed-item.timed-ghost {
 		z-index: 4;
-		overflow: hidden;
-		border: 1px dashed var(--accent);
-		border-radius: 6px;
-		padding: 4px;
-		background: color-mix(in srgb, var(--accent) 18%, var(--surface));
-		color: var(--text);
-		font-size: 11px;
 		pointer-events: none;
 	}
 
+	/* Unsaved editor drafts keep a dashed outline; drag previews look like the real block. */
 	.draft-ghost {
 		display: flex;
 		gap: 6px;
-		border-color: var(--calendar-color);
+		overflow: hidden;
+		border: 1px dashed var(--calendar-color);
+		border-radius: 3px;
+		padding: 4px;
 		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
 		color: var(--text);
+		font-size: 11px;
 	}
 
-	.all-day-ghost {
+	.all-day-ghost.draft-ghost {
 		position: relative;
 		align-self: center;
 		height: 22px;
-		margin: 2px;
+		margin: 0 0 2px 2px;
 	}
 
-	.timed-ghost {
+	.timed-ghost.draft-ghost {
 		position: absolute;
 		top: calc(var(--top-min) * 1px * var(--px-per-min));
-		left: 3px;
-		width: calc(100% - 6px);
+		left: 2px;
+		width: calc(100% - 2px);
 		height: calc(var(--height-min) * 1px * var(--px-per-min));
-		pointer-events: none;
 	}
 
 	.dragging {
@@ -3691,8 +3995,8 @@
 	}
 
 	.time-scroll {
-		height: calc(100vh - 183px);
-		min-height: 360px;
+		min-height: 0;
+		flex: 1;
 		overflow: auto;
 		overscroll-behavior: contain;
 		overscroll-behavior-y: none;
@@ -3770,9 +4074,9 @@
 		position: absolute;
 		z-index: 1;
 		top: calc(var(--top-min) * 1px * var(--px-per-min));
-		left: calc(var(--left-frac) * 100% + 3px);
+		left: calc(var(--left-frac) * 100% + 2px);
 		display: flex;
-		width: calc(var(--width-frac) * 100% - 6px);
+		width: calc(var(--width-frac) * 100% - 2px);
 		/* Top padding shrinks toward 1px so short blocks keep their title visible. */
 		--pad-top: clamp(
 			1px,
@@ -3786,7 +4090,7 @@
 		overflow: hidden;
 		border: 0;
 		border-left: 3px solid var(--calendar-color);
-		border-radius: 6px;
+		border-radius: 3px;
 		padding: var(--pad-top) 4px 1px;
 		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
 		text-align: left;
@@ -3827,6 +4131,10 @@
 	@container (min-height: 31px) and (min-width: 96px) {
 		.timed-item .time-range {
 			display: block;
+		}
+
+		.timed-item .start-suffix {
+			display: none;
 		}
 	}
 
@@ -3911,10 +4219,6 @@
 
 		.calendar-panel {
 			overflow-x: auto;
-		}
-
-		.time-scroll {
-			height: calc(100vh - 163px);
 		}
 
 		.day-heading-grid,

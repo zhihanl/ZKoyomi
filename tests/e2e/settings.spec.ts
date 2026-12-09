@@ -138,7 +138,18 @@ test('shows one-way task sync cards with health and issues', async ({
 		lastError: null,
 		issues: [
 			{ id: 'issue-undated', type: 'undated', taskIds: ['one', 'two'] },
-			{ id: 'issue-unsupported', type: 'unsupported', taskIds: ['three'] }
+			{
+				id: 'issue-unsupported',
+				type: 'unsupported',
+				taskIds: ['three'],
+				details: [
+					{
+						taskId: 'three',
+						title: 'Water plants',
+						reason: 'Recurring task has no start'
+					}
+				]
+			}
 		]
 	};
 	const secondSyncConnection = {
@@ -213,12 +224,18 @@ test('shows one-way task sync cards with health and issues', async ({
 	);
 	await page.route('**/api/items**', (route) => route.fulfill({ json: [] }));
 	await page.route('**/api/tasks', (route) => route.fulfill({ json: [] }));
+	let reconcileMinutes = 15;
 	await page.route('**/api/task-sync', async (route) => {
-		if (route.request().method() === 'POST')
-			requests.push(route.request().postDataJSON() as Record<string, unknown>);
+		if (route.request().method() === 'POST') {
+			const body = route.request().postDataJSON() as Record<string, unknown>;
+			requests.push(body);
+			if (body.action === 'configure')
+				reconcileMinutes = body.reconcileMinutes as number;
+		}
 		await route.fulfill({
 			json: {
 				revision: `revision-${requests.length}`,
+				reconcileMinutes,
 				connections: [syncConnection, secondSyncConnection]
 			}
 		});
@@ -247,6 +264,18 @@ test('shows one-way task sync cards with health and issues', async ({
 	await expect(
 		cards.first().getByText('Unsupported item or schedule (1)')
 	).toBeVisible();
+	// Issues expand to name each task; issues without details fall back to IDs.
+	await cards.first().getByText('Unsupported item or schedule (1)').click();
+	const unsupported = cards.first().locator('.issue').nth(1);
+	await expect(unsupported.locator('.issue-task')).toHaveText('Water plants');
+	await expect(unsupported.locator('.issue-reason')).toHaveText(
+		'Recurring task has no start'
+	);
+	await expect(unsupported.locator('.issue-id')).toHaveText('three');
+	await cards.first().getByText('Task has no schedule (2)').click();
+	await expect(
+		cards.first().locator('.issue').first().locator('.issue-task')
+	).toHaveText(['one', 'two']);
 	await expect(
 		dialog.getByText(/changes made to mirrored events/)
 	).toBeVisible();
@@ -299,6 +328,19 @@ test('shows one-way task sync cards with health and issues', async ({
 			confirmed: true
 		});
 	expect(confirmation).toContain('mirrored Google events are kept');
+
+	// The Google reconciliation interval is editable and saved explicitly.
+	const interval = dialog.getByLabel('Reconcile with Google every');
+	await expect(interval).toHaveValue('15');
+	const saveInterval = dialog.getByRole('button', { name: 'Save interval' });
+	await expect(saveInterval).toBeDisabled();
+	await interval.fill('60');
+	await saveInterval.click();
+	await expect
+		.poll(() => requests[3])
+		.toMatchObject({ action: 'configure', reconcileMinutes: 60 });
+	await expect(interval).toHaveValue('60');
+	await expect(saveInterval).toBeDisabled();
 });
 
 test('opening settings cancels an active gesture and an unsaved entry draft', async ({

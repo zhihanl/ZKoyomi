@@ -9,7 +9,7 @@ import {
 } from '../ical/parse.js';
 import { getValue } from '../ical/shared.js';
 import { caldavTaskFields, type SyncTaskFields } from './fields.js';
-import type { SyncIssue } from './repository.js';
+import type { SyncIssue, SyncIssueDetail } from './repository.js';
 import { caldavTaskSchedule, type SyncSchedule } from './schedule.js';
 
 export const UPCOMING_OCCURRENCES = 7;
@@ -75,11 +75,22 @@ function issueId(type: SyncIssue['type'], taskIds: string[]): string {
 		.slice(0, 32);
 }
 
+function taskTitle(component: ICAL.Component | undefined): string | null {
+	const summary = component ? getValue(component, 'summary') : null;
+	return typeof summary === 'string' && summary.trim() ? summary.trim() : null;
+}
+
+function errorReason(error: unknown): string {
+	return error instanceof Error && error.message
+		? error.message
+		: 'Task could not be read';
+}
+
 export function planTaskMirror(input: MirrorInput): MirrorPlan {
 	const { taskCalendarIdentity, existing, now, floatingZone } = input;
 	const events: DesiredEvent[] = [];
-	const undated: string[] = [];
-	const unsupported: string[] = [];
+	const undated: SyncIssueDetail[] = [];
+	const unsupported: SyncIssueDetail[] = [];
 	const preservedUids = new Set<string>();
 	const seenUids = new Set<string>();
 	let deleteOrphans = true;
@@ -99,8 +110,12 @@ export function planTaskMirror(input: MirrorInput): MirrorPlan {
 		};
 	}
 
-	function unsupportedTask(uid: string): void {
-		unsupported.push(uid);
+	function unsupportedTask(
+		uid: string,
+		reason: string,
+		title: string | null = null
+	): void {
+		unsupported.push({ taskId: uid, title, reason });
 		preservedUids.add(uid);
 	}
 
@@ -109,7 +124,11 @@ export function planTaskMirror(input: MirrorInput): MirrorPlan {
 		master: ICAL.Component,
 		event: ICAL.Event
 	): DesiredEvent[] {
-		const closed = isClosed(caldavTaskFields(master).status);
+		const masterStatus = caldavTaskFields(master).status;
+		// A cancelled series has no mirrored events at all; a completed one
+		// keeps the occurrences already mirrored.
+		if (masterStatus === 'CANCELLED') return [];
+		const closed = isClosed(masterStatus);
 		const known = existing.get(uid) ?? new Set<string>();
 		const result: DesiredEvent[] = [];
 		let upcoming = 0;
@@ -130,9 +149,10 @@ export function planTaskMirror(input: MirrorInput): MirrorPlan {
 			const fields = caldavTaskFields(component);
 			if (scheduleEnd(schedule, floatingZone) > now) {
 				if (closed) break;
-				result.push(desired(uid, occurrence, fields, schedule));
+				if (fields.status !== 'CANCELLED')
+					result.push(desired(uid, occurrence, fields, schedule));
 				if (++upcoming >= UPCOMING_OCCURRENCES) break;
-			} else if (known.has(occurrence)) {
+			} else if (known.has(occurrence) && fields.status !== 'CANCELLED') {
 				result.push(desired(uid, occurrence, fields, schedule));
 			}
 		}
@@ -145,14 +165,22 @@ export function planTaskMirror(input: MirrorInput): MirrorPlan {
 			tasks = new ICAL.Component(ICAL.parse(object.data)).getAllSubcomponents(
 				'vtodo'
 			);
-		} catch {
-			unsupported.push(object.url);
+		} catch (error) {
+			unsupported.push({
+				taskId: object.url,
+				title: null,
+				reason: `Resource could not be parsed as iCalendar: ${errorReason(error)}`
+			});
 			deleteOrphans = false;
 			continue;
 		}
 		const uids = new Set(tasks.map((task) => getValue(task, 'uid')));
 		if ([...uids].some((uid) => typeof uid !== 'string' || !uid)) {
-			unsupported.push(object.url);
+			unsupported.push({
+				taskId: object.url,
+				title: taskTitle(tasks[0]),
+				reason: 'A task in this resource has no UID'
+			});
 			deleteOrphans = false;
 			continue;
 		}
@@ -161,18 +189,29 @@ export function planTaskMirror(input: MirrorInput): MirrorPlan {
 			task.hasProperty('recurrence-id')
 		);
 		for (const uid of uids as Set<string>) {
+			const uidMasters = masters.filter(
+				(task) => getValue(task, 'uid') === uid
+			);
+			const title = taskTitle(uidMasters[0]);
 			if (seenUids.has(uid)) {
-				unsupportedTask(uid);
+				unsupportedTask(
+					uid,
+					`UID appears in more than one resource (also in ${object.url})`,
+					title
+				);
 				for (let index = events.length - 1; index >= 0; index--)
 					if (events[index].uid === uid) events.splice(index, 1);
 				continue;
 			}
 			seenUids.add(uid);
-			const uidMasters = masters.filter(
-				(task) => getValue(task, 'uid') === uid
-			);
 			if (uidMasters.length !== 1) {
-				unsupportedTask(uid);
+				unsupportedTask(
+					uid,
+					uidMasters.length === 0
+						? 'Only exception occurrences were found; the master task is missing'
+						: 'More than one master task shares this UID',
+					title
+				);
 				continue;
 			}
 			const [master] = uidMasters;
@@ -188,20 +227,29 @@ export function planTaskMirror(input: MirrorInput): MirrorPlan {
 					throw new TypeError('Recurring task has no start');
 				const schedule = caldavTaskSchedule(master, floatingZone);
 				const fields = caldavTaskFields(master);
+				// Cancelled tasks are not mirrored; an existing event is deleted.
+				if (fields.status === 'CANCELLED') continue;
 				if (schedule) events.push(desired(uid, '', fields, schedule));
-				else undated.push(uid);
-			} catch {
-				unsupportedTask(uid);
+				else
+					undated.push({
+						taskId: uid,
+						title,
+						reason: 'Task has neither a start nor a due date'
+					});
+			} catch (error) {
+				unsupportedTask(uid, errorReason(error), title);
 			}
 		}
 	}
 
 	const issues: SyncIssue[] = [];
-	for (const [type, taskIds] of [
+	for (const [type, details] of [
 		['undated', undated],
 		['unsupported', unsupported]
-	] as const)
-		if (taskIds.length)
-			issues.push({ id: issueId(type, taskIds), type, taskIds });
+	] as const) {
+		if (!details.length) continue;
+		const taskIds = details.map((detail) => detail.taskId);
+		issues.push({ id: issueId(type, taskIds), type, taskIds, details });
+	}
 	return { events, issues, preservedUids, taskUids: seenUids, deleteOrphans };
 }

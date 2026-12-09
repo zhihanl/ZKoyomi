@@ -27,12 +27,18 @@ Google grants.
 The **Settings -> Sync** section mirrors one CalDAV task calendar into an
 enabled, writable Google calendar. It uses the existing `calendar.events`
 permission; no additional Google OAuth scope is requested. Each task's state is
-shown by ⬜ NEEDS-ACTION, 🔄 IN-PROCESS, ✅ COMPLETED, or ❌ CANCELLED at the
-start of the event title, and each mirrored event's description ends with a
-managed-by-ZKoyomi note.
+shown by ⬜ NEEDS-ACTION, 🔄 IN-PROCESS, or ✅ COMPLETED at the start of the
+event title; cancelled tasks have no mirrored event. Each mirrored event's
+description ends with a managed-by-ZKoyomi note.
 
 Mirroring is one-way: edits or deletions made to mirrored events in Google are
-overwritten on the next sync and never change the task. The sync manages the
+overwritten on the next full reconciliation and never change the task. API
+usage is change-driven: scheduled runs poll the CalDAV calendar every minute
+and only call Google (`events.list` plus one write per differing event) when a
+task changed, or when the configurable reconciliation interval (default 15
+minutes) has elapsed since the last full pass; calendar identities are
+resolved once per source configuration rather than on every run. A quiet
+connection therefore costs about four Google reads per hour. The sync manages the
 title, description, location, schedule, status, and reminders of each
 mirrored event; colour and other Google-only fields are left as set in Google.
 Reminders are written as explicit overrides (`useDefault: false`) with the

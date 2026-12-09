@@ -1,5 +1,27 @@
 import { expect, test } from './fixtures.js';
 import { Temporal } from 'temporal-polyfill';
+import type { Page } from '@playwright/test';
+
+/**
+ * Resizes the viewport so the time grid's visible height is `minZoom * 1440`,
+ * making the fit-to-height zoom floor exactly `minZoom`.
+ */
+async function fitViewportForMinZoom(page: Page, minZoom: number) {
+	const scroll = page.locator('.time-scroll');
+	await expect(scroll).toBeVisible();
+	const viewport = page.viewportSize()!;
+	const fixedHeight = await scroll.evaluate(
+		(element) => window.innerHeight - element.clientHeight
+	);
+	const target = Math.round(minZoom * 1440);
+	await page.setViewportSize({
+		width: viewport.width,
+		height: fixedHeight + target
+	});
+	await expect
+		.poll(() => scroll.evaluate((element) => element.clientHeight))
+		.toBe(target);
+}
 
 test.describe('time axis labels', () => {
 	test.use({ locale: 'en-CA', timezoneId: 'UTC' });
@@ -59,6 +81,7 @@ test.describe('time axis labels', () => {
 		const scroll = page.locator('.time-scroll');
 		const labels = page.locator('.hour-label');
 		const column = page.locator('.day-column').first();
+		await fitViewportForMinZoom(page, 0.5);
 		for (const zoomOut of [false, true]) {
 			if (zoomOut) {
 				await scroll.dispatchEvent('wheel', {
@@ -1444,6 +1467,7 @@ test('persists calendar visibility and zoom preferences', async ({ page }) => {
 	const tasks = page.getByRole('button', { name: 'Calendar visibility' });
 	await expect(tasks).toBeVisible();
 	await tasks.click();
+	await fitViewportForMinZoom(page, 0.5);
 	await page.locator('.time-scroll').dispatchEvent('wheel', {
 		deltaY: 1000,
 		ctrlKey: true,
@@ -1451,6 +1475,11 @@ test('persists calendar visibility and zoom preferences', async ({ page }) => {
 	});
 	const grid = page.locator('.time-grid');
 	await expect(grid).toHaveCSS('--px-per-min', '0.5');
+	expect(
+		await page
+			.locator('.time-scroll')
+			.evaluate((element) => element.scrollHeight - element.clientHeight)
+	).toBe(0);
 
 	await page.reload();
 	await expect(
@@ -1458,6 +1487,126 @@ test('persists calendar visibility and zoom preferences', async ({ page }) => {
 	).toHaveAttribute('aria-pressed', 'false');
 	await expect(grid).toHaveCSS('--px-per-min', '0.5');
 	await expect(page.locator('.hour-label')).toHaveCount(11);
+
+	// Growing the grid past the fit raises and remembers the zoom.
+	await fitViewportForMinZoom(page, 0.7);
+	await expect(grid).toHaveCSS('--px-per-min', '0.7');
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('zkoyomi.pxPerMin')))
+		.toBe('0.7');
+
+	// A remembered zoom below the fit is raised on load.
+	await page.evaluate(() => localStorage.setItem('zkoyomi.pxPerMin', '0.25'));
+	await page.reload();
+	await expect(grid).toHaveCSS('--px-per-min', '0.7');
+});
+
+test('fills the viewport and scrolls a long desktop sidebar on its own', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+	const calendarId = 'caldav:long:YQ';
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({
+			json: {
+				sources: [{ id: 'long', provider: 'caldav', name: 'Long source' }],
+				calendars: [
+					{
+						id: calendarId,
+						sourceId: 'long',
+						name: 'Calendar 0',
+						color: '#345678',
+						readOnly: false,
+						supports: { events: true, tasks: true },
+						visible: true
+					},
+					...Array.from({ length: 39 }, (_, index) => ({
+						id: `caldav:long:${index + 1}`,
+						sourceId: 'long',
+						name: `Calendar ${index + 1}`,
+						color: '#345678',
+						readOnly: false,
+						supports: { events: true, tasks: true },
+						visible: true
+					}))
+				]
+			}
+		})
+	);
+	let allDayCount = 1;
+	await page.route(/\/api\/items(?:\?.*)?$/, (route) =>
+		route.fulfill({
+			json: Array.from({ length: allDayCount }, (_, index) => ({
+				id: `all-day-${index}`,
+				calendarId,
+				kind: 'event',
+				title: `All day ${index}`,
+				allDay: true,
+				start: '2026-12-08',
+				end: '2026-12-09',
+				readOnly: false,
+				etag: null,
+				recurrence: null,
+				task: null
+			}))
+		})
+	);
+	await page.goto('/');
+	await expect(page.getByRole('button', { name: /^All day 0/ })).toBeVisible();
+	const geometry = () =>
+		page.evaluate(() => {
+			const scroll = document.querySelector('.time-scroll')!;
+			return {
+				bottom: Math.round(scroll.getBoundingClientRect().bottom),
+				height: scroll.clientHeight,
+				innerHeight: window.innerHeight,
+				pageOverflow:
+					document.documentElement.scrollHeight -
+					document.documentElement.clientHeight
+			};
+		});
+	const single = await geometry();
+	expect(single.bottom).toBe(single.innerHeight);
+	expect(single.pageOverflow).toBe(0);
+
+	const sidebar = page.locator('#calendar-sidebar');
+	await expect(
+		sidebar.getByRole('button', { name: 'Calendar 39 visibility' })
+	).toBeAttached();
+	expect(
+		await sidebar.evaluate(
+			(element) => element.scrollHeight > element.clientHeight
+		)
+	).toBe(true);
+	const headingBefore = (await page.locator('.toolbar h1').boundingBox())!;
+	const dayHeadingBefore = (await page
+		.locator('.day-heading-grid')
+		.boundingBox())!;
+	await sidebar
+		.getByRole('button', { name: 'Calendar 39 visibility' })
+		.scrollIntoViewIfNeeded();
+	expect(
+		await sidebar.evaluate((element) => element.scrollTop)
+	).toBeGreaterThan(0);
+	expect((await page.locator('.toolbar h1').boundingBox())!.y).toBe(
+		headingBefore.y
+	);
+	expect((await page.locator('.day-heading-grid').boundingBox())!.y).toBe(
+		dayHeadingBefore.y
+	);
+
+	allDayCount = 4;
+	await page.reload();
+	await expect(page.getByRole('button', { name: '+2 more' })).toBeVisible();
+	const stacked = await geometry();
+	expect(stacked.bottom).toBe(stacked.innerHeight);
+	expect(stacked.pageOverflow).toBe(0);
+	expect(stacked.height).toBeLessThan(single.height);
+
+	await page.setViewportSize({ width: 1280, height: 700 });
+	await expect.poll(async () => (await geometry()).bottom).toBe(700);
+	expect((await geometry()).pageOverflow).toBe(0);
 });
 
 test('click and keyboard shortcuts open default-length drafts', async ({
@@ -1494,11 +1643,11 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 	const day = await page.locator('.day-column').nth(0).boundingBox();
 	expect(scroll).not.toBeNull();
 	expect(day).not.toBeNull();
-	await page.mouse.click(day!.x + day!.width - 8, scroll!.y + 60);
+	await page.mouse.click(day!.x + day!.width - 4, scroll!.y + 60);
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toBeHidden();
-	await page.mouse.dblclick(day!.x + day!.width - 8, scroll!.y + 120);
+	await page.mouse.dblclick(day!.x + day!.width - 4, scroll!.y + 120);
 
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
@@ -1522,6 +1671,54 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toBeVisible();
+	await page.keyboard.press('Escape');
+});
+
+test('remembers the last draft type for new drafts', async ({ page }) => {
+	await page.goto('/');
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	const type = editor.getByLabel('Type');
+	await page.locator('h1').click();
+	await page.keyboard.press('c');
+	await expect(type).toHaveValue('event');
+	await type.selectOption('task');
+	await page.keyboard.press('Escape');
+	await expect(editor).toHaveCount(0);
+
+	// Keyboard, double-click, and drag-created drafts all start as tasks now.
+	await page.keyboard.press('c');
+	await expect(type).toHaveValue('task');
+	await expect(editor.locator('#entry-calendar')).toHaveValue(/./);
+	await page.keyboard.press('Escape');
+	await page
+		.locator('.all-day-cell')
+		.first()
+		.dblclick({ position: { x: 1, y: 1 } });
+	await expect(type).toHaveValue('task');
+	await page.keyboard.press('Escape');
+	const scroll = (await page.locator('.time-scroll').boundingBox())!;
+	const day = (await page.locator('.day-column').nth(3).boundingBox())!;
+	await page.mouse.move(day.x + day.width - 4, scroll.y + 100);
+	await page.mouse.down();
+	await page.mouse.move(day.x + day.width - 4, scroll.y + 160, { steps: 4 });
+	await page.mouse.up();
+	await expect(type).toHaveValue('task');
+	await page.keyboard.press('Escape');
+
+	await page.reload();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
+	await page.locator('h1').click();
+	await page.keyboard.press('c');
+	await expect(type).toHaveValue('task');
+	await type.selectOption('event');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('c');
+	await expect(type).toHaveValue('event');
 	await page.keyboard.press('Escape');
 });
 
@@ -1693,6 +1890,390 @@ test('dragging a later all-day occurrence to the timed grid converts all occurre
 	}
 });
 
+test.describe('timed entry labels and multi-day bars', () => {
+	const zone = 'America/New_York';
+	const general = (timeFormat: '12-hour' | '24-hour') => ({
+		version: 1,
+		firstDayOfWeek: 1,
+		theme: 'system',
+		timeZone: zone,
+		snapMinutes: 15,
+		timeFormat
+	});
+
+	async function prepare(
+		page: Page,
+		titles: string[],
+		timeFormat: '12-hour' | '24-hour' = '12-hour'
+	) {
+		await page.setViewportSize({ width: 1280, height: 900 });
+		await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+		await page.addInitScript((settings) => {
+			localStorage.setItem('zkoyomi.general', JSON.stringify(settings));
+			localStorage.setItem('zkoyomi.pxPerMin', '1');
+		}, general(timeFormat));
+		await page.route(/\/api\/items\?/, async (route) => {
+			const response = await route.fetch();
+			const items: { title: string }[] = await response.json();
+			await route.fulfill({
+				response,
+				json: items.filter((item) => titles.includes(item.title))
+			});
+		});
+		await page.goto('/');
+		await expect(
+			page.getByRole('button', { name: 'Calendar visibility', exact: true })
+		).toBeVisible();
+		const calendars = await (await page.request.get('/api/calendars')).json();
+		return calendars.calendars.find(
+			(entry: { readOnly: boolean; supports: { events: boolean } }) =>
+				!entry.readOnly && entry.supports.events
+		).id as string;
+	}
+
+	async function createItem(
+		page: Page,
+		data: Record<string, unknown>
+	): Promise<{ id: string }> {
+		const creation = await page.request.post('/api/items', { data });
+		expect(creation.status()).toBe(201);
+		return creation.json();
+	}
+
+	async function remove(page: Page, ids: string[]) {
+		for (const id of ids) {
+			await page.request.delete(`/api/items/${encodeURIComponent(id)}`);
+		}
+	}
+
+	for (const timeFormat of ['12-hour', '24-hour'] as const) {
+		test(`short blocks append the start time in ${timeFormat} format`, async ({
+			page
+		}) => {
+			const stamp = Date.now();
+			const short = `Short block ${stamp}`;
+			const tall = `Tall block ${stamp}`;
+			const calendarId = await prepare(page, [short, tall], timeFormat);
+			const created = [
+				await createItem(page, {
+					calendarId,
+					kind: 'event',
+					title: short,
+					allDay: false,
+					start: `2026-12-08T10:00:00-05:00[${zone}]`,
+					end: `2026-12-08T10:20:00-05:00[${zone}]`
+				}),
+				await createItem(page, {
+					calendarId,
+					kind: 'event',
+					title: tall,
+					allDay: false,
+					start: `2026-12-09T13:00:00-05:00[${zone}]`,
+					end: `2026-12-09T14:30:00-05:00[${zone}]`
+				})
+			];
+			try {
+				await page.reload();
+				const start = timeFormat === '12-hour' ? '10:00am' : '10:00';
+				const shortBlock = page.getByRole('button', {
+					name: new RegExp(`^${short}, `)
+				});
+				await expect(shortBlock.locator('.timed-title')).toHaveText(
+					`${short}, ${start}`
+				);
+				await expect(shortBlock.locator('.time-range')).toBeHidden();
+				await expect(shortBlock).toHaveAttribute(
+					'aria-label',
+					timeFormat === '12-hour'
+						? `${short}, 10:00am - 10:20am`
+						: `${short}, 10:00 - 10:20`
+				);
+
+				const tallBlock = page.getByRole('button', {
+					name: new RegExp(`^${tall}, `)
+				});
+				await expect(tallBlock.locator('.timed-title')).toHaveText(tall, {
+					useInnerText: true
+				});
+				await expect(tallBlock.locator('.start-suffix')).toBeHidden();
+				await expect(tallBlock.locator('.time-range')).toHaveText(
+					timeFormat === '12-hour' ? '1:00pm - 2:30pm' : '13:00 - 14:30'
+				);
+
+				// Zooming out makes the tall block short enough to need the suffix.
+				await fitViewportForMinZoom(page, 0.25);
+				await page.locator('.time-scroll').dispatchEvent('wheel', {
+					deltaY: 3000,
+					ctrlKey: true,
+					cancelable: true
+				});
+				await expect(page.locator('.time-grid')).toHaveCSS(
+					'--px-per-min',
+					'0.25'
+				);
+				await expect(tallBlock.locator('.time-range')).toBeHidden();
+				await expect(tallBlock.locator('.timed-title')).toHaveText(
+					timeFormat === '12-hour' ? `${tall}, 1:00pm` : `${tall}, 13:00`
+				);
+			} finally {
+				await remove(
+					page,
+					created.map((item) => item.id)
+				);
+			}
+		});
+	}
+
+	test('timed entries spanning three dates live in the all-day row and drag by whole days', async ({
+		page
+	}) => {
+		const stamp = Date.now();
+		const trip = `Trip ${stamp}`;
+		const longTask = `Long task ${stamp}`;
+		const overnight = `Overnight ${stamp}`;
+		const single = `Single ${stamp}`;
+		const calendarId = await prepare(page, [trip, longTask, overnight, single]);
+		const created = [
+			await createItem(page, {
+				calendarId,
+				kind: 'event',
+				title: trip,
+				allDay: false,
+				start: `2026-12-07T15:00:00-05:00[${zone}]`,
+				end: `2026-12-09T11:00:00-05:00[${zone}]`
+			}),
+			await createItem(page, {
+				calendarId,
+				kind: 'task',
+				title: longTask,
+				allDay: false,
+				start: `2026-12-08T09:00:00-05:00[${zone}]`,
+				end: `2026-12-10T17:00:00-05:00[${zone}]`
+			}),
+			await createItem(page, {
+				calendarId,
+				kind: 'event',
+				title: overnight,
+				allDay: false,
+				start: `2026-12-11T22:00:00-05:00[${zone}]`,
+				end: `2026-12-13T00:00:00-05:00[${zone}]`
+			}),
+			await createItem(page, {
+				calendarId,
+				kind: 'event',
+				title: single,
+				allDay: false,
+				start: `2026-12-11T10:00:00-05:00[${zone}]`,
+				end: `2026-12-11T11:00:00-05:00[${zone}]`
+			})
+		];
+		const patched = () =>
+			page.waitForResponse(
+				(response) =>
+					response.request().method() === 'PATCH' &&
+					response.url().includes('/api/items/')
+			);
+		try {
+			await page.reload();
+			const allDay = page.locator('.all-day-grid');
+			const tripBar = allDay.getByRole('button', {
+				name: new RegExp(`^${trip}, `)
+			});
+			await expect(tripBar).toHaveAttribute(
+				'aria-label',
+				`${trip}, Mon, Dec 7 3:00pm - Wed, Dec 9 11:00am`
+			);
+			await expect(tripBar).toHaveAttribute(
+				'title',
+				`${trip}, Mon, Dec 7 3:00pm - Wed, Dec 9 11:00am`
+			);
+			await expect(tripBar.locator('.bar-time-start')).toHaveText('3:00pm');
+			await expect(tripBar.locator('.bar-time-end')).toHaveText('11:00am');
+			await expect(tripBar).toHaveCSS('grid-column-start', '2');
+			await expect(tripBar).toHaveCSS('grid-column-end', '5');
+			const tripBox = (await tripBar.boundingBox())!;
+			const startBox = (await tripBar
+				.locator('.bar-time-start')
+				.boundingBox())!;
+			const endBox = (await tripBar.locator('.bar-time-end').boundingBox())!;
+			expect(startBox.x - tripBox.x).toBeLessThan(40);
+			expect(
+				tripBox.x + tripBox.width - (endBox.x + endBox.width)
+			).toBeLessThan(40);
+			await expect(
+				page.locator('.day-column').getByRole('button', {
+					name: new RegExp(`^${trip}`)
+				})
+			).toHaveCount(0);
+
+			const taskBar = allDay.getByRole('button', {
+				name: new RegExp(`^${longTask}, `)
+			});
+			await expect(
+				taskBar.getByRole('checkbox', { name: `Complete ${longTask}` })
+			).toBeVisible();
+			await expect(taskBar.locator('.bar-time-start')).toHaveText('9:00am');
+			await expect(taskBar.locator('.bar-time-end')).toHaveText('5:00pm');
+
+			// Two touched dates (end exactly at midnight) stay in the timed grid.
+			await expect(
+				allDay.getByRole('button', { name: new RegExp(`^${overnight}`) })
+			).toHaveCount(0);
+			await expect(
+				page
+					.locator('.day-column')
+					.getByRole('button', { name: new RegExp(`^${overnight}, `) })
+			).toHaveCount(2);
+
+			// Moving the bar along the all-day row keeps clock times.
+			const tuesdayCell = (await page
+				.locator('.all-day-cell[data-day-index="1"]')
+				.boundingBox())!;
+			await page.mouse.move(tripBox.x + 30, tripBox.y + tripBox.height / 2);
+			await page.mouse.down();
+			await page.mouse.move(tripBox.x + 50, tripBox.y + tripBox.height / 2, {
+				steps: 3
+			});
+			await page.mouse.move(
+				tuesdayCell.x + tuesdayCell.width / 2,
+				tripBox.y + tripBox.height / 2,
+				{ steps: 6 }
+			);
+			await expect(page.locator('.all-day-ghost')).toHaveCount(1);
+			await expect(page.locator('.all-day-ghost')).toHaveClass(/all-day-bar/);
+			await expect(page.locator('.all-day-ghost .chip-title')).toHaveText(trip);
+			await expect(page.locator('.all-day-ghost .bar-time-start')).toHaveText(
+				'3:00pm'
+			);
+			await expect(page.locator('.all-day-ghost')).toHaveCSS(
+				'border-left-style',
+				'solid'
+			);
+			await expect(page.locator('.timed-ghost')).toHaveCount(0);
+			let saving = patched();
+			await page.mouse.up();
+			expect((await saving).request().postDataJSON()).toMatchObject({
+				allDay: false,
+				start: `2026-12-08T15:00:00-05:00[${zone}]`,
+				end: `2026-12-10T11:00:00-05:00[${zone}]`
+			});
+			await expect(tripBar).toHaveAttribute(
+				'aria-label',
+				`${trip}, Tue, Dec 8 3:00pm - Thu, Dec 10 11:00am`
+			);
+
+			// Resizing the right edge changes the end date and keeps the end time.
+			const movedBox = (await tripBar.boundingBox())!;
+			const fridayCell = (await page
+				.locator('.all-day-cell[data-day-index="4"]')
+				.boundingBox())!;
+			await page.mouse.move(
+				movedBox.x + movedBox.width - 3,
+				movedBox.y + movedBox.height / 2
+			);
+			await page.mouse.down();
+			await page.mouse.move(
+				fridayCell.x + fridayCell.width / 2,
+				movedBox.y + movedBox.height / 2,
+				{ steps: 6 }
+			);
+			saving = patched();
+			await page.mouse.up();
+			expect((await saving).request().postDataJSON()).toMatchObject({
+				allDay: false,
+				start: `2026-12-08T15:00:00-05:00[${zone}]`,
+				end: `2026-12-11T11:00:00-05:00[${zone}]`
+			});
+			await expect(tripBar).toHaveAttribute(
+				'aria-label',
+				`${trip}, Tue, Dec 8 3:00pm - Fri, Dec 11 11:00am`
+			);
+
+			// Dropping the bar into a day column makes a default-length timed item.
+			const resizedBox = (await tripBar.boundingBox())!;
+			const column = page.locator('.day-column[data-day-index="3"]');
+			const scale = await column.evaluate((element) =>
+				Number(getComputedStyle(element).getPropertyValue('--px-per-min'))
+			);
+			await page.locator('.time-scroll').evaluate((element) => {
+				element.scrollTop = 9 * 60;
+			});
+			const dropPoint = async () => {
+				const box = (await column.boundingBox())!;
+				return { x: box.x + box.width / 2, y: box.y + 13 * 60 * scale };
+			};
+			await page.mouse.move(
+				resizedBox.x + 30,
+				resizedBox.y + resizedBox.height / 2
+			);
+			await page.mouse.down();
+			await page.mouse.move(
+				resizedBox.x + 50,
+				resizedBox.y + resizedBox.height / 2,
+				{ steps: 3 }
+			);
+			// Jump straight into the column so the edge auto-scroll never engages.
+			let drop = await dropPoint();
+			await page.mouse.move(drop.x, drop.y);
+			await expect(page.locator('.timed-ghost')).toHaveCount(1);
+			drop = await dropPoint();
+			await page.mouse.move(drop.x, drop.y);
+			saving = patched();
+			await page.mouse.up();
+			expect((await saving).request().postDataJSON()).toMatchObject({
+				allDay: false,
+				start: `2026-12-10T13:00:00-05:00[${zone}]`,
+				end: `2026-12-10T13:30:00-05:00[${zone}]`
+			});
+			await expect(tripBar).toHaveCount(0);
+			await expect(
+				page
+					.locator('.day-column')
+					.getByRole('button', { name: `${trip}, 1:00pm - 1:30pm` })
+			).toBeVisible();
+
+			// An ordinary timed block dropped into the all-day row still becomes all-day.
+			const singleBlock = page
+				.locator('.day-column')
+				.getByRole('button', { name: `${single}, 10:00am - 11:00am` });
+			const singleBox = (await singleBlock.boundingBox())!;
+			const thursdayCell = (await page
+				.locator('.all-day-cell[data-day-index="3"]')
+				.boundingBox())!;
+			await page.mouse.move(
+				singleBox.x + singleBox.width / 2,
+				singleBox.y + singleBox.height / 2
+			);
+			await page.mouse.down();
+			await page.mouse.move(
+				singleBox.x + singleBox.width / 2,
+				singleBox.y + singleBox.height / 2 + 12,
+				{ steps: 3 }
+			);
+			await page.mouse.move(
+				thursdayCell.x + thursdayCell.width / 2,
+				thursdayCell.y + thursdayCell.height / 2,
+				{ steps: 6 }
+			);
+			saving = patched();
+			await page.mouse.up();
+			expect((await saving).request().postDataJSON()).toMatchObject({
+				allDay: true,
+				start: '2026-12-10',
+				end: '2026-12-11'
+			});
+			await expect(
+				allDay.getByRole('button', { name: single, exact: true })
+			).toBeVisible();
+		} finally {
+			await remove(
+				page,
+				created.map((item) => item.id)
+			);
+		}
+	});
+});
+
 test('persists custom CalDAV weekdays, intervals and end conditions through the repeat popup', async ({
 	page
 }) => {
@@ -1836,7 +2417,7 @@ for (const kind of ['event', 'task'] as const) {
 		await expect(page.getByRole('status')).toHaveCount(0);
 		const scroll = (await page.locator('.time-scroll').boundingBox())!;
 		const day = (await page.locator('.day-column').first().boundingBox())!;
-		const x = day.x + day.width - 8;
+		const x = day.x + day.width - 4;
 		const y = scroll.y + 140;
 		await page.mouse.move(x, y);
 		await page.mouse.down();
@@ -1929,7 +2510,7 @@ for (const mode of ['week', 'three-day'] as const) {
 		const firstDay = await page.locator('.day-column').nth(0).boundingBox();
 		expect(scroll).not.toBeNull();
 		expect(firstDay).not.toBeNull();
-		const startX = firstDay!.x + firstDay!.width - 8;
+		const startX = firstDay!.x + firstDay!.width - 4;
 		const startY = scroll!.y + 140;
 		await page.mouse.move(startX, startY);
 		await page.mouse.down();
@@ -1958,6 +2539,23 @@ for (const mode of ['week', 'three-day'] as const) {
 		await page.mouse.move(secondDay!.x + secondDay!.width / 2, moveStartY, {
 			steps: 5
 		});
+		// The drag preview is drawn like the block itself, not a dashed ghost.
+		const ghost = page.locator('.timed-ghost');
+		await expect(ghost).toHaveClass(/timed-item/);
+		await expect(ghost.locator('.timed-title')).toContainText(title);
+		await expect(ghost).toHaveCSS('border-left-style', 'solid');
+		await expect(ghost).toHaveCSS(
+			'border-left-color',
+			await firstDayItem.evaluate(
+				(element) => getComputedStyle(element).borderLeftColor
+			)
+		);
+		await expect(ghost).toHaveCSS(
+			'background-color',
+			await firstDayItem.evaluate(
+				(element) => getComputedStyle(element).backgroundColor
+			)
+		);
 		const moveResponse = page.waitForResponse(
 			(response) =>
 				response.request().method() === 'PATCH' &&

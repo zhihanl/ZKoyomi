@@ -1,5 +1,6 @@
 import { Temporal } from 'temporal-polyfill';
 import { minutesFromLocalMidnight } from '../time.js';
+import { allDaySpan } from './partition.js';
 import type { CalendarItem, PlainDate, ZonedDateTime } from '../types.js';
 
 export interface TimedSegment {
@@ -63,6 +64,13 @@ export function splitTimedItems(
 ): TimedSegment[] {
 	if (!displayTimeZone)
 		throw new RangeError('Display time zone must not be empty');
+	const timedItems = items.filter(
+		(item) =>
+			!item.allDay &&
+			isZonedDateTime(item.start) &&
+			isZonedDateTime(item.end) &&
+			allDaySpan(item, displayTimeZone) === null
+	);
 	const segments: TimedSegment[] = [];
 
 	for (const [dayIndex, day] of visibleDays.entries()) {
@@ -71,12 +79,8 @@ export function splitTimedItems(
 		const dayStartNs = startOfDay.epochNanoseconds;
 		const dayEndNs = endOfDay.epochNanoseconds;
 
-		for (const item of items) {
-			if (
-				item.allDay ||
-				!isZonedDateTime(item.start) ||
-				!isZonedDateTime(item.end)
-			) {
+		for (const item of timedItems) {
+			if (!isZonedDateTime(item.start) || !isZonedDateTime(item.end)) {
 				continue;
 			}
 			const start = item.start.withTimeZone(displayTimeZone);

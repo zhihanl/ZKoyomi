@@ -2,10 +2,16 @@
 	import { onMount } from 'svelte';
 	import type { Calendar, Source } from '#lib/calendar/types.js';
 
+	type SyncIssueDetail = {
+		taskId: string;
+		title: string | null;
+		reason: string;
+	};
 	type SyncIssue = {
 		id: string;
 		type: 'undated' | 'unsupported';
 		taskIds: string[];
+		details?: SyncIssueDetail[];
 	};
 	type SyncConnection = {
 		id: string;
@@ -17,6 +23,9 @@
 	};
 	let connections = $state<SyncConnection[]>([]);
 	let revision = $state('');
+	/** Saved full-reconciliation interval and the value being edited. */
+	let reconcileMinutes = $state(15);
+	let reconcileDraft = $state('15');
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let selectedTaskCalendar = $state('');
@@ -80,6 +89,15 @@
 			throw new Error('Task sync returned an invalid configuration');
 		revision = result.revision;
 		connections = result.connections as SyncConnection[];
+		applyReconcileMinutes(result.reconcileMinutes);
+	}
+
+	/** Accepts the saved interval while leaving an in-progress edit alone. */
+	function applyReconcileMinutes(value: unknown): void {
+		if (typeof value !== 'number') return;
+		const editing = reconcileDraft !== String(reconcileMinutes);
+		reconcileMinutes = value;
+		if (!editing) reconcileDraft = String(value);
 	}
 
 	onMount(() => {
@@ -117,6 +135,7 @@
 				throw new Error('Task sync returned an invalid configuration');
 			revision = result.revision;
 			connections = result.connections as SyncConnection[];
+			applyReconcileMinutes(result.reconcileMinutes);
 		} catch (cause) {
 			error =
 				cause instanceof Error ? cause.message : 'Task sync request failed';
@@ -175,6 +194,20 @@
 		const count = issue.taskIds.length;
 		return `${issue.type === 'undated' ? 'Task has no schedule' : 'Unsupported item or schedule'} (${count})`;
 	}
+
+	function issueDetails(issue: SyncIssue): SyncIssueDetail[] {
+		return (
+			issue.details ??
+			issue.taskIds.map((taskId) => ({
+				taskId,
+				title: null,
+				reason:
+					issue.type === 'undated'
+						? 'Task has neither a start nor a due date'
+						: 'Task or schedule could not be mirrored'
+			}))
+		);
+	}
 </script>
 
 <section class="sync-settings" aria-label="Task calendar sync">
@@ -207,10 +240,25 @@
 						</p>
 					{/if}
 					{#if connection.issues.length}
-						<ul aria-label="Items not synced">
+						<ul class="issues" aria-label="Items not synced">
 							{#each connection.issues as issue (issue.id)}
 								<li>
-									{issueLabel(issue)}
+									<details class="issue">
+										<summary>{issueLabel(issue)}</summary>
+										<ul class="issue-details">
+											{#each issueDetails(issue) as detail (detail.taskId)}
+												<li>
+													<span class="issue-task">
+														{detail.title ?? detail.taskId}
+													</span>
+													<span class="issue-reason">{detail.reason}</span>
+													{#if detail.title}<code class="issue-id">
+															{detail.taskId}
+														</code>{/if}
+												</li>
+											{/each}
+										</ul>
+									</details>
 								</li>
 							{/each}
 						</ul>
@@ -234,6 +282,50 @@
 			{/each}
 		</div>
 	{/if}
+
+	<h4>Google reconciliation</h4>
+	<p>
+		Scheduled runs check the CalDAV calendar every minute and only contact
+		Google when a task changed. Changes made in Google to mirrored events are
+		corrected on the next full reconciliation, which also runs at this interval.
+		Sync now always reconciles fully.
+	</p>
+	<form
+		class="reconcile"
+		onsubmit={(event) => {
+			event.preventDefault();
+			void mutate({
+				action: 'configure',
+				reconcileMinutes: Number(reconcileDraft)
+			});
+		}}
+	>
+		<label>
+			Reconcile with Google every
+			<span class="reconcile-input">
+				<input
+					type="number"
+					min="1"
+					max="1440"
+					step="1"
+					required
+					bind:value={reconcileDraft}
+					disabled={busy}
+					aria-describedby="reconcile-hint"
+				/>
+				minutes
+			</span>
+		</label>
+		<button
+			type="submit"
+			disabled={busy || Number(reconcileDraft) === reconcileMinutes}
+		>
+			Save interval
+		</button>
+		<small id="reconcile-hint">
+			1 to 1440 minutes. Longer intervals mean fewer Google API requests.
+		</small>
+	</form>
 
 	<h4>Add a sync connection</h4>
 	{#if taskCalendars.length && googleCalendars.length}
@@ -308,6 +400,51 @@
 	.card ul {
 		margin: 0 0 8px;
 		padding-left: 18px;
+	}
+	.issue summary {
+		cursor: pointer;
+	}
+	.reconcile {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 8px 12px;
+		margin-bottom: 12px;
+	}
+	.reconcile label {
+		margin-bottom: 0;
+	}
+	.reconcile-input {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--text);
+	}
+	.reconcile input {
+		width: 5em;
+	}
+	.reconcile small {
+		flex-basis: 100%;
+		color: var(--text-muted);
+		font-size: 11px;
+	}
+	.issue-details {
+		margin-top: 4px;
+	}
+	.issue-details li {
+		margin-bottom: 4px;
+		overflow-wrap: anywhere;
+	}
+	.issue-task {
+		font-weight: 600;
+	}
+	.issue-reason {
+		display: block;
+		color: var(--text-muted);
+	}
+	.issue-id {
+		color: var(--text-muted);
+		font-size: 11px;
 	}
 	label {
 		display: flex;

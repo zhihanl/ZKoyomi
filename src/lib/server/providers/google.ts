@@ -47,7 +47,40 @@ interface GoogleSyncState {
 	token: string;
 	events: Map<string, GoogleEvent>;
 }
+/**
+ * Incremental sync state keyed by calendar and the time window the token was
+ * issued for: Google scopes a sync token to its original query, so a token
+ * from one window never reports events that only fall in another.
+ */
 const syncStates = new Map<string, GoogleSyncState>();
+/** Distinct windows remembered per calendar before the oldest is dropped. */
+const MAX_SYNC_WINDOWS_PER_CALENDAR = 8;
+
+function syncStateKey(calendarId: string, from: string, to: string): string {
+	return `${calendarId}\u0000${from}\u0000${to}`;
+}
+
+function forgetSyncStates(calendarId: string): void {
+	const prefix = `${calendarId}\u0000`;
+	for (const key of syncStates.keys()) {
+		if (key.startsWith(prefix)) syncStates.delete(key);
+	}
+}
+
+function rememberSyncState(key: string, state: GoogleSyncState): void {
+	syncStates.delete(key);
+	syncStates.set(key, state);
+	const prefix = key.slice(0, key.indexOf('\u0000') + 1);
+	const windows = [...syncStates.keys()].filter((entry) =>
+		entry.startsWith(prefix)
+	);
+	for (const stale of windows.slice(
+		0,
+		Math.max(0, windows.length - MAX_SYNC_WINDOWS_PER_CALENDAR)
+	)) {
+		syncStates.delete(stale);
+	}
+}
 let clientFactory: ((source: ServerSource) => GoogleCalendarApi) | undefined;
 const sessions = new Map<
 	string,
@@ -408,7 +441,7 @@ export async function writeGoogleSyncEvent(
 				else throw error;
 			}
 		}
-		syncStates.delete(calendarId);
+		forgetSyncStates(calendarId);
 	} catch (error) {
 		if (error instanceof HttpError) throw error;
 		const credentialError = googleCredentialError(error);
@@ -584,36 +617,36 @@ export async function fetchGoogleItems(
 		return mapEvent(event, calendar, current!.readOnly, master);
 	}
 	try {
-		const cached = syncStates.get(calendar.id);
+		const stateKey = syncStateKey(calendar.id, from, to);
+		const cached = syncStates.get(stateKey);
 		let state = cached
 			? { token: cached.token, events: new Map(cached.events) }
 			: undefined;
 		if (state) {
 			try {
-				const response = await api.events.list({
+				const { items, nextSyncToken } = await listEventPages({
 					calendarId: current.googleId,
 					singleEvents: true,
 					showDeleted: true,
 					syncToken: state.token,
 					maxResults: 2500
 				});
-				for (const event of response.data.items ?? []) {
+				for (const event of items) {
 					if (!event.id) continue;
 					if (event.status === 'cancelled') state.events.delete(event.id);
 					else state.events.set(event.id, event);
 				}
-				if (response.data.nextSyncToken)
-					state.token = response.data.nextSyncToken;
+				if (nextSyncToken) state.token = nextSyncToken;
 			} catch (error) {
 				if (![400, 410].includes((error as { code?: number }).code ?? 0)) {
 					throw error;
 				}
-				if (startedAt === currentGeneration()) syncStates.delete(calendar.id);
+				if (startedAt === currentGeneration()) syncStates.delete(stateKey);
 				state = undefined;
 			}
 		}
 		if (!state) {
-			const response = await api.events.list({
+			const { items, nextSyncToken } = await listEventPages({
 				calendarId: current.googleId,
 				singleEvents: true,
 				showDeleted: true,
@@ -622,9 +655,9 @@ export async function fetchGoogleItems(
 				maxResults: 2500
 			});
 			state = {
-				token: response.data.nextSyncToken ?? '',
+				token: nextSyncToken ?? '',
 				events: new Map(
-					(response.data.items ?? [])
+					items
 						.filter(
 							(event) => Boolean(event.id) && event.status !== 'cancelled'
 						)
@@ -632,15 +665,15 @@ export async function fetchGoogleItems(
 				)
 			};
 			if (state.token && startedAt === currentGeneration())
-				syncStates.set(calendar.id, state);
+				rememberSyncState(stateKey, state);
 			else state = undefined;
 			if (!state) {
-				return (
-					await Promise.all((response.data.items ?? []).map(mapWithMaster))
-				).filter((item): item is CalendarItem => item !== null);
+				return (await Promise.all(items.map(mapWithMaster))).filter(
+					(item): item is CalendarItem => item !== null
+				);
 			}
 		}
-		if (startedAt === currentGeneration()) syncStates.set(calendar.id, state);
+		if (startedAt === currentGeneration()) rememberSyncState(stateKey, state);
 		return (await Promise.all([...state.events.values()].map(mapWithMaster)))
 			.filter((item): item is CalendarItem => item !== null)
 			.filter((item) => itemOverlapsRange(item, from, to));
@@ -653,6 +686,26 @@ export async function fetchGoogleItems(
 		throw new HttpError(502, 'Unable to fetch Google events');
 	} finally {
 		await session.flush();
+	}
+
+	/** Follows `nextPageToken`; Google only returns `nextSyncToken` on the last page. */
+	async function listEventPages(
+		params: Omit<calendar_v3.Params$Resource$Events$List, 'pageToken'>
+	): Promise<{ items: GoogleEvent[]; nextSyncToken: string | null }> {
+		const items: GoogleEvent[] = [];
+		const pageTokens = new Set<string>();
+		let pageToken: string | undefined;
+		let nextSyncToken: string | null;
+		do {
+			const response = await api.events.list({ ...params, pageToken });
+			items.push(...(response.data.items ?? []));
+			nextSyncToken = response.data.nextSyncToken ?? null;
+			pageToken = response.data.nextPageToken ?? undefined;
+			if (pageToken && pageTokens.has(pageToken))
+				throw new HttpError(502, 'Google event listing repeated a page');
+			if (pageToken) pageTokens.add(pageToken);
+		} while (pageToken);
+		return { items, nextSyncToken };
 	}
 
 	function itemOverlapsRange(
@@ -1275,7 +1328,7 @@ export async function patchGoogleItem(
 					}
 				});
 			} catch (error) {
-				syncStates.delete(destination.calendar.id);
+				forgetSyncStates(destination.calendar.id);
 				const status = (error as { code?: number }).code;
 				if (status && status < 500) throw error;
 				throw new HttpError(
@@ -1283,7 +1336,7 @@ export async function patchGoogleItem(
 					'Creating the independent copy could not be confirmed. The original occurrence was not excluded. Refresh before retrying.'
 				);
 			}
-			syncStates.delete(destination.calendar.id);
+			forgetSyncStates(destination.calendar.id);
 			const mapped = mapEvent(
 				copy.data,
 				destination.calendar,
@@ -1338,13 +1391,13 @@ export async function patchGoogleItem(
 			},
 			ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
 		);
-		syncStates.delete(destination.calendar.id);
+		forgetSyncStates(destination.calendar.id);
 		await deleteGoogleExceptions(
 			api,
 			destination.googleId,
 			pendingExceptionDeletes
 		);
-		syncStates.delete(destination.calendar.id);
+		forgetSyncStates(destination.calendar.id);
 		const mapped = mapEvent(
 			response.data,
 			destination.calendar,
@@ -1454,7 +1507,7 @@ export async function deleteGoogleItem(
 						},
 						ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
 					);
-					syncStates.delete(reference.calendar.id);
+					forgetSyncStates(reference.calendar.id);
 					const removed = exceptions.filter(
 						(event) =>
 							!root
@@ -1465,7 +1518,7 @@ export async function deleteGoogleItem(
 								)
 					);
 					await deleteGoogleExceptions(api, reference.googleId, removed);
-					syncStates.delete(reference.calendar.id);
+					forgetSyncStates(reference.calendar.id);
 					return;
 				}
 			}
@@ -1474,7 +1527,7 @@ export async function deleteGoogleItem(
 			{ calendarId: reference.googleId, eventId, sendUpdates: 'none' },
 			ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
 		);
-		syncStates.delete(reference.calendar.id);
+		forgetSyncStates(reference.calendar.id);
 	} catch (error) {
 		if (error instanceof HttpError) throw error;
 		const status = (error as { code?: number }).code;

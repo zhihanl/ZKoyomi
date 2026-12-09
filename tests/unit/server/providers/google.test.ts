@@ -1483,6 +1483,105 @@ describe('Google Calendar adapter', () => {
 		expect(eventsList.mock.calls[1][0]).not.toHaveProperty('timeMin');
 	});
 
+	it('does not reuse a sync token issued for a different window', async () => {
+		const thisWeek = {
+			id: 'this-week',
+			summary: 'This week',
+			start: { dateTime: '2026-12-07T09:00:00Z' },
+			end: { dateTime: '2026-12-07T10:00:00Z' },
+			organizer: { self: true }
+		};
+		const nextWeek = {
+			id: 'next-week',
+			summary: 'Next week',
+			start: { dateTime: '2026-12-14T09:00:00Z' },
+			end: { dateTime: '2026-12-14T10:00:00Z' },
+			organizer: { self: true }
+		};
+		const eventsList = vi
+			.fn()
+			.mockResolvedValueOnce({
+				data: { items: [thisWeek], nextSyncToken: 'near-1' }
+			})
+			.mockResolvedValueOnce({
+				data: { items: [nextWeek], nextSyncToken: 'far-1' }
+			})
+			.mockResolvedValueOnce({ data: { items: [], nextSyncToken: 'near-2' } });
+		const mockedApi = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [{ id: 'primary', accessRole: 'writer' }] }
+				})
+			},
+			events: { list: eventsList }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => mockedApi);
+		const calendar = (await listGoogleCalendars(source))[0];
+		const near = ['2026-12-07T00:00:00Z', '2026-12-09T00:00:00Z'] as const;
+		const far = ['2026-12-14T00:00:00Z', '2026-12-21T00:00:00Z'] as const;
+		await fetchGoogleItems(source, calendar, ...near);
+		const farItems = await fetchGoogleItems(source, calendar, ...far);
+		expect(farItems.map((item) => item.title)).toEqual(['Next week']);
+		expect(eventsList.mock.calls[1][0]).toMatchObject({
+			timeMin: far[0],
+			timeMax: far[1]
+		});
+		expect(eventsList.mock.calls[1][0]).not.toHaveProperty('syncToken');
+		const nearAgain = await fetchGoogleItems(source, calendar, ...near);
+		expect(nearAgain.map((item) => item.title)).toEqual(['This week']);
+		expect(eventsList.mock.calls[2][0]).toMatchObject({ syncToken: 'near-1' });
+	});
+
+	it('follows event pages and keeps the sync token from the last page', async () => {
+		const first = {
+			id: 'first',
+			summary: 'First page',
+			start: { dateTime: '2026-12-07T09:00:00Z' },
+			end: { dateTime: '2026-12-07T10:00:00Z' },
+			organizer: { self: true }
+		};
+		const second = {
+			id: 'second',
+			summary: 'Second page',
+			start: { dateTime: '2026-12-07T11:00:00Z' },
+			end: { dateTime: '2026-12-07T12:00:00Z' },
+			organizer: { self: true }
+		};
+		const eventsList = vi
+			.fn()
+			.mockResolvedValueOnce({
+				data: { items: [first], nextPageToken: 'page-2' }
+			})
+			.mockResolvedValueOnce({
+				data: { items: [second], nextSyncToken: 'sync-1' }
+			})
+			.mockResolvedValueOnce({ data: { items: [], nextSyncToken: 'sync-2' } });
+		const mockedApi = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: { items: [{ id: 'primary', accessRole: 'writer' }] }
+				})
+			},
+			events: { list: eventsList }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => mockedApi);
+		const calendar = (await listGoogleCalendars(source))[0];
+		const from = '2026-12-07T00:00:00Z';
+		const to = '2026-12-08T00:00:00Z';
+		const items = await fetchGoogleItems(source, calendar, from, to);
+		expect(items.map((item) => item.title).sort()).toEqual([
+			'First page',
+			'Second page'
+		]);
+		expect(eventsList.mock.calls[1][0]).toMatchObject({
+			pageToken: 'page-2',
+			timeMin: from
+		});
+		const refreshed = await fetchGoogleItems(source, calendar, from, to);
+		expect(refreshed).toHaveLength(2);
+		expect(eventsList.mock.calls[2][0]).toMatchObject({ syncToken: 'sync-1' });
+	});
+
 	it('moves an event to another calendar in the same source', async () => {
 		const current = {
 			id: 'move-me',

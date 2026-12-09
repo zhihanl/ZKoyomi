@@ -35,13 +35,40 @@ describe('task sync configuration repository', () => {
 		const file = join(directory, 'sync.json');
 		const repository = createTaskSyncRepository(file);
 		const initial = await repository.read();
-		expect(initial.configuration).toEqual({ version: 1, connections: [] });
+		expect(initial.configuration).toEqual({
+			version: 1,
+			connections: [],
+			reconcileMinutes: 15
+		});
 		const saved = await repository.save(initial.revision, {
 			version: 1,
 			connections: [connection]
 		});
 		expect(await createTaskSyncRepository(file).read()).toEqual(saved);
 		expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+	});
+
+	it('persists a validated reconciliation interval and defaults a missing one', async () => {
+		const file = join(directory, 'sync.json');
+		const repository = createTaskSyncRepository(file);
+		const initial = await repository.read();
+		const saved = await repository.save(initial.revision, {
+			version: 1,
+			connections: [],
+			reconcileMinutes: 60
+		});
+		expect(saved.configuration.reconcileMinutes).toBe(60);
+		await fs.writeFile(file, JSON.stringify({ version: 1, connections: [] }));
+		const defaulted = await repository.read();
+		expect(defaulted.configuration.reconcileMinutes).toBe(15);
+		for (const invalid of [0, 1441, 1.5, '15'])
+			await expect(
+				repository.save(defaulted.revision, {
+					version: 1,
+					connections: [],
+					reconcileMinutes: invalid
+				})
+			).rejects.toMatchObject({ status: 400 });
 	});
 
 	it('rejects concurrent stale writes and preserves data on a failed replacement', async () => {

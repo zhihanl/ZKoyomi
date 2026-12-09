@@ -794,8 +794,11 @@ test('completes one recurring occurrence and lists each series once', async ({
 	const repeatBox = (await recurringRow.getByLabel('Repeats').boundingBox())!;
 	const rowBox = (await recurringRow.boundingBox())!;
 	const rightGap = rowBox.x + rowBox.width - (repeatBox.x + repeatBox.width);
-	expect(rightGap).toBeCloseTo(10, 0);
-	expect(repeatBox.y - rowBox.y).toBeCloseTo(rightGap, 0);
+	expect(rightGap).toBeCloseTo(0, 0);
+	expect(repeatBox.y + repeatBox.height / 2).toBeCloseTo(
+		rowBox.y + rowBox.height / 2,
+		0
+	);
 	await page.getByRole('button', { name: /Completed/ }).click();
 	await page.getByRole('checkbox', { name: 'Complete Daily review' }).click();
 	await expect(
@@ -1691,6 +1694,26 @@ test('shows repeat context in overdue, completed, read-only and older history ro
 				.locator('.task-repeat[aria-label="Repeats"]')
 		).toBeVisible();
 	}
+	// The indicator is centred on the title and lines up with other rows' dots.
+	const recurringRow = page.locator('.task-row', {
+		has: page.locator('.task-repeat')
+	});
+	const plainRow = page.locator('.task-row:not(:has(.task-repeat))', {
+		has: page.locator('.calendar-dot')
+	});
+	const [iconBox, titleBox, plainDotBox] = await Promise.all([
+		recurringRow.first().locator('.task-repeat').boundingBox(),
+		recurringRow.first().locator('.task-title').boundingBox(),
+		plainRow.first().locator('.calendar-dot').boundingBox()
+	]);
+	expect(iconBox!.y + iconBox!.height / 2).toBeCloseTo(
+		titleBox!.y + titleBox!.height / 2,
+		0
+	);
+	expect(iconBox!.x + iconBox!.width).toBeCloseTo(
+		plainDotBox!.x + plainDotBox!.width,
+		0
+	);
 	await page.locator('[aria-controls="completed-tasks"]').click();
 	await expect(
 		page

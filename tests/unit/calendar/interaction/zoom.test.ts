@@ -1,7 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { applyZoomBatch } from '#lib/calendar/interaction/zoom.js';
+import {
+	applyZoomBatch,
+	clampZoom,
+	zoomLimits
+} from '#lib/calendar/interaction/zoom.js';
 
 const limits = { min: 0.25, max: 4 };
+
+describe('fit-to-height zoom limits', () => {
+	it('sets the minimum so 24 hours fill the visible height', () => {
+		expect(zoomLimits(720)).toEqual({ min: 0.5, max: 4 });
+		expect(zoomLimits(1080).min).toBeCloseTo(0.75);
+	});
+
+	it('keeps a positive floor for a hidden grid', () => {
+		expect(zoomLimits(0)).toEqual({ min: 0.1, max: 4 });
+		expect(() =>
+			applyZoomBatch({ pxPerMin: 1, scrollTop: 0 }, [], zoomLimits(0))
+		).not.toThrow();
+	});
+
+	it('never raises the minimum above the maximum', () => {
+		expect(zoomLimits(10_000)).toEqual({ min: 4, max: 4 });
+	});
+
+	it('rejects invalid heights and clamps remembered zoom', () => {
+		expect(() => zoomLimits(-1)).toThrow(RangeError);
+		expect(() => zoomLimits(NaN)).toThrow(RangeError);
+		expect(clampZoom(0.3, zoomLimits(720))).toBe(0.5);
+		expect(clampZoom(2, zoomLimits(720))).toBe(2);
+		expect(clampZoom(9, zoomLimits(720))).toBe(4);
+	});
+});
 
 describe('cursor-anchored zoom', () => {
 	it('anchors the time under the pointer for Ctrl and Meta wheel input', () => {

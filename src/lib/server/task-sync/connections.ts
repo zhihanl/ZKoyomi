@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { HttpError } from '../errors.js';
 import { sourceRepository } from '../source-repository.js';
 import { getSourceGeneration } from '../sources.js';
-import { emptySyncOperationalState, taskSyncRepository } from './repository.js';
+import {
+	emptySyncOperationalState,
+	taskSyncRepository,
+	validateReconcileMinutes
+} from './repository.js';
 import { resolveSyncSelection } from './selection.js';
 import { withTaskSyncPaused } from './worker.js';
 
@@ -69,5 +73,28 @@ export function createTaskSyncConnectionService(
 		});
 	}
 
-	return { create, remove };
+	async function configure(revision: string, reconcileMinutes: unknown) {
+		let minutes: number;
+		try {
+			minutes = validateReconcileMinutes(reconcileMinutes);
+		} catch (error) {
+			throw new HttpError(
+				400,
+				error instanceof Error ? error.message : 'Reconcile interval is invalid'
+			);
+		}
+		const current = await repository.read();
+		if (current.revision !== revision)
+			throw new HttpError(
+				409,
+				'Task sync configuration changed. Reload and retry.',
+				true
+			);
+		return repository.save(revision, {
+			...current.configuration,
+			reconcileMinutes: minutes
+		});
+	}
+
+	return { create, remove, configure };
 }
