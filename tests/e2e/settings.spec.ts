@@ -273,7 +273,7 @@ test('shows one-way task sync cards with health and issues', async ({
 	await dialog.getByRole('button', { name: 'Add connection' }).click();
 	await expect.poll(() => requests[0]?.action).toBe('create');
 	expect(confirmation).toContain(
-		'Edits made to mirrored events in Google are overwritten'
+		'Edits made to mirrored events in Google, including reminders, are overwritten'
 	);
 	expect(requests[0]).toMatchObject({
 		taskCalendarId: availableTaskCalendarId,

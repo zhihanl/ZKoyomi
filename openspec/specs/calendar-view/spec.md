@@ -901,8 +901,16 @@ The editor SHALL show a reminder row, first in the details group above Location,
 - **THEN** the menu closes, the row shows 1 hour before, and saving persists a 60-minute reminder
 
 #### Scenario: Remind at the entry time
-- **WHEN** the user selects At time of task for a task due at 17:00
+- **WHEN** the user selects At time of task for a task starting at 16:00 and due at 17:00
+- **THEN** the row shows At time of task and saving persists a 0-minute reminder that notifies at 16:00
+
+#### Scenario: Remind at the due time of a due-only task
+- **WHEN** the user selects At time of task for a task with only a due time of 17:00
 - **THEN** the row shows At time of task and saving persists a 0-minute reminder that notifies at 17:00
+
+#### Scenario: Summary follows the start
+- **WHEN** a task starting at 9:00 and due at 10:00 has a 1 month before custom reminder
+- **THEN** the row summarizes it as 1 month before counted by calendar from the start date
 
 #### Scenario: Remove a reminder
 - **WHEN** the user selects No reminder for an entry that had one

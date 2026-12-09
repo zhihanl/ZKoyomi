@@ -55,7 +55,11 @@ describe('Google Calendar adapter', () => {
 				description: 'Managed',
 				location: '',
 				start: { date: '2026-12-07' },
-				end: { date: '2026-12-08' }
+				end: { date: '2026-12-08' },
+				reminders: {
+					useDefault: false,
+					overrides: [{ method: 'popup', minutes: 1440 }]
+				}
 			}
 		};
 		await writeGoogleSyncEvent(source, calendar.id, write);
@@ -67,6 +71,10 @@ describe('Google Calendar adapter', () => {
 				summary: '⬜ Task',
 				status: 'confirmed',
 				start: { date: '2026-12-07', dateTime: null, timeZone: null },
+				reminders: {
+					useDefault: false,
+					overrides: [{ method: 'popup', minutes: 1440 }]
+				},
 				extendedProperties: {
 					private: {
 						zkoyomiTaskCalendar: 'identity',
@@ -113,12 +121,14 @@ describe('Google Calendar adapter', () => {
 				description: 'Managed',
 				location: '',
 				start: { dateTime: '2026-12-07T09:00:00', timeZone: 'UTC' },
-				end: { dateTime: '2026-12-07T10:00:00', timeZone: 'UTC' }
+				end: { dateTime: '2026-12-07T10:00:00', timeZone: 'UTC' },
+				reminders: { useDefault: false, overrides: [] }
 			}
 		});
 		expect(insert.mock.calls[0][0].requestBody).toMatchObject({
 			id: 'abcdef123',
-			start: { date: null, dateTime: '2026-12-07T09:00:00', timeZone: 'UTC' }
+			start: { date: null, dateTime: '2026-12-07T09:00:00', timeZone: 'UTC' },
+			reminders: { useDefault: false, overrides: [] }
 		});
 		await expect(
 			writeGoogleSyncEvent(source, calendar.id, {

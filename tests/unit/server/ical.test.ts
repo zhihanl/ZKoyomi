@@ -892,7 +892,7 @@ describe('CalDAV iCalendar mapping', () => {
 	});
 
 	it('reads alarms relative to the entry anchor and leaves others opaque', () => {
-		const content = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:alarms\r\nDTSTART:20261207T080000Z\r\nDUE:20261207T100000Z\r\nSUMMARY:Alarms\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT30M\r\nDESCRIPTION:Due soon\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:From start\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20261207T090000Z\r\nDESCRIPTION:Absolute\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER;RELATED=END:-P1D\r\nDESCRIPTION:Mail\r\nSUMMARY:Mail\r\nATTENDEE:mailto:me@example.test\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const content = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:alarms\r\nDTSTART:20261207T080000Z\r\nDUE:20261207T100000Z\r\nSUMMARY:Alarms\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT30M\r\nDESCRIPTION:Due soon\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:From start\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20261207T070000Z\r\nDESCRIPTION:Absolute\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER;RELATED=END:-P1D\r\nDESCRIPTION:Mail\r\nSUMMARY:Mail\r\nATTENDEE:mailto:me@example.test\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR`;
 		const [item] = parseCalendarObject(
 			content,
 			calendar,
@@ -902,16 +902,46 @@ describe('CalDAV iCalendar mapping', () => {
 			'2026-12-07T00:00:00Z',
 			'2026-12-08T00:00:00Z'
 		);
+		// The due-relative 30-minute alarm fires after the start and is omitted;
+		// the due-relative day-before alarm keeps its instant, 22 hours before.
 		expect(item.reminders).toEqual([
-			{ method: 'popup', minutes: 30 },
-			{ method: 'popup', minutes: 135 },
+			{ method: 'popup', minutes: 15 },
 			{ method: 'popup', minutes: 60 },
-			{ method: 'email', minutes: 1440 }
+			{ method: 'email', minutes: 1320 }
 		]);
+	});
+
+	it('anchors due-only task alarms on the due time', () => {
+		const content = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:due-only\r\nDUE:20261207T100000Z\r\nSUMMARY:Due only\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const updated = patchCalendarObject(content, 'due-only', {
+			scope: 'series',
+			reminders: [{ method: 'popup', minutes: 30 }]
+		});
+		expect(updated).toContain('TRIGGER;RELATED=END:-PT30M');
+		const [item] = parseCalendarObject(
+			updated,
+			calendar,
+			source,
+			'https://calendar.example.test/due-only.ics',
+			null,
+			'2026-12-07T00:00:00Z',
+			'2026-12-08T00:00:00Z'
+		);
+		expect(item.reminders).toEqual([{ method: 'popup', minutes: 30 }]);
 	});
 
 	it('writes the managed alarm for events and tasks without disturbing other alarms', () => {
 		const content = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:write\r\nDTSTART:20261207T080000Z\r\nDUE:20261207T100000Z\r\nSUMMARY:Write\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nATTACH;FMTTYPE=audio/basic:ftp://example.test/ping.aud\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER;RELATED=END:-P1D\r\nDESCRIPTION:Mail\r\nSUMMARY:Mail\r\nATTENDEE:mailto:me@example.test\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT10M\r\nDESCRIPTION:Old\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const [legacy] = parseCalendarObject(
+			content,
+			calendar,
+			source,
+			'https://calendar.example.test/write.ics',
+			null,
+			'2026-12-07T00:00:00Z',
+			'2026-12-08T00:00:00Z'
+		);
+		expect(legacy.reminders).toEqual([{ method: 'email', minutes: 1320 }]);
 		const updated = patchCalendarObject(content, 'write', {
 			scope: 'series',
 			reminders: [
@@ -923,9 +953,11 @@ describe('CalDAV iCalendar mapping', () => {
 		expect(updated).toContain(
 			'ATTACH;FMTTYPE=audio/basic:ftp://example.test/ping.aud'
 		);
-		expect(updated).toContain('ATTENDEE:mailto:me@example.test');
+		// Legacy due-relative alarms are replaced by start-relative ones on save.
+		expect(updated).not.toContain('RELATED=END');
 		expect(updated).not.toContain('DESCRIPTION:Old');
-		expect(updated).toContain('TRIGGER;RELATED=END:-PT1H30M');
+		expect(updated).toContain('TRIGGER:-P1D');
+		expect(updated).toContain('TRIGGER:-PT1H30M');
 		expect(updated.match(/BEGIN:VALARM/g)).toHaveLength(3);
 		const [item] = parseCalendarObject(
 			updated,
@@ -973,12 +1005,13 @@ describe('CalDAV iCalendar mapping', () => {
 			},
 			'chore'
 		);
-		expect(dated).toContain('TRIGGER;RELATED=END:-P1D');
+		expect(dated).toContain('TRIGGER:-P1D');
+		expect(dated).not.toContain('RELATED=END');
 		const atTime = patchCalendarObject(dated, 'chore', {
 			scope: 'series',
 			reminders: [{ method: 'popup', minutes: 0 }]
 		});
-		expect(atTime).toContain('TRIGGER;RELATED=END:PT0S');
+		expect(atTime).toContain('TRIGGER:PT0S');
 		expect(
 			parseCalendarObject(
 				atTime,

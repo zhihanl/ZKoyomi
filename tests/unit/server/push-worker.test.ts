@@ -172,6 +172,54 @@ describe('reminder worker', () => {
 		expect(send).toHaveBeenCalledTimes(2);
 	});
 
+	it('triggers timed tasks from their start, or their due time when there is no start', async () => {
+		const start = Temporal.ZonedDateTime.from(
+			'2026-12-11T14:00[America/Denver]'
+		);
+		const due = start.add({ hours: 1 });
+		const timedTask = (
+			id: string,
+			fields: {
+				start: Temporal.ZonedDateTime | null;
+				due: Temporal.ZonedDateTime;
+			},
+			minutes: number
+		): CalendarItem =>
+			event(
+				id,
+				(fields.start ?? fields.due.subtract({ minutes: 30 })).toString(),
+				minutes,
+				{
+					kind: 'task',
+					end: fields.due,
+					task: {
+						status: 'NEEDS-ACTION',
+						completedAt: null,
+						timing: fields.start ? 'start-due' : 'due-only',
+						start: fields.start,
+						due: fields.due
+					}
+				}
+			);
+		const items = [
+			timedTask('from-start', { start, due }, 30),
+			timedTask('from-due', { start: null, due: start }, 30),
+			// Counted from the due time this would fire now; from the start it already passed.
+			timedTask('earlier', { start, due }, 90)
+		];
+		const { worker, send } = harness({
+			items,
+			devices: [device('https://push.test/a')],
+			ledger: { lastTick: '2026-12-11T20:29:30Z', deliveries: {} }
+		});
+		const result = await worker.tick();
+		expect(result.sent).toBe(2);
+		expect(send.mock.calls.map((call) => call[1])).toMatchObject([
+			{ title: 'from-start', body: 'Starts Fri, Dec 11, 2:00 PM · Work' },
+			{ title: 'from-due', body: 'Due Fri, Dec 11, 2:00 PM · Work' }
+		]);
+	});
+
 	it('fires all-day reminders at each device time and day', async () => {
 		const items = [
 			allDayTask('chore', '2026-12-11', 30),

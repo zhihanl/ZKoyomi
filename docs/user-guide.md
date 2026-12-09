@@ -241,12 +241,16 @@ hours, days, or months before. Months count back by calendar from the entry's
 date, so one month before March 31 is February 28. The row summarizes the
 lead time in the largest exact unit; after an entry moves, a month-based lead
 time that no longer matches a calendar month is shown in days. Reminders
-count back from an event's start or a task's due time, follow the entry when
+count back from the entry's start (a task with only a due time counts back
+from that due time), follow the entry when
 it moves, and are stored on the provider entry, so other calendar clients see
 the same alarm. Google reminders cannot be more than 4 weeks before; CalDAV
 reminders can be up to 12 months before. Undated tasks have no reminder. The
 editor manages one popup reminder; extra provider reminders, such as email
-reminders, are preserved and counted in the row.
+reminders, are preserved and counted in the row. Task reminders saved by
+earlier ZKoyomi versions counted back from the due time; they keep notifying
+at the same moment when that moment is not after the task's start, and are
+rewritten relative to the start the next time the reminder is saved.
 
 For all-day entries the menu offers only days and months in **Custom...**, and
 every reminder arrives at the **All-day reminder time** from General settings
@@ -393,13 +397,24 @@ and the mirrored Google events.
 
 Mirroring is one-way. Each scheduled task becomes a Google event whose title
 starts with its state: ⬜ NEEDS-ACTION, 🔄 IN-PROCESS, ✅ COMPLETED, or ❌
-CANCELLED. The event's description, location, and schedule follow the task,
-and the description ends with a note that the event is managed by ZKoyomi.
-Edits made to mirrored events in Google, including time changes or deletions,
+CANCELLED. The event's description, location, schedule, and reminders follow
+the task, and the description ends with a note that the event is managed by
+ZKoyomi. Edits made to mirrored events in Google, including time or reminder
+changes or deletions,
 are overwritten on the next sync and never update the task. Deleting a task
 or removing its schedule deletes its mirrored event. Google events that ZKoyomi
 did not create are never changed. Sync runs in the background while the server
 is running and can also be started manually.
+
+Mirrored reminders keep the task's lead time before the event start (for a
+task with only a due time, the lead time is measured from the 30-minute block
+that ends at the due time). Google allows at most 4 weeks and five reminders
+per event, so longer lead times are shortened to 4 weeks and extra reminders
+are dropped; a task without reminders produces an event without reminders,
+regardless of the Google calendar's defaults. Google notifies for all-day
+reminders at its own time of day rather than the All-day reminder time. If a
+device receives both ZKoyomi reminder notifications and Google notifications
+for the mirrored calendar, it is alerted twice; turn off one of them.
 
 Recurring tasks are mirrored as individual events for their next 7 upcoming
 occurrences; occurrences already mirrored stay in Google after they pass.

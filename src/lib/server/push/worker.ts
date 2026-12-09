@@ -98,9 +98,11 @@ export function buildReminderNotification(
 				: null;
 	const when = formatReminderTime(item, device);
 	const body = [when, calendar?.name].filter(Boolean).join(' · ');
+	const label =
+		item.kind === 'task' && when ? (item.task?.start ? 'Starts ' : 'Due ') : '';
 	return {
 		title: item.title || (item.kind === 'task' ? 'Task' : 'Event'),
-		body: item.kind === 'task' && when ? `Due ${body}` : body,
+		body: `${label}${body}`,
 		url: date ? `/?date=${date.toString()}` : '/',
 		tag
 	};

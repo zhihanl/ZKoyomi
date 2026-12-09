@@ -32,7 +32,12 @@ start of the event title, and each mirrored event's description ends with a
 managed-by-ZKoyomi note.
 
 Mirroring is one-way: edits or deletions made to mirrored events in Google are
-overwritten on the next sync and never change the task. Mirrored events are
+overwritten on the next sync and never change the task. The sync manages the
+title, description, location, schedule, status, and reminders of each
+mirrored event; colour and other Google-only fields are left as set in Google.
+Reminders are written as explicit overrides (`useDefault: false`) with the
+task's lead time before the event start, clamped to Google's 4-week limit and
+five-override maximum. Mirrored events are
 identified by private extended properties and deterministic event IDs; other
 Google events are never changed. Recurring tasks are mirrored as their next 7
 occurrences, and past mirrored occurrences are kept. Removing the sync

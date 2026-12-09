@@ -9,7 +9,7 @@ import {
 	type GoogleSyncEventFields
 } from '../providers/google.js';
 import { getSources } from '../sources.js';
-import { googleTaskEventPatch } from './fields.js';
+import { googleTaskEventPatch, sameGoogleReminders } from './fields.js';
 import {
 	mirroredEventId,
 	planTaskMirror,
@@ -103,7 +103,8 @@ function matches(event: GoogleEvent, desired: DesiredEvent): boolean {
 	if (
 		(event.summary ?? '') !== fields.summary ||
 		(event.description ?? '') !== fields.description ||
-		(event.location ?? '') !== fields.location
+		(event.location ?? '') !== fields.location ||
+		!sameGoogleReminders(event.reminders, fields.reminders)
 	)
 		return false;
 	const expected = desired.schedule;

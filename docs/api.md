@@ -168,13 +168,16 @@ with whole minutes from 0 to 527040 (twelve calendar months). Writable CalDAV
 events and tasks and Google events accept it on creation and patches; send
 the full list, because the server replaces the representable reminders with
 exactly that list. Google rejects reminders over 40320 minutes (4 weeks) with 400. Each calendar's `capabilities.reminderLimitMinutes` reports its limit.
-Minutes count back from an event's start or a task's due time (its start when
-no due time exists). On CalDAV, each reminder is a `DISPLAY` or `EMAIL`
-`VALARM` with a relative `TRIGGER`; tasks with a `DUE` use `RELATED=END`.
+Minutes count back from an entry's start, or from a task's due time when it
+has no start. On CalDAV, each reminder is a `DISPLAY` or `EMAIL`
+`VALARM` with a relative `TRIGGER`; tasks with a `DUE` and no `DTSTART` use
+`RELATED=END`.
 Alarms the editor cannot represent (audio or procedure actions, or triggers
 that resolve after the anchor) are preserved untouched and omitted from
 `reminders`. Absolute `DATE-TIME` triggers are reported as the offset from the
-entry's anchor. Occurrence-scoped patches write alarms only on the detached
+entry's anchor. Due-relative alarms on tasks that have a start are reported as
+start-relative offsets when representable and replaced on the next reminder
+write. Occurrence-scoped patches write alarms only on the detached
 occurrence.
 Raw `custom` rule strings can be preserved, not newly authored; the editor's
 Custom dialog authors the validated structured fields above. Recurring tasks

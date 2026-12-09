@@ -37,12 +37,13 @@ function task(
 }
 
 describe('reminder helpers', () => {
-	it('anchors events to their start and tasks to their due time', () => {
+	it('anchors events and tasks to their start and due-only tasks to their due time', () => {
 		const start = zoned('2026-03-31T09:00');
 		const due = zoned('2026-03-31T17:00');
 		expect(reminderAnchor({ kind: 'event', start, task: null })).toBe(start);
-		expect(reminderAnchor(task(start, due))).toBe(due);
+		expect(reminderAnchor(task(start, due))).toBe(start);
 		expect(reminderAnchor(task(start, null))).toBe(start);
+		expect(reminderAnchor(task(null, due))).toBe(due);
 		expect(reminderAnchor(task(null, null))).toBeNull();
 	});
 
@@ -130,6 +131,17 @@ describe('reminder helpers', () => {
 		};
 		expect(reminderTrigger(event, 30, device)?.toString()).toBe(
 			'2026-12-11T20:30:00Z'
+		);
+		const timedTask = task(
+			zoned('2026-12-11T09:00'),
+			zoned('2026-12-11T10:00')
+		);
+		expect(reminderTrigger(timedTask, 30, device)?.toString()).toBe(
+			'2026-12-11T15:30:00Z'
+		);
+		const dueOnly = task(null, zoned('2026-12-11T17:00'));
+		expect(reminderTrigger(dueOnly, 30, device)?.toString()).toBe(
+			'2026-12-11T23:30:00Z'
 		);
 		const allDayTask = task(null, Temporal.PlainDate.from('2026-12-11'));
 		expect(reminderTrigger(allDayTask, 1440, device)?.toString()).toBe(

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-mirror-task-reminders-from-start -->
+
+### mirror-task-reminders-from-start
+
+- **BREAKING** Task reminders count back from the task's start instead of its due time; due-only tasks keep counting back from the due time. New CalDAV task alarms are written relative to `DTSTART`, with `RELATED=END` used only for due-only tasks. Push notifications, the editor's reminder summary, and month-based custom offsets follow the new anchor.
+- Existing due-relative task alarms keep their trigger instant when it is not after the task start; alarms whose trigger falls after the start are left untouched and unmanaged until the reminder is saved again, when they are replaced.
+- Task calendar sync mirrors each task's reminders onto its Google events as the managed reminder set: same lead time before the mirrored event's start, popup and email methods preserved, reminders beyond Google's 4-week limit clamped, and tasks without reminders producing events without reminders. Reminder edits made in Google are overwritten on the next sync like other managed fields; colour and other Google-only fields are still preserved.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-mirror-task-reminders-from-start/proposal.md)
+
 ## [0.6.0] - 2026-12-09
 
 <!-- openspec-archive: 2026-12-08-add-entry-search -->

@@ -187,7 +187,11 @@ describe('one-way task mirror runner', () => {
 			summary: '✅ Edited',
 			start: { dateTime: '2026-06-01T15:00:00Z' },
 			end: { dateTime: '2026-06-01T16:00:00Z' },
-			reminders: { useDefault: false }
+			colorId: '7',
+			reminders: {
+				useDefault: false,
+				overrides: [{ method: 'popup', minutes: 5 }]
+			}
 		});
 		const deleted = eventFor('deleted')!;
 		google.set(deleted.id!, { ...deleted, status: 'cancelled' });
@@ -197,11 +201,61 @@ describe('one-way task mirror runner', () => {
 			summary: '⬜ Edited',
 			start: { dateTime: '2026-06-01T09:00:00+00:00' },
 			end: { dateTime: '2026-06-01T09:30:00+00:00' },
-			reminders: { useDefault: false }
+			colorId: '7',
+			reminders: { useDefault: false, overrides: [] }
 		});
 		expect(eventFor('deleted')).toMatchObject({
 			status: 'confirmed',
 			summary: '⬜ Deleted'
+		});
+	});
+
+	it('mirrors task reminders and updates events when they change', async () => {
+		const alarm = (trigger: string) =>
+			`BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:${trigger}\r\nDESCRIPTION:Ping\r\nEND:VALARM`;
+		mocks.fetchCaldavSyncSnapshot.mockResolvedValue([
+			task(
+				'reminded',
+				'SUMMARY:Reminded',
+				'DTSTART:20260601T090000Z',
+				'DUE:20260601T100000Z',
+				alarm('-PT30M')
+			)
+		]);
+		await syncTaskConnection('connection', now);
+		expect(eventFor('reminded')?.reminders).toEqual({
+			useDefault: false,
+			overrides: [{ method: 'popup', minutes: 30 }]
+		});
+
+		mocks.writeGoogleSyncEvent.mockClear();
+		await syncTaskConnection('connection', now);
+		expect(mocks.writeGoogleSyncEvent).not.toHaveBeenCalled();
+
+		mocks.fetchCaldavSyncSnapshot.mockResolvedValue([
+			task(
+				'reminded',
+				'SUMMARY:Reminded',
+				'DTSTART:20260601T090000Z',
+				'DUE:20260601T100000Z',
+				alarm('-PT30M'),
+				alarm('-P1D')
+			)
+		]);
+		await syncTaskConnection('connection', now);
+		expect(mocks.writeGoogleSyncEvent).toHaveBeenCalledTimes(1);
+		expect(mocks.writeGoogleSyncEvent.mock.calls[0][2]).toMatchObject({
+			action: 'update',
+			fields: {
+				summary: '⬜ Reminded',
+				reminders: {
+					useDefault: false,
+					overrides: [
+						{ method: 'popup', minutes: 30 },
+						{ method: 'popup', minutes: 1440 }
+					]
+				}
+			}
 		});
 	});
 

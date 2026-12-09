@@ -169,6 +169,47 @@ test('sets preset and custom reminders on a CalDAV event and keeps them through 
 	}
 });
 
+test('counts task reminders back from the start', async ({ page }) => {
+	await fixedClock(page);
+	const editor = await openDraft(page);
+	const title = `Task reminder ${Date.now()}`;
+	await editor.getByLabel('Type').selectOption('task');
+	await editor.getByLabel('Title').fill(title);
+	await editor.getByLabel('Starts').fill('2026-12-30T23:00');
+	await editor.getByLabel('Ends', { exact: true }).fill('2026-12-31T01:00');
+	await reminderButton(page).click();
+	const menu = page.getByRole('menu', { name: 'Reminder options' });
+	await menu.getByRole('menuitemradio', { name: 'Custom...' }).click();
+	const popup = page.getByRole('dialog', { name: 'Custom reminder' });
+	await popup.getByLabel('Reminder amount').fill('1');
+	await popup.getByLabel('Reminder unit').selectOption('months');
+	await popup.getByRole('button', { name: 'Done' }).click();
+	await expect(reminderButton(page)).toHaveText(/1 month before/);
+	const creation = page.waitForResponse(
+		(response) =>
+			response.request().method() === 'POST' &&
+			response.url().endsWith('/api/items')
+	);
+	await editor.getByRole('button', { name: 'Save' }).click();
+	const created = await (await creation).json();
+	try {
+		await expect(editor).toHaveCount(0);
+		// One month before the December 30 start is November 30: 30 days, not
+		// the 31 days a December 31 due anchor would give.
+		expect((await readItems(page, title))[0]?.reminders).toEqual([
+			{ method: 'popup', minutes: 30 * 1440 }
+		]);
+		await page.goto('/?date=2026-12-30');
+		await page
+			.getByRole('button', { name: new RegExp(`^${title}, `) })
+			.first()
+			.click();
+		await expect(reminderButton(page)).toHaveText(/1 month before/);
+	} finally {
+		await page.request.delete(`/api/items/${encodeURIComponent(created.id)}`);
+	}
+});
+
 test('all-day tasks describe the all-day reminder time and disable reminders without a date', async ({
 	page
 }) => {

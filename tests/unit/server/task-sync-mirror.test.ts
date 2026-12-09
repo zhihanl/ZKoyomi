@@ -57,14 +57,22 @@ describe('task mirror planning', () => {
 	});
 
 	it('applies exclusions and overrides to occurrences', () => {
+		const alarm = (trigger: string) => [
+			'BEGIN:VALARM',
+			'ACTION:DISPLAY',
+			`TRIGGER:${trigger}`,
+			'DESCRIPTION:Ping',
+			'END:VALARM'
+		];
 		const result = plan([
-			[...series, 'EXDATE;VALUE=DATE:20260502'],
+			[...series, 'EXDATE;VALUE=DATE:20260502', ...alarm('-P1D')],
 			[
 				'UID:series',
 				'RECURRENCE-ID;VALUE=DATE:20260503',
 				'SUMMARY:Water plants early',
 				'STATUS:COMPLETED',
-				'DTSTART;VALUE=DATE:20260503'
+				'DTSTART;VALUE=DATE:20260503',
+				...alarm('-P2D')
 			]
 		]);
 		expect(result.events.map((event) => event.occurrence)).not.toContain(
@@ -72,7 +80,15 @@ describe('task mirror planning', () => {
 		);
 		expect(
 			result.events.find((event) => event.occurrence === '2026-05-03')?.fields
-		).toMatchObject({ title: 'Water plants early', status: 'COMPLETED' });
+		).toMatchObject({
+			title: 'Water plants early',
+			status: 'COMPLETED',
+			reminders: [{ method: 'popup', minutes: 2880 }]
+		});
+		expect(
+			result.events.find((event) => event.occurrence === '2026-05-04')?.fields
+				.reminders
+		).toEqual([{ method: 'popup', minutes: 1440 }]);
 		expect(result.events).toHaveLength(7);
 	});
 

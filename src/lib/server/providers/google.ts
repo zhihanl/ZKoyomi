@@ -294,7 +294,10 @@ export async function listGoogleSyncEvents(
 }
 
 export type GoogleSyncEventFields = Required<
-	Pick<GoogleEvent, 'summary' | 'description' | 'location' | 'start' | 'end'>
+	Pick<
+		GoogleEvent,
+		'summary' | 'description' | 'location' | 'start' | 'end' | 'reminders'
+	>
 >;
 
 export type GoogleSyncWrite =

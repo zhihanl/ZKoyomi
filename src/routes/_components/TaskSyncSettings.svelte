@@ -138,7 +138,7 @@
 		if (!selectedTaskCalendar || !selectedGoogleCalendar) return;
 		if (
 			!window.confirm(
-				'Tasks in this calendar will be mirrored to Google as events with state emoji prefixes. Edits made to mirrored events in Google are overwritten. Existing Google events are not changed. Continue?'
+				'Tasks in this calendar will be mirrored to Google as events with state emoji prefixes and the task reminders. Edits made to mirrored events in Google, including reminders, are overwritten. Existing Google events are not changed. Continue?'
 			)
 		)
 			return;
@@ -184,9 +184,10 @@
 		once.
 	</p>
 	<p class="warning">
-		Mirroring is one-way: changes made to mirrored events in Google are
-		overwritten and never update tasks. Existing Google events are not changed.
-		Different URLs that alias the same CalDAV calendar cannot be detected.
+		Mirroring is one-way: changes made to mirrored events in Google, including
+		reminders, are overwritten and never update tasks. Existing Google events
+		are not changed. Different URLs that alias the same CalDAV calendar cannot
+		be detected.
 	</p>
 	{#if error}<p role="alert">{error}</p>{/if}
 

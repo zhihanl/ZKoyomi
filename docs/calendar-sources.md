@@ -73,12 +73,16 @@ are managed through Sources and are separate from browser-local grid visibility.
 
 Reminders set in the editor are written to the CalDAV object as `VALARM`
 components with `ACTION:DISPLAY` (or `EMAIL` for preserved email reminders), a
-relative negative `TRIGGER`, and the entry title as `DESCRIPTION`. Events
-trigger relative to `DTSTART`; tasks with a `DUE` use `TRIGGER;RELATED=END`
-so the reminder follows the due time, and tasks without `DUE` trigger relative
-to `DTSTART`. Saving replaces only alarms that the editor represents; audio
+relative negative `TRIGGER`, and the entry title as `DESCRIPTION`. Events and
+tasks trigger relative to `DTSTART`; tasks with a `DUE` but no `DTSTART` use
+`TRIGGER;RELATED=END` so the reminder follows the due time. Saving replaces
+only alarms that the editor represents; audio
 and procedure alarms, and alarms whose trigger cannot be expressed as a
-positive offset before the anchor, are carried through unchanged. Existing
+positive offset before the anchor, are carried through unchanged. Display and
+email alarms with `RELATED=END` on a task that has a `DTSTART` (as written by
+earlier ZKoyomi versions) are read as the equivalent start-relative offset when
+their trigger is not after the start, are otherwise omitted, and are replaced
+whenever the reminder is saved. Existing
 relative alarms keep their offsets when an entry moves. Series edits write
 the alarm on the master and its exceptions; editing a single occurrence writes
 it only on the detached copy. Other CalDAV clients see the same alarm, but how
@@ -99,6 +103,7 @@ Mirroring is one-way and never writes to CalDAV. The sync worker requires a
 complete CalDAV task snapshot before updating Google; provider errors or an
 unavailable collection pause that run and are shown in the connection health
 without treating the collection as empty. Undated and unsupported tasks are
-reported on the connection card. See the [user guide](./user-guide.md#settings)
-for status emojis, recurrence, overwrite, and removal behavior.
+reported on the connection card. Representable task `VALARM`s (see above) are
+mirrored as Google reminders. See the [user guide](./user-guide.md#settings)
+for status emojis, recurrence, reminders, overwrite, and removal behavior.
 for matching, status emojis, deletion propagation, and removal behavior.

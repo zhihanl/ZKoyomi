@@ -33,7 +33,7 @@ export function reminderAnchor(
 	item: Pick<CalendarItem, 'kind' | 'start' | 'task'>
 ): CalendarDateTime | null {
 	if (item.kind === 'task')
-		return item.task?.due ?? item.task?.start ?? item.start;
+		return item.task?.start ?? item.task?.due ?? item.start;
 	return item.start;
 }
 

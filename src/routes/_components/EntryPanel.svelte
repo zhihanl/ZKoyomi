@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { Temporal } from 'temporal-polyfill';
 	import {
 		editableRecurrence,
 		isRecurring,
@@ -111,18 +110,14 @@
 	const selectedCalendar = $derived(
 		calendars.find((calendar) => calendar.id === editorCalendarId) ?? null
 	);
-	// Reminders count back from an event's start or a task's due time.
+	// Reminders count back from the start, or from a due-only task's due time.
 	const reminderAnchor = $derived.by(() => {
-		if (editorKind === 'task') {
-			if (!editorAllDay) return editorEnd;
-			try {
-				return Temporal.PlainDate.from(editorEnd.slice(0, 10))
-					.subtract({ days: 1 })
-					.toString();
-			} catch {
-				return '';
-			}
-		}
+		if (
+			editorKind === 'task' &&
+			!editorAllDay &&
+			selectedItem?.task?.timing === 'due-only'
+		)
+			return editorEnd;
 		return editorAllDay ? editorStart.slice(0, 10) : editorStart;
 	});
 	const remindersAvailable = $derived(

@@ -810,11 +810,13 @@ function alarmLines(
 	draft: {
 		title: string;
 		kind: 'event' | 'task';
+		start?: CalendarDateTime | null;
 		end?: CalendarDateTime | null;
 	}
 ): string[] {
 	const duration = ICAL.Duration.fromSeconds(-reminder.minutes * 60);
-	const related = draft.kind === 'task' && draft.end ? ';RELATED=END' : '';
+	const related =
+		draft.kind === 'task' && !draft.start && draft.end ? ';RELATED=END' : '';
 	return [
 		'BEGIN:VALARM',
 		`ACTION:${reminder.method === 'email' ? 'EMAIL' : 'DISPLAY'}`,
