@@ -890,6 +890,145 @@ describe('CalDAV iCalendar mapping', () => {
 		expect(item.description).toBe('Agenda\nDecisions');
 	});
 
+	it('reads alarms relative to the entry anchor and leaves others opaque', () => {
+		const content = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:alarms\r\nDTSTART:20261207T080000Z\r\nDUE:20261207T100000Z\r\nSUMMARY:Alarms\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT30M\r\nDESCRIPTION:Due soon\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:From start\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20261207T090000Z\r\nDESCRIPTION:Absolute\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER;RELATED=END:-P1D\r\nDESCRIPTION:Mail\r\nSUMMARY:Mail\r\nATTENDEE:mailto:me@example.test\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const [item] = parseCalendarObject(
+			content,
+			calendar,
+			source,
+			'https://calendar.example.test/alarms.ics',
+			null,
+			'2026-12-07T00:00:00Z',
+			'2026-12-08T00:00:00Z'
+		);
+		expect(item.reminders).toEqual([
+			{ method: 'popup', minutes: 30 },
+			{ method: 'popup', minutes: 135 },
+			{ method: 'popup', minutes: 60 },
+			{ method: 'email', minutes: 1440 }
+		]);
+	});
+
+	it('writes the managed alarm for events and tasks without disturbing other alarms', () => {
+		const content = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:write\r\nDTSTART:20261207T080000Z\r\nDUE:20261207T100000Z\r\nSUMMARY:Write\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nATTACH;FMTTYPE=audio/basic:ftp://example.test/ping.aud\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER;RELATED=END:-P1D\r\nDESCRIPTION:Mail\r\nSUMMARY:Mail\r\nATTENDEE:mailto:me@example.test\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT10M\r\nDESCRIPTION:Old\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR`;
+		const updated = patchCalendarObject(content, 'write', {
+			scope: 'series',
+			reminders: [
+				{ method: 'email', minutes: 1440 },
+				{ method: 'popup', minutes: 90 }
+			]
+		});
+		expect(updated).toContain('ACTION:AUDIO');
+		expect(updated).toContain(
+			'ATTACH;FMTTYPE=audio/basic:ftp://example.test/ping.aud'
+		);
+		expect(updated).toContain('ATTENDEE:mailto:me@example.test');
+		expect(updated).not.toContain('DESCRIPTION:Old');
+		expect(updated).toContain('TRIGGER;RELATED=END:-PT1H30M');
+		expect(updated.match(/BEGIN:VALARM/g)).toHaveLength(3);
+		const [item] = parseCalendarObject(
+			updated,
+			calendar,
+			source,
+			'https://calendar.example.test/write.ics',
+			null,
+			'2026-12-07T00:00:00Z',
+			'2026-12-08T00:00:00Z'
+		);
+		expect(item.reminders).toEqual([
+			{ method: 'email', minutes: 1440 },
+			{ method: 'popup', minutes: 90 }
+		]);
+
+		const cleared = patchCalendarObject(updated, 'write', {
+			scope: 'series',
+			reminders: []
+		});
+		expect(cleared).toContain('ACTION:AUDIO');
+		expect(cleared.match(/BEGIN:VALARM/g)).toHaveLength(1);
+
+		const event = createCalendarObject(
+			{
+				kind: 'event',
+				title: 'Launch',
+				allDay: false,
+				start: Temporal.ZonedDateTime.from('2026-12-07T09:00:00[UTC]'),
+				end: Temporal.ZonedDateTime.from('2026-12-07T10:00:00[UTC]'),
+				reminders: [{ method: 'popup', minutes: 3 * 1440 }]
+			},
+			'launch'
+		);
+		expect(event).toContain(
+			'BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-P3D\r\nDESCRIPTION:Launch\r\nEND:VALARM'
+		);
+		const dated = createCalendarObject(
+			{
+				kind: 'task',
+				title: 'Chore',
+				allDay: true,
+				start: Temporal.PlainDate.from('2026-12-11'),
+				end: Temporal.PlainDate.from('2026-12-12'),
+				reminders: [{ method: 'popup', minutes: 1440 }]
+			},
+			'chore'
+		);
+		expect(dated).toContain('TRIGGER;RELATED=END:-P1D');
+		const atTime = patchCalendarObject(dated, 'chore', {
+			scope: 'series',
+			reminders: [{ method: 'popup', minutes: 0 }]
+		});
+		expect(atTime).toContain('TRIGGER;RELATED=END:PT0S');
+		expect(
+			parseCalendarObject(
+				atTime,
+				calendar,
+				source,
+				'https://calendar.example.test/chore.ics',
+				null,
+				'2026-12-01T00:00:00Z',
+				'2026-12-31T00:00:00Z'
+			)[0].reminders
+		).toEqual([{ method: 'popup', minutes: 0 }]);
+		const [chore] = parseCalendarObject(
+			dated,
+			calendar,
+			source,
+			'https://calendar.example.test/chore.ics',
+			null,
+			'2026-12-01T00:00:00Z',
+			'2026-12-31T00:00:00Z'
+		);
+		expect(chore.reminders).toEqual([{ method: 'popup', minutes: 1440 }]);
+	});
+
+	it('keeps relative alarms when a series moves and scopes alarm edits to a detached occurrence', async () => {
+		const content = await readFile(fixture, 'utf8');
+		const withReminder = patchCalendarObject(
+			content,
+			'weekly-event@example.test',
+			{ scope: 'series', reminders: [{ method: 'popup', minutes: 20 }] }
+		);
+		expect(withReminder).toContain('TRIGGER:-PT20M');
+		const moved = patchCalendarObject(
+			withReminder,
+			'weekly-event@example.test',
+			{
+				scope: 'series',
+				start: '2026-12-07T10:00:00Z',
+				end: '2026-12-07T11:00:00Z'
+			}
+		);
+		expect(moved).toContain('TRIGGER:-PT20M');
+		const occurrence = patchCalendarObject(
+			moved,
+			'weekly-event@example.test',
+			{ scope: 'occurrence', reminders: [{ method: 'popup', minutes: 5 }] },
+			'2026-12-09T10:00:00Z'
+		);
+		expect(occurrence).toContain('TRIGGER:-PT5M');
+		expect(occurrence).toContain('TRIGGER:-PT20M');
+	});
+
 	it('creates a RECURRENCE-ID override when patching an unmodified occurrence', async () => {
 		const content = await readFile(fixture, 'utf8');
 		const updated = patchCalendarObject(

@@ -330,6 +330,24 @@ async function sourceForItem(id: string): Promise<ServerSource> {
 	return (await sourceForCalendarId(calendarId)).source;
 }
 
+const itemWriteListeners = new Set<() => void>();
+
+/** Runs `listener` after any item is created, changed, or deleted here. */
+export function onItemWrite(listener: () => void): () => void {
+	itemWriteListeners.add(listener);
+	return () => itemWriteListeners.delete(listener);
+}
+
+function notifyItemWrite(): void {
+	for (const listener of itemWriteListeners) {
+		try {
+			listener();
+		} catch {
+			// Listeners must not disturb the write that triggered them.
+		}
+	}
+}
+
 export async function patchItem(
 	id: string,
 	patch: ServerItemPatch
@@ -355,6 +373,7 @@ export async function patchItem(
 			: await patchGoogleItem(source, id, patch, targetCalendar);
 	} finally {
 		providerCache.invalidate();
+		notifyItemWrite();
 	}
 }
 
@@ -370,6 +389,7 @@ export async function deleteItem(
 		else await deleteGoogleItem(source, id, etag, options);
 	} finally {
 		providerCache.invalidate();
+		notifyItemWrite();
 	}
 }
 
@@ -383,6 +403,7 @@ export async function createItem(
 			? await createCaldavItem(source, calendarId, draft)
 			: await createGoogleItem(source, calendarId, draft);
 	providerCache.invalidate();
+	notifyItemWrite();
 	return item;
 }
 

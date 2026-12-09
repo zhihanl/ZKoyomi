@@ -1,5 +1,10 @@
 import { Temporal } from 'temporal-polyfill';
 import type { CalendarViewMode } from './types.js';
+import {
+	MAX_REMINDER_MINUTES,
+	defaultAllDayReminderTime,
+	parseAllDayReminderTime
+} from './reminders.js';
 
 export const preferenceKey = 'zkoyomi.general';
 export const snapIntervals = [5, 10, 15, 30, 60] as const;
@@ -37,6 +42,12 @@ export interface GeneralPreferences {
 	defaultEventCalendarId?: string | null;
 	/** Calendar grid view shown when the app loads. */
 	defaultView?: CalendarViewMode;
+	/** Minutes before the start applied to new events; null for none. */
+	defaultEventReminderMinutes?: number | null;
+	/** Minutes before the due time applied to new dated tasks; null for none. */
+	defaultTaskReminderMinutes?: number | null;
+	/** `HH:MM` time of day when all-day reminders are sent on this device. */
+	allDayReminderTime?: string;
 }
 export const defaultPreferences: GeneralPreferences = {
 	version: 1,
@@ -47,7 +58,10 @@ export const defaultPreferences: GeneralPreferences = {
 	snapMinutes: 15,
 	defaultTaskCalendarId: null,
 	defaultEventCalendarId: null,
-	defaultView: 'week'
+	defaultView: 'week',
+	defaultEventReminderMinutes: null,
+	defaultTaskReminderMinutes: null,
+	allDayReminderTime: defaultAllDayReminderTime
 };
 
 function isTheme(value: unknown): value is Theme {
@@ -64,6 +78,27 @@ export function resolveTheme(theme: Theme, systemDark: boolean): ResolvedTheme {
 
 export function isDarkTheme(theme: ResolvedTheme): boolean {
 	return theme !== 'light' && theme !== 'catppuccin-latte';
+}
+
+function optionalMinutes(value: object, key: string): number | null {
+	const minutes = (value as Record<string, unknown>)[key];
+	if (minutes === undefined || minutes === null) return null;
+	if (
+		typeof minutes !== 'number' ||
+		!Number.isInteger(minutes) ||
+		minutes < 0 ||
+		minutes > MAX_REMINDER_MINUTES
+	)
+		throw new TypeError('Default reminder is invalid');
+	return minutes;
+}
+
+function allDayTime(value: object): string {
+	const time = (value as Record<string, unknown>).allDayReminderTime;
+	if (time === undefined) return defaultAllDayReminderTime;
+	if (!parseAllDayReminderTime(time))
+		throw new TypeError('All-day reminder time is invalid');
+	return time as string;
 }
 
 function optionalId(value: object, key: string): string | null {
@@ -124,8 +159,39 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 		defaultView:
 			'defaultView' in value && value.defaultView !== undefined
 				? (value.defaultView as CalendarViewMode)
-				: 'week'
+				: 'week',
+		defaultEventReminderMinutes: optionalMinutes(
+			value,
+			'defaultEventReminderMinutes'
+		),
+		defaultTaskReminderMinutes: optionalMinutes(
+			value,
+			'defaultTaskReminderMinutes'
+		),
+		allDayReminderTime: allDayTime(value)
 	};
+}
+
+/** The reminder list a new entry starts with, when its calendar supports reminders. */
+export function defaultReminders<
+	T extends { capabilities?: { reminders: string } }
+>(
+	preferences: Pick<
+		GeneralPreferences,
+		'defaultEventReminderMinutes' | 'defaultTaskReminderMinutes'
+	>,
+	kind: 'event' | 'task',
+	calendar: T | null | undefined,
+	dated = true
+): { method: 'popup'; minutes: number }[] {
+	if (!dated || calendar?.capabilities?.reminders !== 'read-write') return [];
+	const minutes =
+		kind === 'event'
+			? preferences.defaultEventReminderMinutes
+			: preferences.defaultTaskReminderMinutes;
+	return minutes === null || minutes === undefined
+		? []
+		: [{ method: 'popup', minutes }];
 }
 
 export function readPreferences(

@@ -486,9 +486,13 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await expect(
 		page.locator('.hour-label[data-time-zone="UTC"][data-hour="13"]')
 	).toHaveText('13:00');
+	// Midnight labels at the grid edges stay hidden in every time format.
 	await expect(
 		page.locator('.hour-label[data-time-zone="UTC"][data-hour="0"]')
-	).toHaveText('00:00');
+	).toHaveCount(0);
+	await expect(
+		page.locator('.hour-label[data-time-zone="UTC"][data-hour="1"]')
+	).toHaveText('01:00');
 	await page.getByLabel('Time snap interval').selectOption('30');
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 	expect(

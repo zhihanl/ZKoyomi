@@ -11,6 +11,7 @@ import {
 	isRecurrenceDay,
 	recurrenceRuleError
 } from '../calendar/recurrence.js';
+import { MAX_REMINDER_MINUTES } from '../calendar/reminders.js';
 
 function record(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -85,11 +86,11 @@ function validateReminders(value: unknown): CalendarItem['reminders'] | null {
 			typeof reminder.minutes !== 'number' ||
 			!Number.isInteger(reminder.minutes) ||
 			reminder.minutes < 0 ||
-			reminder.minutes > 10080
+			reminder.minutes > MAX_REMINDER_MINUTES
 		) {
 			throw new HttpError(
 				400,
-				'Reminder must contain a supported method and minutes'
+				'Reminder must contain a supported method and minutes up to 12 months'
 			);
 		}
 		return { method: reminder.method, minutes: reminder.minutes };

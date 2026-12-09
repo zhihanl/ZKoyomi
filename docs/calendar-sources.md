@@ -69,6 +69,22 @@ enables every discovered calendar, including calendars discovered later.
 Temporarily unavailable disabled calendars retain their selection. These IDs
 are managed through Sources and are separate from browser-local grid visibility.
 
+## Reminders on CalDAV entries
+
+Reminders set in the editor are written to the CalDAV object as `VALARM`
+components with `ACTION:DISPLAY` (or `EMAIL` for preserved email reminders), a
+relative negative `TRIGGER`, and the entry title as `DESCRIPTION`. Events
+trigger relative to `DTSTART`; tasks with a `DUE` use `TRIGGER;RELATED=END`
+so the reminder follows the due time, and tasks without `DUE` trigger relative
+to `DTSTART`. Saving replaces only alarms that the editor represents; audio
+and procedure alarms, and alarms whose trigger cannot be expressed as a
+positive offset before the anchor, are carried through unchanged. Existing
+relative alarms keep their offsets when an entry moves. Series edits write
+the alarm on the master and its exceptions; editing a single occurrence writes
+it only on the detached copy. Other CalDAV clients see the same alarm, but how
+they display all-day alarms varies; ZKoyomi always notifies at the device's
+All-day reminder time.
+
 ## Task calendar sync
 
 The **Settings -> Sync** section can mirror an enabled task-capable CalDAV

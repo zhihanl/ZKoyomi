@@ -1477,7 +1477,10 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 		.locator('.all-day-cell')
 		.first()
 		.dblclick({ position: { x: 1, y: 1 } });
-	await expect(page.getByLabel('All day')).toBeChecked();
+	await expect(page.getByLabel('All day')).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
 	const allDayStart = await page.getByLabel('Starts').inputValue();
 	const allDayEnd = await page.getByLabel('Ends (exclusive)').inputValue();
 	expect(allDayStart).toBe(allDayDate);
@@ -1675,7 +1678,10 @@ test('dragging a later all-day occurrence to the timed grid converts all occurre
 		await page.keyboard.press('Escape');
 		await timed.first().click();
 		await expect(editor.getByLabel('Starts')).toHaveValue('2026-12-07T09:00');
-		await expect(editor.getByLabel('All day')).not.toBeChecked();
+		await expect(editor.getByLabel('All day')).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
 		await page.keyboard.press('Escape');
 		await page.reload();
 		await expect(timed).toHaveCount(7);
@@ -2028,9 +2034,9 @@ for (const kind of ['event', 'task'] as const) {
 		await page
 			.getByRole('menuitemradio', { name: 'Every day', exact: true })
 			.click();
-		await expect(page.locator('[data-draft-preview]').first()).toContainText(
-			'↻'
-		);
+		await expect(
+			page.locator('[data-draft-preview] .repeat-indicator').first()
+		).toBeVisible();
 		const creation = page.waitForResponse(
 			(response) =>
 				response.request().method() === 'POST' &&
@@ -2231,9 +2237,10 @@ test('prompts for recurring grid moves and resizes even with Control, and cancel
 	await expect(block).toBeVisible();
 	await block.click();
 	const editor = page.getByRole('complementary', { name: 'Entry editor' });
-	await expect(editor.locator('.recurrence-summary')).toContainText(
-		'Daily for 5 occurrences'
-	);
+	await expect(editor.locator('.recurrence-summary')).toHaveCount(0);
+	await expect(
+		editor.getByRole('button', { name: 'Repeat', exact: true })
+	).toContainText('Daily for 5 occurrences');
 	await editor.getByLabel('Title').fill('Recurring Google renamed');
 	await editor.getByRole('button', { name: 'Save' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Edit recurring entry' });

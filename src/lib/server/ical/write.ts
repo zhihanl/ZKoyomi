@@ -5,9 +5,11 @@ import type {
 	CalendarItem,
 	RecurrenceRule,
 	DeleteScope,
+	Reminder,
 	TaskInfo
 } from '../../calendar/types.js';
 import { getProperty, getValue, isTime } from './shared.js';
+import { writeAlarms } from './alarms.js';
 import {
 	commonRule,
 	replaceRecurrence,
@@ -245,6 +247,7 @@ export function patchCalendarObject(
 		recurrence?: RecurrenceRule | null;
 		recurrenceRule?: RecurrenceRule | null;
 		confirmRecurrenceChange?: boolean;
+		reminders?: Reminder[] | null;
 	},
 	recurrenceId?: string | null
 ): string {
@@ -384,8 +387,19 @@ export function patchCalendarObject(
 			target.removeAllProperties('percent-complete');
 		}
 	}
+	const applyReminders = () => {
+		if (patch.reminders === undefined) return;
+		const components =
+			patch.scope === 'occurrence' && recurrenceId
+				? [target]
+				: root
+						.getAllSubcomponents()
+						.filter((entry) => getValue(entry, 'uid') === locatorUid);
+		for (const entry of components) writeAlarms(entry, patch.reminders ?? []);
+	};
 	if (patch.scope === 'series' && changingDateType) {
 		convertSeriesDateType(root, master, selected, patch);
+		applyReminders();
 		return root.toString();
 	}
 	if (isTask && patch.start === null && patch.end === null) {
@@ -464,6 +478,7 @@ export function patchCalendarObject(
 			if (patch.end) updateTimeProperty(target, 'dtend', patch.end);
 		}
 	}
+	applyReminders();
 	return root.toString();
 }
 
@@ -790,6 +805,28 @@ export function detachCalendarOccurrence(
 	};
 }
 
+function alarmLines(
+	reminder: Reminder,
+	draft: {
+		title: string;
+		kind: 'event' | 'task';
+		end?: CalendarDateTime | null;
+	}
+): string[] {
+	const duration = ICAL.Duration.fromSeconds(-reminder.minutes * 60);
+	const related = draft.kind === 'task' && draft.end ? ';RELATED=END' : '';
+	return [
+		'BEGIN:VALARM',
+		`ACTION:${reminder.method === 'email' ? 'EMAIL' : 'DISPLAY'}`,
+		`TRIGGER${related}:${duration.toString()}`,
+		`DESCRIPTION:${escapeText(draft.title)}`,
+		...(reminder.method === 'email'
+			? [`SUMMARY:${escapeText(draft.title)}`]
+			: []),
+		'END:VALARM'
+	];
+}
+
 export function createCalendarObject(
 	draft: Partial<CalendarItem> & { title: string; kind: 'event' | 'task' },
 	uid: string
@@ -873,6 +910,9 @@ export function createCalendarObject(
 			? []
 			: [`DESCRIPTION:${escapeText(draft.description)}`]),
 		...(draft.kind === 'task' ? ['STATUS:NEEDS-ACTION'] : []),
+		...(draft.reminders ?? []).flatMap((reminder) =>
+			alarmLines(reminder, draft)
+		),
 		`END:${component}`,
 		'END:VCALENDAR',
 		''

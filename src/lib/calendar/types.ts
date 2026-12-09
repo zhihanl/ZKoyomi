@@ -60,6 +60,8 @@ export interface CalendarCapabilities {
 	timeZone: FieldCapability;
 	recurrence: FieldCapability;
 	reminders: FieldCapability;
+	/** Longest lead time the provider accepts for a reminder, in minutes. */
+	reminderLimitMinutes?: number;
 	availability: FieldCapability;
 	visibility: FieldCapability;
 	participants: FieldCapability;

@@ -16,6 +16,7 @@ import type {
 } from '../../calendar/types.js';
 import { decodeItemId } from '../../calendar/identity.js';
 import { detachesOccurrence } from '../../calendar/recurrence.js';
+import { MAX_REMINDER_MINUTES } from '../../calendar/reminders.js';
 import { HttpError, providerHttpError } from '../errors.js';
 import {
 	parseCalendarObject,
@@ -57,7 +58,8 @@ const caldavCapabilities: CalendarCapabilities = {
 	description: 'read-write',
 	timeZone: 'read-only',
 	recurrence: 'read-write',
-	reminders: 'unsupported',
+	reminders: 'read-write',
+	reminderLimitMinutes: MAX_REMINDER_MINUTES,
 	availability: 'unsupported',
 	visibility: 'unsupported',
 	participants: 'unsupported',
@@ -757,8 +759,6 @@ export async function patchCaldavItem(
 			400,
 			'Time zone changes are not writable on CalDAV calendars'
 		);
-	if (patch.reminders !== undefined)
-		throw new HttpError(400, 'Reminders are not writable on CalDAV calendars');
 	if (patch.participants !== undefined)
 		throw new HttpError(
 			400,

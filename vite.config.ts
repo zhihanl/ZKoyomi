@@ -12,7 +12,9 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter()
+			adapter: adapter(),
+			// Registered from Settings only when the user enables reminder notifications.
+			serviceWorker: { register: false }
 		})
 	]
 });

@@ -290,7 +290,7 @@
 		}
 	}}
 >
-	<span>{label}</span><span aria-hidden="true">⌄</span>
+	<span>{label}</span>
 </button>
 
 <div

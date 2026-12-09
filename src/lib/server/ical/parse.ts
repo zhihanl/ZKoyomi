@@ -11,6 +11,7 @@ import type {
 import type { ServerSource } from '../sources.js';
 import { getProperty, getValue, isTime } from './shared.js';
 import { readRecurrenceRule as recurrenceRule } from './recurrence.js';
+import { readAlarms } from './alarms.js';
 
 const DEFAULT_TASK_MINUTES = 30;
 
@@ -71,24 +72,6 @@ function valuesAsStrings(value: unknown): string {
 function textProperty(component: ICAL.Component, name: string): string | null {
 	const value = getValue(component, name);
 	return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
-function reminders(component: ICAL.Component): CalendarItem['reminders'] {
-	return component.getAllSubcomponents('valarm').flatMap((alarm) => {
-		const trigger = alarm.getFirstProperty('trigger');
-		const value = trigger?.getFirstValue();
-		if (!(value instanceof ICAL.Duration)) return [];
-		const minutes = Math.abs(
-			value.weeks * 10080 + value.days * 1440 + value.hours * 60 + value.minutes
-		);
-		const action = alarm.getFirstPropertyValue('action');
-		return [
-			{
-				method: action === 'EMAIL' ? ('email' as const) : ('popup' as const),
-				minutes
-			}
-		];
-	});
 }
 
 function participants(component: ICAL.Component): CalendarItem['participants'] {
@@ -314,7 +297,7 @@ function componentForItem(
 				? startValue.timeZoneId
 				: null,
 		recurrenceRule: recurrenceRule(component),
-		reminders: reminders(component),
+		reminders: readAlarms(component),
 		participants: participants(component)
 	};
 	return correctCalendarItem(item);

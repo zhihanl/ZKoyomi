@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-08-add-reminder-notifications -->
+
+### add-reminder-notifications
+
+- Replace the current reminder dropdown with a reminder field in the entry editor that opens a separate menu offering No reminder, At time of event/task, 5, 10, and 30 minutes before, 1 hour before, 1 day before, and Custom. Custom opens a centered dialog with a number field and a unit dropdown (minutes, hours, days, or months before).
+- Tidy the editor rows: the reminder row sits first in the details group above Location, the All day checkbox becomes an icon toggle beside Starts, the duplicate recurrence summary row is dropped when the Repeat menu is shown, and field icons and controls share one aligned column.
+- Persist reminders on CalDAV events and tasks as calendar alarms in addition to Google events, preserving provider alarms the editor does not manage. Reminders are unavailable for undated tasks and read-only entries.
+- Add a Reminders settings section with a default event reminder and a default task reminder, applied to newly drafted entries and editable before saving.
+- Add a Reminders setting for the time of day all-day reminders are sent, defaulting to 8:00 AM; all-day reminder offsets count back from that time on the entry's date.
+- Add opt-in push notifications per browser or installed app: a Reminders setting that requests permission, registers this device, offers a test notification, and delivers each reminder at its trigger time even when ZKoyomi is not open. Notifications open the app at the entry.
+- Add a server-side reminder scheduler and push delivery with durable device registrations, duplicate suppression across restarts, and automatic removal of expired registrations.
+- Correct user documentation that states ZKoyomi never sends push notifications and document the HTTPS, data persistence, and installed-app requirements.
+
+[Archived proposal](openspec/changes/archive/2026-12-08-add-reminder-notifications/proposal.md)
+
 <!-- openspec-archive: 2026-12-08-add-multi-timezone-grid -->
 
 ### add-multi-timezone-grid

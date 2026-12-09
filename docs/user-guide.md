@@ -8,9 +8,11 @@ opens in Safari or still shows the old icon, remove it and add it again.
 
 On iOS and iPadOS 16.4 or later, open ZKoyomi from its Home Screen icon and
 choose **Settings > General > Enable Home Screen badge**. Allow notifications
-when prompted; ZKoyomi uses this permission for the badge and does not send
-push notifications. The icon shows the overdue task count and clears at zero.
-The count refreshes while ZKoyomi is open, not while the app is closed.
+when prompted; the badge itself never sends a notification. The icon shows
+the overdue task count and clears at zero. The count refreshes while ZKoyomi
+is open, not while the app is closed. Reminder notifications are separate and
+arrive even when the app is closed once **Settings > Reminders > Enable
+reminder notifications** is turned on; see [Reminders and notifications](#reminders-and-notifications).
 
 ## Calendar grid
 
@@ -205,8 +207,35 @@ edited here; patterns the controls cannot represent stay preserved and show an
 explanation rather than being simplified. Both writable CalDAV events/tasks and
 Google events support these repeat choices. A recurring task needs an explicit
 start schedule; undated tasks cannot repeat. CalDAV VEVENT/VTODO fields and
-VALARM data are preserved, while unsupported controls are omitted or identified
-as provider limitations.
+alarms the editor does not manage are preserved, while unsupported controls
+are omitted or identified as provider limitations.
+
+Use the sun icon at the right of the **Starts** row to switch an entry between
+timed and all-day; it highlights when all-day is on. A recurring entry shows
+its pattern in the Repeat row itself.
+
+The **Reminder** row, shown first in the details group above Location, is
+available for writable CalDAV events and tasks and Google events. It opens a menu with **No reminder**, **At time of event** or **At time of
+task**, **5**, **10**, and **30 minutes before**, **1 hour before**, **1 day
+before**, and **Custom...**, which
+opens a centered popup with a whole-number amount and a unit of minutes,
+hours, days, or months before. Months count back by calendar from the entry's
+date, so one month before March 31 is February 28. The row summarizes the
+lead time in the largest exact unit; after an entry moves, a month-based lead
+time that no longer matches a calendar month is shown in days. Reminders
+count back from an event's start or a task's due time, follow the entry when
+it moves, and are stored on the provider entry, so other calendar clients see
+the same alarm. Google reminders cannot be more than 4 weeks before; CalDAV
+reminders can be up to 12 months before. Undated tasks have no reminder. The
+editor manages one popup reminder; extra provider reminders, such as email
+reminders, are preserved and counted in the row.
+
+For all-day entries the menu offers only days and months in **Custom...**, and
+every reminder arrives at the **All-day reminder time** from General settings
+(8:00 AM unless changed): reminders shorter than one day arrive at that time
+on the entry's date, and longer reminders arrive at that time the matching
+number of days earlier. The row and menu show when the notification will
+arrive.
 
 Moving, resizing, or saving changed fields on a recurring entry opens a scope
 dialog: choose **This occurrence**, **All occurrences**, or **Cancel**.
@@ -250,8 +279,8 @@ keeps the draft and issues no notification-triggering provider operation.
 Open Settings using the cog at the far right of the calendar toolbar. The
 toolbar groups previous, Today, and next navigation beside the Calendar view
 dropdown, with Settings last. The controls remain available on narrow screens.
-The popup has General, Sources, and Sync sections; Escape closes it and calendar
-shortcuts are suspended while it is open.
+The popup has General, Time zones, Reminders, Sources, and Sync sections;
+Escape closes it and calendar shortcuts are suspended while it is open.
 
 General preferences apply immediately and persist only in the current
 browser. Defaults are Monday week start, System theme, Automatic browser time
@@ -277,6 +306,38 @@ creation/movement/resizing; the minimum resize length is one interval.
 Existing zoom and visibility preferences are retained. Invalid saved
 preferences or unavailable browser storage produce a visible warning; valid
 in-memory preferences remain usable.
+
+## Reminders and notifications
+
+**Settings > Reminders** holds the reminder preferences for this browser.
+**Default event reminder** and **Default task reminder** (None by default;
+choose At time of event/task or a lead time) pre-fill the Reminder row for new
+events and dated tasks drafted on calendars that support reminders, including
+quick-added tasks with a date; change or remove the reminder before saving.
+Existing entries are not changed. **All-day reminder time** (8:00 AM by
+default) is when all-day reminders arrive on this device, shown in the
+selected clock format.
+
+**Enable reminder notifications** in the same section registers the current
+browser or installed app to receive a notification when a reminder is due,
+even while ZKoyomi is closed. Allow notifications when prompted. The control
+shows whether notifications are enabled, blocked in the browser, unsupported,
+or require adding ZKoyomi to the Home Screen first (iOS and iPadOS 16.4 or
+later). Each notification shows the entry title, its time in this device's
+display zone, and the calendar name; activating it opens or focuses ZKoyomi on
+the entry's date. **Send test notification** pushes a sample reminder to this
+device only, so you can confirm delivery. **Disable reminder notifications**
+unregisters the device.
+
+ZKoyomi has no accounts, so every registered device receives every reminder
+from enabled calendars; opt in only on the devices that should be notified.
+Reminders are computed from the latest provider data on the server, so
+moving, changing, or deleting an entry updates its notification within a few
+minutes. Each reminder is delivered at most once per device, and reminders
+missed while the server was unavailable are sent only if they are less than
+ten minutes old. Email reminders and reminders on completed or cancelled tasks
+do not produce notifications. The display time zone and All-day reminder time
+set in this browser are sent with the registration whenever they change.
 
 Sources manages multiple named CalDAV and Google Calendar connections shared
 by everyone using the app. Select a provider to show its connections and use

@@ -79,6 +79,30 @@ Mutations use the same-origin settings protection. Connections are stored in
 `data/task-sync.json`; deploy it on persistent storage and use one application
 writer.
 
+## Reminder notifications
+
+`GET /api/notifications/key` returns `{ "publicKey": string }`, the VAPID
+public key browsers subscribe with. It fails with 503 when the public `ORIGIN`
+is not configured as an HTTPS origin in production.
+
+`POST /api/notifications/subscriptions` requires the configured same-origin
+`Origin` and a JSON body `{ endpoint, keys: { p256dh, auth }, timeZone,
+allDayReminderTime }`, where `endpoint` is the HTTPS push endpoint,
+`timeZone` an IANA zone, and `allDayReminderTime` an `HH:MM` time. It creates
+or refreshes the device registration keyed by `endpoint` and returns 201 with
+the stored registration without its keys. `DELETE
+/api/notifications/subscriptions` with `{ endpoint }` removes a registration
+and returns `{ "removed": boolean }`. Malformed bodies return 400.
+`POST /api/notifications/test` with `{ endpoint }` pushes a sample reminder to
+that registered device only and returns `{ "sent": true }`; an unknown
+endpoint returns 404, and an endpoint the push service reports as gone is
+unregistered and returns 410.
+
+The server scans items every minute and sends each reminder trigger at most
+once per registered device, recording deliveries in
+`data/push-deliveries.json`. Registrations the push service reports as gone
+(404 or 410) are removed automatically.
+
 ## Shared calendar presentation
 
 `GET /api/calendar-presentation` returns `{ revision, presentation }`, where
@@ -127,6 +151,20 @@ For example, `{ "frequency": "weekly", "interval": 2,
 Omit the rule to preserve existing
 recurrence; send `null` or `{ "frequency": "none" }` to remove it.
 `recurrence` is a compatibility alias; `recurrenceRule` takes precedence.
+
+`reminders` is an array of `{ "method": "popup" | "email", "minutes": n }`
+with whole minutes from 0 to 527040 (twelve calendar months). Writable CalDAV
+events and tasks and Google events accept it on creation and patches; send
+the full list, because the server replaces the representable reminders with
+exactly that list. Google rejects reminders over 40320 minutes (4 weeks) with 400. Each calendar's `capabilities.reminderLimitMinutes` reports its limit.
+Minutes count back from an event's start or a task's due time (its start when
+no due time exists). On CalDAV, each reminder is a `DISPLAY` or `EMAIL`
+`VALARM` with a relative `TRIGGER`; tasks with a `DUE` use `RELATED=END`.
+Alarms the editor cannot represent (audio or procedure actions, or triggers
+that resolve after the anchor) are preserved untouched and omitted from
+`reminders`. Absolute `DATE-TIME` triggers are reported as the offset from the
+entry's anchor. Occurrence-scoped patches write alarms only on the detached
+occurrence.
 Raw `custom` rule strings can be preserved, not newly authored; the editor's
 Custom dialog authors the validated structured fields above. Recurring tasks
 require an explicit start schedule; due-only tasks must be scheduled before

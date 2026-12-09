@@ -11,6 +11,7 @@ import {
 } from '../../calendar/identity.js';
 import { correctCalendarItem } from '../../calendar/item.js';
 import { detachesOccurrence } from '../../calendar/recurrence.js';
+import { GOOGLE_MAX_REMINDER_MINUTES } from '../../calendar/reminders.js';
 import type {
 	Calendar as NormalizedCalendar,
 	CalendarCapabilities,
@@ -93,12 +94,28 @@ function color(value: string | null | undefined): string {
 	return value && /^#[\da-f]{6}$/i.test(value) ? value : '#4285f4';
 }
 
+function assertGoogleReminderLimit(
+	reminders: readonly { minutes: number }[] | null
+): true {
+	if (
+		reminders?.some(
+			(reminder) => reminder.minutes > GOOGLE_MAX_REMINDER_MINUTES
+		)
+	)
+		throw new HttpError(
+			400,
+			'Google reminders cannot be more than 4 weeks before'
+		);
+	return true;
+}
+
 const googleCapabilities: CalendarCapabilities = {
 	location: 'read-write',
 	description: 'read-write',
 	timeZone: 'read-write',
 	recurrence: 'read-write',
 	reminders: 'read-write',
+	reminderLimitMinutes: GOOGLE_MAX_REMINDER_MINUTES,
 	availability: 'read-write',
 	visibility: 'read-write',
 	participants: 'read-write',
@@ -1083,6 +1100,7 @@ export async function patchGoogleItem(
 			}
 		}
 		if (patch.reminders !== undefined) {
+			assertGoogleReminderLimit(patch.reminders);
 			requestBody.reminders =
 				patch.reminders === null
 					? { useDefault: true }
@@ -1440,7 +1458,8 @@ export async function createGoogleItem(
 										]
 						}
 					: {}),
-				...(draft.reminders !== undefined
+				...(draft.reminders !== undefined &&
+				assertGoogleReminderLimit(draft.reminders)
 					? {
 							reminders: {
 								useDefault: draft.reminders.length === 0,

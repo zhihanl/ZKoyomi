@@ -9,6 +9,12 @@
 		timeFormats,
 		type GeneralPreferences
 	} from '#lib/calendar/preferences.js';
+	import {
+		formatAllDayReminderTime,
+		reminderPresetLabel,
+		reminderPresets
+	} from '#lib/calendar/reminders.js';
+	import type { NotificationStatus } from '#lib/calendar/notifications.js';
 	import { supportedTimeZones } from '#lib/calendar/time-zones.js';
 	import type { TimeAxisPreferences } from '#lib/calendar/time-axis-preferences.js';
 	import type {
@@ -27,6 +33,12 @@
 		badgePermissionPending,
 		badgePermissionError,
 		onEnableBadge,
+		reminderNotifications,
+		reminderNotificationsPending,
+		reminderNotificationsError,
+		reminderNotificationsNotice,
+		onToggleReminderNotifications,
+		onSendTestNotification,
 		timeAxisPreferences,
 		displayZone,
 		referenceTime,
@@ -45,21 +57,27 @@
 		badgePermissionPending: boolean;
 		badgePermissionError: string | null;
 		onEnableBadge: () => Promise<void>;
+		reminderNotifications: NotificationStatus;
+		reminderNotificationsPending: boolean;
+		reminderNotificationsError: string | null;
+		reminderNotificationsNotice: string | null;
+		onToggleReminderNotifications: (enable: boolean) => Promise<void>;
+		onSendTestNotification: () => Promise<void>;
 		timeAxisPreferences: TimeAxisPreferences;
 		displayZone: string;
 		referenceTime: number;
 		calendars?: Calendar[];
 		sources?: Source[];
-		initialSection?: 'general' | 'sources' | 'sync';
+		initialSection?: 'general' | 'reminders' | 'sources' | 'sync';
 		onChange: (value: GeneralPreferences) => boolean;
 		onTimeAxisChange: (value: TimeAxisPreferences) => boolean;
 		onClose: () => void;
 		onSourceError: (message: string | null) => void;
 		onSourcesChanged: (sourceId?: string) => Promise<void>;
 	} = $props();
-	let section = $state<'general' | 'time-zones' | 'sources' | 'sync'>(
-		untrack(() => initialSection)
-	);
+	let section = $state<
+		'general' | 'time-zones' | 'reminders' | 'sources' | 'sync'
+	>(untrack(() => initialSection));
 	let dialog: HTMLDialogElement;
 	const weekdays = [
 		'Monday',
@@ -76,6 +94,15 @@
 			(calendar) => calendar.supports.tasks && !calendar.readOnly
 		)
 	);
+	const allDayTimes = $derived.by(() => {
+		const saved = preferences.allDayReminderTime ?? '08:00';
+		const options = Array.from({ length: 96 }, (_, index) => {
+			const hour = Math.floor(index / 4);
+			const minute = (index % 4) * 15;
+			return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+		});
+		return options.includes(saved) ? options : [...options, saved].sort();
+	});
 	const defaultTaskCalendar = $derived(
 		resolveDefaultTaskCalendar(calendars, preferences.defaultTaskCalendarId)
 	);
@@ -158,6 +185,13 @@
 				Time zones
 			</button>
 			<button
+				class:active={section === 'reminders'}
+				aria-current={section === 'reminders' ? 'page' : undefined}
+				onclick={() => (section = 'reminders')}
+			>
+				Reminders
+			</button>
+			<button
 				class:active={section === 'sources'}
 				aria-current={section === 'sources' ? 'page' : undefined}
 				onclick={() => (section = 'sources')}
@@ -177,9 +211,11 @@
 				? 'General settings'
 				: section === 'time-zones'
 					? 'Time zone settings'
-					: section === 'sources'
-						? 'Source settings'
-						: 'Task sync settings'}
+					: section === 'reminders'
+						? 'Reminder settings'
+						: section === 'sources'
+							? 'Source settings'
+							: 'Task sync settings'}
 		>
 			{#if preferenceError}<p role="alert">{preferenceError}</p>{/if}
 			{#if section === 'general'}
@@ -334,8 +370,8 @@
 					{:else}
 						<p>
 							Your device requires notification permission to show the overdue
-							task count on the app icon. ZKoyomi will not send push
-							notifications.
+							task count on the app icon. Reminder notifications are sent only
+							when enabled above.
 						</p>
 						<button
 							type="button"
@@ -349,6 +385,117 @@
 							{badgePermissionError}
 						</p>{/if}
 				{/if}
+			{:else if section === 'reminders'}
+				<h3>Reminders</h3>
+				<p>Preferences apply to this browser; notifications to this device.</p>
+				<label>
+					Default event reminder
+					<select
+						value={String(preferences.defaultEventReminderMinutes ?? '')}
+						onchange={(event) =>
+							onChange({
+								...preferences,
+								defaultEventReminderMinutes: event.currentTarget.value
+									? Number(event.currentTarget.value)
+									: null
+							})}
+					>
+						<option value="">None</option>
+						{#each reminderPresets as preset (preset.minutes)}<option
+								value={String(preset.minutes)}
+							>
+								{reminderPresetLabel(preset.minutes, 'event')}
+							</option>{/each}
+					</select>
+				</label>
+				<label>
+					Default task reminder
+					<select
+						value={String(preferences.defaultTaskReminderMinutes ?? '')}
+						onchange={(event) =>
+							onChange({
+								...preferences,
+								defaultTaskReminderMinutes: event.currentTarget.value
+									? Number(event.currentTarget.value)
+									: null
+							})}
+					>
+						<option value="">None</option>
+						{#each reminderPresets as preset (preset.minutes)}<option
+								value={String(preset.minutes)}
+							>
+								{reminderPresetLabel(preset.minutes, 'task')}
+							</option>{/each}
+					</select>
+				</label>
+				<label>
+					All-day reminder time
+					<select
+						value={preferences.allDayReminderTime ?? '08:00'}
+						onchange={(event) =>
+							onChange({
+								...preferences,
+								allDayReminderTime: event.currentTarget.value
+							})}
+					>
+						{#each allDayTimes as time (time)}<option value={time}>
+								{formatAllDayReminderTime(time, preferences.timeFormat)}
+							</option>{/each}
+					</select>
+				</label>
+				<h3>Reminder notifications</h3>
+				{#if reminderNotifications === 'enabled'}
+					<p>
+						This device receives reminder notifications, including when ZKoyomi
+						is closed. Every registered device receives every reminder.
+					</p>
+					<div class="button-row">
+						<button
+							type="button"
+							disabled={reminderNotificationsPending}
+							onclick={onSendTestNotification}
+						>
+							Send test notification
+						</button>
+						<button
+							type="button"
+							disabled={reminderNotificationsPending}
+							onclick={() => onToggleReminderNotifications(false)}
+						>
+							Disable reminder notifications
+						</button>
+					</div>
+					{#if reminderNotificationsNotice}<p role="status">
+							{reminderNotificationsNotice}
+						</p>{/if}
+				{:else if reminderNotifications === 'blocked'}
+					<p>
+						Notifications are blocked for ZKoyomi. Allow them in your browser or
+						device settings, then enable reminders here.
+					</p>
+				{:else if reminderNotifications === 'install-required'}
+					<p>
+						Add ZKoyomi to your Home Screen and open it from there to receive
+						reminder notifications on this device.
+					</p>
+				{:else if reminderNotifications === 'unsupported'}
+					<p>This browser cannot receive push notifications.</p>
+				{:else}
+					<p>
+						Get a notification on this device when a reminder is due, even when
+						ZKoyomi is closed.
+					</p>
+					<button
+						type="button"
+						disabled={reminderNotificationsPending}
+						onclick={() => onToggleReminderNotifications(true)}
+					>
+						Enable reminder notifications
+					</button>
+				{/if}
+				{#if reminderNotificationsError}<p role="alert">
+						{reminderNotificationsError}
+					</p>{/if}
 			{:else if section === 'time-zones'}
 				<TimeZoneSettings
 					preferences={timeAxisPreferences}
@@ -426,6 +573,11 @@
 	}
 	button {
 		cursor: pointer;
+	}
+	.button-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
 	.icon-button {
 		width: 28px;

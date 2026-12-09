@@ -23,7 +23,16 @@
 	} from '#lib/calendar/recurrence.js';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import {
+		disableReminderNotifications,
+		enableReminderNotifications,
+		notificationStatus,
+		refreshReminderRegistration,
+		sendTestReminderNotification,
+		type NotificationStatus
+	} from '#lib/calendar/notifications.js';
+	import {
 		defaultPreferences,
+		defaultReminders,
 		readPreferences,
 		resolveDefaultEventCalendar,
 		resolveDefaultTaskCalendar,
@@ -130,10 +139,16 @@
 	let badgePermission = $state<typeof Notification.permission | null>(null);
 	let badgePermissionPending = $state(false);
 	let badgePermissionError = $state<string | null>(null);
+	let reminderNotifications = $state<NotificationStatus>('unsupported');
+	let reminderNotificationsPending = $state(false);
+	let reminderNotificationsError = $state<string | null>(null);
+	let reminderNotificationsNotice = $state<string | null>(null);
 	let settingsOpen = $state(false);
 	let sidebarOpen = $state(true);
 	let narrowScreen = $state(false);
-	let settingsSection = $state<'general' | 'sources' | 'sync'>('general');
+	let settingsSection = $state<'general' | 'reminders' | 'sources' | 'sync'>(
+		'general'
+	);
 	let settingsTrigger: HTMLElement | null = null;
 	const itemState = $state({
 		items: [] as CalendarItem[],
@@ -660,6 +675,72 @@
 		}
 	}
 
+	function deviceRegistration() {
+		return {
+			timeZone: displayZone,
+			allDayReminderTime: preferences.allDayReminderTime ?? '08:00'
+		};
+	}
+
+	async function toggleReminderNotifications(enable: boolean): Promise<void> {
+		if (reminderNotificationsPending) return;
+		reminderNotificationsPending = true;
+		reminderNotificationsError = null;
+		reminderNotificationsNotice = null;
+		try {
+			reminderNotifications = enable
+				? await enableReminderNotifications(deviceRegistration())
+				: await disableReminderNotifications();
+			if (enable && reminderNotifications === 'enabled' && badgePermission)
+				badgePermission = Notification.permission;
+		} catch (error) {
+			reminderNotificationsError =
+				error instanceof Error
+					? error.message
+					: 'Could not change reminder notifications';
+			reminderNotifications = await notificationStatus().catch(
+				() => reminderNotifications
+			);
+		} finally {
+			reminderNotificationsPending = false;
+		}
+	}
+
+	async function sendTestNotification(): Promise<void> {
+		if (reminderNotificationsPending) return;
+		reminderNotificationsPending = true;
+		reminderNotificationsError = null;
+		reminderNotificationsNotice = null;
+		try {
+			await sendTestReminderNotification();
+			reminderNotificationsNotice =
+				'Test notification sent. It should appear on this device shortly.';
+		} catch (error) {
+			reminderNotificationsError =
+				error instanceof Error
+					? error.message
+					: 'Could not send a test notification';
+			reminderNotifications = await notificationStatus().catch(
+				() => reminderNotifications
+			);
+		} finally {
+			reminderNotificationsPending = false;
+		}
+	}
+
+	/** Keeps the server's copy of this device's zone and all-day time current. */
+	function syncReminderRegistration(): void {
+		if (reminderNotifications !== 'enabled') return;
+		void refreshReminderRegistration(deviceRegistration()).catch(
+			(error: unknown) => {
+				reminderNotificationsError =
+					error instanceof Error
+						? error.message
+						: 'Could not update reminder registration';
+			}
+		);
+	}
+
 	function changePreferences(value: GeneralPreferences): boolean {
 		try {
 			const valid = validatePreferences(value);
@@ -667,7 +748,11 @@
 			cancelInteraction();
 			if (valid.defaultView && valid.defaultView !== preferences.defaultView)
 				viewMode = valid.defaultView;
+			const registrationChanged =
+				valid.timeZone !== preferences.timeZone ||
+				valid.allDayReminderTime !== preferences.allDayReminderTime;
 			preferences = valid;
+			if (registrationChanged) syncReminderRegistration();
 			taskTimeFormat.set(valid.timeFormat);
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
 			initialScrollApplied = false;
@@ -908,6 +993,8 @@
 
 	function changeEditorNoDate(noDate: boolean): void {
 		editorNoDate = noDate;
+		if (noDate) editorReminders = [];
+		else applyDraftReminderDefault();
 		updateEditorPreview();
 	}
 
@@ -933,6 +1020,7 @@
 		editorReminders = [];
 		editorParticipants = [];
 		editorCalendarId = writableCalendarId();
+		applyDraftReminderDefault();
 		if (allDay) {
 			editorStart = date.toString();
 			editorEnd = date.add({ days: 1 }).toString();
@@ -962,6 +1050,12 @@
 	}
 
 	function changeEditorKind(kind: 'event' | 'task'): void {
+		const previousDefault = defaultReminders(
+			preferences,
+			editorKind,
+			calendars.find((calendar) => calendar.id === editorCalendarId),
+			!(editorKind === 'task' && editorNoDate)
+		);
 		editorKind = kind;
 		if (kind === 'event') editorNoDate = false;
 		const supportsKind = (calendar: Calendar) =>
@@ -983,6 +1077,7 @@
 		}
 		editorCalendarId = compatible.id;
 		editorError = null;
+		applyDraftReminderDefault(previousDefault);
 		updateEditorPreview();
 	}
 
@@ -1030,6 +1125,7 @@
 
 	function changeEditorCalendar(value: string): void {
 		editorCalendarId = value;
+		applyDraftReminderDefault();
 		updateEditorPreview();
 	}
 
@@ -1122,6 +1218,22 @@
 		} catch {
 			return null;
 		}
+	}
+
+	/** Applies the default reminder to a draft that has none of its own yet. */
+	function applyDraftReminderDefault(previousDefault: Reminder[] = []): void {
+		if (selectedItem) return;
+		if (
+			editorReminders.length &&
+			JSON.stringify(editorReminders) !== JSON.stringify(previousDefault)
+		)
+			return;
+		editorReminders = defaultReminders(
+			preferences,
+			editorKind,
+			calendars.find((calendar) => calendar.id === editorCalendarId),
+			!(editorKind === 'task' && editorNoDate)
+		);
 	}
 
 	function writableCalendarId(): string {
@@ -1833,13 +1945,20 @@
 		};
 		taskStore.upsertLocal(placeholder);
 		try {
+			const reminders = defaultReminders(
+				preferences,
+				'task',
+				calendars.find((calendar) => calendar.id === calendarId),
+				date !== null
+			);
 			const created = await itemStore.create({
 				calendarId,
 				title,
 				kind: 'task',
 				allDay: date !== null,
 				start: date?.toString() ?? null,
-				end: date?.add({ days: 1 }).toString() ?? null
+				end: date?.add({ days: 1 }).toString() ?? null,
+				...(reminders.length ? { reminders } : {})
 			});
 			taskStore.upsertLocal(created);
 		} finally {
@@ -2393,6 +2512,7 @@
 		editorCompleted = false;
 		editorAllDay = values.allDay;
 		editorNoDate = false;
+		applyDraftReminderDefault();
 		editorStart = values.allDay
 			? values.start
 			: Temporal.ZonedDateTime.from(values.start)
@@ -2585,6 +2705,25 @@
 			typeof navigator.setAppBadge === 'function' &&
 			typeof Notification !== 'undefined';
 		if (supportsHomeScreenBadge) badgePermission = Notification.permission;
+		void notificationStatus()
+			.then((status) => {
+				reminderNotifications = status;
+				syncReminderRegistration();
+			})
+			.catch(() => undefined);
+		const requestedDate = new URL(window.location.href).searchParams.get(
+			'date'
+		);
+		if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
+			try {
+				focusDate = Temporal.PlainDate.from(requestedDate);
+			} catch {
+				// Ignore an unparseable date from a stale notification.
+			}
+			const url = new URL(window.location.href);
+			url.searchParams.delete('date');
+			window.history.replaceState({}, '', url);
+		}
 		void loadPresentation();
 		const unsubscribeClock = clock.subscribe((instant) => (clockNow = instant));
 		void loadCalendars()
@@ -3128,6 +3267,8 @@
 		{editorEnd}
 		{editorCompleted}
 		editorError={editorError ?? editorDateError}
+		allDayReminderTime={preferences.allDayReminderTime ?? '08:00'}
+		timeFormat={preferences.timeFormat}
 		onClose={closeEditor}
 		onSave={saveEntry}
 		onDelete={deleteSelectedItem}
@@ -3156,6 +3297,12 @@
 			{badgePermissionPending}
 			{badgePermissionError}
 			onEnableBadge={enableHomeScreenBadge}
+			{reminderNotifications}
+			{reminderNotificationsPending}
+			{reminderNotificationsError}
+			{reminderNotificationsNotice}
+			onToggleReminderNotifications={toggleReminderNotifications}
+			onSendTestNotification={sendTestNotification}
 			{timeAxisPreferences}
 			{displayZone}
 			referenceTime={axisReferenceTime}

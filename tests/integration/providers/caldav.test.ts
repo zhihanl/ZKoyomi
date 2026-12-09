@@ -217,7 +217,7 @@ describe.skipIf(!enabled)('Radicale CalDAV integration', () => {
 			description: 'read-write',
 			timeZone: 'read-only',
 			recurrence: 'read-write',
-			reminders: 'unsupported',
+			reminders: 'read-write',
 			availability: 'unsupported',
 			visibility: 'unsupported',
 			participants: 'unsupported',

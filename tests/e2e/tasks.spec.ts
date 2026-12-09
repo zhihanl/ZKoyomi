@@ -45,7 +45,7 @@ function calendar(
 		readOnly: options.readOnly ?? false,
 		supports: { events: true, tasks: options.tasks ?? true },
 		visible: true,
-		capabilities: { recurrence: 'read-write' }
+		capabilities: { recurrence: 'read-write', reminders: 'read-write' }
 	};
 }
 
@@ -1200,6 +1200,36 @@ test('groups a calendar list and pages older completed history', async ({
 	await expect(page.locator('[data-quick-add]')).toHaveCount(0);
 });
 
+test('quick-add applies the default task reminder only to dated tasks', async ({
+	page
+}) => {
+	await useFixedClock(page, { defaultTaskReminderMinutes: 1440 });
+	const backend = await mockBackend(page);
+	await page.goto('/tasks/inbox');
+	const input = page.locator('[data-quick-add]');
+	await input.fill('Undated chore');
+	await input.press('Enter');
+	await expect(
+		page.getByRole('button', { name: /^Undated chore/ })
+	).toBeVisible();
+	expect(backend.requests.at(-1)?.body).toMatchObject({ start: null });
+	expect(backend.requests.at(-1)?.body).not.toHaveProperty('reminders');
+
+	await taskSidebar(page)
+		.getByRole('link', { name: /^Today/ })
+		.click();
+	await expect(page.locator('.toolbar h1')).toHaveText('Today');
+	await input.fill('Dated chore');
+	await input.press('Enter');
+	await expect(
+		page.getByRole('button', { name: /^Dated chore/ })
+	).toBeVisible();
+	expect(backend.requests.at(-1)?.body).toMatchObject({
+		start: '2026-12-07',
+		reminders: [{ method: 'popup', minutes: 1440 }]
+	});
+});
+
 test('quick-adds tasks in each view and recovers from a failure', async ({
 	page
 }) => {
@@ -1450,7 +1480,7 @@ test('prompts for recurring editor scope and keeps completion occurrence-only', 
 		backend.requests.find((request) => request.method === 'PATCH')?.body
 	).toMatchObject({ scope: 'occurrence', title: 'Renamed review' });
 	const independent = page.getByRole('button', { name: /^Renamed review/ });
-	await expect(independent).not.toContainText('↻');
+	await expect(independent.locator('.task-repeat')).toHaveCount(0);
 	await independent.click();
 	await expect(
 		editor.getByRole('button', { name: 'Repeat', exact: true })
@@ -1654,13 +1684,17 @@ test('shows repeat context in overdue, completed, read-only and older history ro
 	await page.goto('/tasks/today');
 	for (const title of ['Overdue repeat', 'Read-only repeat', 'Daily review']) {
 		await expect(
-			page.getByRole('button', { name: new RegExp(`^${title}`) })
-		).toContainText('↻');
+			page
+				.getByRole('button', { name: new RegExp(`^${title}`) })
+				.locator('.task-repeat[aria-label="Repeats"]')
+		).toBeVisible();
 	}
 	await page.locator('[aria-controls="completed-tasks"]').click();
 	await expect(
-		page.getByRole('button', { name: /^Completed repeat/ })
-	).toContainText('↻');
+		page
+			.getByRole('button', { name: /^Completed repeat/ })
+			.locator('.task-repeat[aria-label="Repeats"]')
+	).toBeVisible();
 	await taskSidebar(page)
 		.getByRole('link', { name: 'Work', exact: true })
 		.click();
@@ -1672,8 +1706,10 @@ test('shows repeat context in overdue, completed, read-only and older history ro
 		await completedToggle.click();
 	await page.locator('.completed-section').scrollIntoViewIfNeeded();
 	await expect(
-		page.getByRole('button', { name: /^Historical repeat/ })
-	).toContainText('↻');
+		page
+			.getByRole('button', { name: /^Historical repeat/ })
+			.locator('.task-repeat[aria-label="Repeats"]')
+	).toBeVisible();
 	await page.getByRole('button', { name: /^Historical repeat/ }).click();
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })

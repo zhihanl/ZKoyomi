@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
 	defaultPreferences,
+	defaultReminders,
 	isDarkTheme,
 	preferenceKey,
 	readPreferences,
@@ -86,6 +87,75 @@ describe('General preferences', () => {
 			validatePreferences({ ...defaultPreferences, defaultView: 'three-day' })
 				.defaultView
 		).toBe('three-day');
+	});
+
+	it('validates reminder defaults and the all-day reminder time', () => {
+		const legacy = JSON.stringify({
+			version: 1,
+			firstDayOfWeek: 1,
+			theme: 'light',
+			timeZone: 'auto',
+			snapMinutes: 15
+		});
+		expect(readPreferences({ getItem: () => legacy })).toMatchObject({
+			defaultEventReminderMinutes: null,
+			defaultTaskReminderMinutes: null,
+			allDayReminderTime: '08:00'
+		});
+		expect(
+			validatePreferences({
+				...defaultPreferences,
+				defaultEventReminderMinutes: 10,
+				defaultTaskReminderMinutes: 1440,
+				allDayReminderTime: '07:30'
+			})
+		).toMatchObject({
+			defaultEventReminderMinutes: 10,
+			defaultTaskReminderMinutes: 1440,
+			allDayReminderTime: '07:30'
+		});
+		expect(() =>
+			validatePreferences({
+				...defaultPreferences,
+				defaultEventReminderMinutes: -5
+			})
+		).toThrow(/reminder/i);
+		expect(() =>
+			validatePreferences({
+				...defaultPreferences,
+				defaultTaskReminderMinutes: 2.5
+			})
+		).toThrow(/reminder/i);
+		expect(() =>
+			validatePreferences({ ...defaultPreferences, allDayReminderTime: '8am' })
+		).toThrow(/All-day reminder time/);
+	});
+
+	it('applies default reminders only to dated drafts on supporting calendars', () => {
+		const preferences = {
+			defaultEventReminderMinutes: 10,
+			defaultTaskReminderMinutes: 1440
+		};
+		const supporting = { capabilities: { reminders: 'read-write' } };
+		const unsupported = { capabilities: { reminders: 'unsupported' } };
+		expect(defaultReminders(preferences, 'event', supporting)).toEqual([
+			{ method: 'popup', minutes: 10 }
+		]);
+		expect(defaultReminders(preferences, 'task', supporting)).toEqual([
+			{ method: 'popup', minutes: 1440 }
+		]);
+		expect(defaultReminders(preferences, 'task', supporting, false)).toEqual(
+			[]
+		);
+		expect(defaultReminders(preferences, 'event', unsupported)).toEqual([]);
+		expect(defaultReminders(preferences, 'event', null)).toEqual([]);
+		expect(
+			defaultReminders(
+				{ defaultEventReminderMinutes: null, defaultTaskReminderMinutes: null },
+				'event',
+				supporting
+			)
+		).toEqual([]);
 	});
 
 	it('resolves System by operating-system scheme and keeps explicit themes', () => {

@@ -26,6 +26,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"@tailwindcss/vite": "^4.3.5",
 		"@types/node": "^22",
+		"@types/web-push": "^3.6.4",
 		"eslint": "^10.16.0",
 		"eslint-config-prettier": "^10.1.9",
 		"eslint-plugin-svelte": "^3.24.1",
@@ -44,6 +45,7 @@
 		"googleapis": "^191.0.0",
 		"ical.js": "^2.2.1",
 		"temporal-polyfill": "^1.0.9",
-		"tsdav": "^2.5.2"
+		"tsdav": "^2.5.2",
+		"web-push": "^3.6.7"
 	}
 }

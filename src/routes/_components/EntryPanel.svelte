@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { Temporal } from 'temporal-polyfill';
 	import {
 		editableRecurrence,
 		isRecurring,
@@ -7,6 +8,8 @@
 	} from '#lib/calendar/recurrence.js';
 	import RepeatMenu from './RepeatMenu.svelte';
 	import RepeatIcon from './RepeatIcon.svelte';
+	import ReminderMenu from './ReminderMenu.svelte';
+	import type { TimeFormat } from '#lib/calendar/preferences.js';
 	import type {
 		Calendar,
 		CalendarItem,
@@ -39,6 +42,8 @@
 		editorEnd,
 		editorCompleted,
 		editorError,
+		allDayReminderTime,
+		timeFormat,
 		onClose,
 		onSave,
 		onDelete,
@@ -80,6 +85,8 @@
 		editorEnd: string;
 		editorCompleted: boolean;
 		editorError: string | null;
+		allDayReminderTime: string;
+		timeFormat: TimeFormat;
 		onClose: () => void;
 		onSave: () => Promise<void>;
 		onDelete: () => Promise<void>;
@@ -103,6 +110,24 @@
 
 	const selectedCalendar = $derived(
 		calendars.find((calendar) => calendar.id === editorCalendarId) ?? null
+	);
+	// Reminders count back from an event's start or a task's due time.
+	const reminderAnchor = $derived.by(() => {
+		if (editorKind === 'task') {
+			if (!editorAllDay) return editorEnd;
+			try {
+				return Temporal.PlainDate.from(editorEnd.slice(0, 10))
+					.subtract({ days: 1 })
+					.toString();
+			} catch {
+				return '';
+			}
+		}
+		return editorAllDay ? editorStart.slice(0, 10) : editorStart;
+	});
+	const remindersAvailable = $derived(
+		selectedCalendar?.capabilities?.reminders === 'read-write' &&
+			!(editorKind === 'task' && editorNoDate)
 	);
 	const completingOccurrence = $derived(
 		Boolean(
@@ -129,6 +154,23 @@
 				.filter(Boolean)
 				.map((email) => ({ email }))
 		);
+	}
+	/** Keeps a textarea one row tall, growing only as far as its content needs. */
+	function autoGrow(textarea: HTMLTextAreaElement, value: string) {
+		const resize = () => {
+			textarea.style.height = 'auto';
+			textarea.style.height = `${textarea.scrollHeight}px`;
+		};
+		// Reading the bound text makes Svelte re-run `update` whenever it changes.
+		void value;
+		resize();
+		textarea.addEventListener('input', resize);
+		return {
+			update: resize,
+			destroy() {
+				textarea.removeEventListener('input', resize);
+			}
+		};
 	}
 	let panelElement = $state<HTMLElement | null>(null);
 	let titleInput = $state<HTMLInputElement | null>(null);
@@ -360,7 +402,7 @@
 					</label>
 				{/if}
 				{#if !editorNoDate || editorKind !== 'task'}
-					<label class="field-row">
+					<div class="field-row">
 						<span class="field-icon" aria-hidden="true">◷</span>
 						<span class="visually-hidden">Starts</span>
 						<input
@@ -370,7 +412,33 @@
 							oninput={(event) => onStartChange(event.currentTarget.value)}
 							disabled={selectedItem?.readOnly ?? false}
 						/>
-					</label>
+						<button
+							type="button"
+							class="all-day-toggle"
+							aria-label="All day"
+							aria-pressed={editorAllDay}
+							title={editorAllDay ? 'All day (on)' : 'All day'}
+							disabled={selectedItem?.readOnly ?? false}
+							onclick={() => onAllDayChange(!editorAllDay)}
+						>
+							<svg
+								width="16"
+								height="16"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<circle cx="12" cy="12" r="4" />
+								<path
+									d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"
+								/>
+							</svg>
+						</button>
+					</div>
 					<label class="field-row">
 						<span class="field-icon" aria-hidden="true">↦</span>
 						<span class="visually-hidden">
@@ -383,16 +451,6 @@
 							oninput={(event) => onEndChange(event.currentTarget.value)}
 							disabled={selectedItem?.readOnly ?? false}
 						/>
-					</label>
-					<label class="field-row checkbox-row">
-						<span class="field-icon" aria-hidden="true">▦</span>
-						<input
-							type="checkbox"
-							checked={editorAllDay}
-							disabled={selectedItem?.readOnly ?? false}
-							onchange={(event) => onAllDayChange(event.currentTarget.checked)}
-						/>
-						<span>All day</span>
 					</label>
 				{/if}
 				{#if !editorAllDay && !(editorNoDate && editorKind === 'task') && selectedCalendar?.capabilities?.timeZone === 'read-write'}
@@ -411,9 +469,9 @@
 						</select>
 					</label>
 				{/if}
-				{#if !completingOccurrence && ((selectedItem && isRecurring(selectedItem)) || (editorRecurrence && (editorRecurrence.frequency !== 'none' || editorRecurrence.custom)))}
+				{#if !completingOccurrence && selectedCalendar?.capabilities?.recurrence !== 'read-write' && ((selectedItem && isRecurring(selectedItem)) || (editorRecurrence && (editorRecurrence.frequency !== 'none' || editorRecurrence.custom)))}
 					<p class="field-row recurrence-summary">
-						<span aria-hidden="true"><RepeatIcon /></span>
+						<span class="field-icon" aria-hidden="true"><RepeatIcon /></span>
 						{recurrenceSummary(
 							editableRecurrence(editorRecurrence, editorTimeZone) ??
 								editorRecurrence
@@ -461,6 +519,24 @@
 
 			{#if selectedCalendar?.capabilities?.location === 'read-write' || selectedCalendar?.capabilities?.description === 'read-write' || selectedCalendar?.capabilities?.participants === 'read-write' || selectedCalendar?.capabilities?.reminders === 'read-write' || (editorKind === 'event' && (selectedCalendar?.capabilities?.availability === 'read-write' || selectedCalendar?.capabilities?.visibility === 'read-write'))}
 				<section class="field-group detail-group" aria-label="Details">
+					{#if selectedCalendar.capabilities?.reminders === 'read-write'}
+						<div class="field-row">
+							<span class="field-icon" aria-hidden="true">◴</span>
+							<span class="visually-hidden">Reminder</span>
+							<ReminderMenu
+								value={editorReminders}
+								anchor={reminderAnchor}
+								kind={editorKind}
+								allDay={editorAllDay}
+								{allDayReminderTime}
+								{timeFormat}
+								limit={selectedCalendar.capabilities?.reminderLimitMinutes}
+								disabled={(selectedItem?.readOnly ?? false) ||
+									!remindersAvailable}
+								onChange={onRemindersChange}
+							/>
+						</div>
+					{/if}
 					{#if selectedCalendar.capabilities?.location === 'read-write'}
 						<label class="field-row">
 							<span class="field-icon" aria-hidden="true">⌖</span>
@@ -481,6 +557,8 @@
 							<textarea
 								aria-label="Description"
 								placeholder="Add description"
+								rows="1"
+								use:autoGrow={editorDescription}
 								value={editorDescription}
 								oninput={(event) =>
 									onDescriptionChange(event.currentTarget.value)}
@@ -494,40 +572,16 @@
 							<textarea
 								aria-label="Participants"
 								placeholder="Participant emails, separated by commas"
+								rows="1"
+								use:autoGrow={editorParticipants
+									.map((participant) => participant.email)
+									.join(', ')}
 								value={editorParticipants
 									.map((participant) => participant.email)
 									.join(', ')}
 								oninput={(event) =>
 									changeParticipants(event.currentTarget.value)}
 								disabled={selectedItem?.readOnly ?? false}></textarea>
-						</label>
-					{/if}
-					{#if selectedCalendar.capabilities?.reminders === 'read-write'}
-						<label class="field-row">
-							<span class="field-icon" aria-hidden="true">◴</span>
-							<span class="visually-hidden">Reminder</span>
-							<select
-								aria-label="Reminder"
-								value={String(editorReminders[0]?.minutes ?? '')}
-								onchange={(event) =>
-									onRemindersChange(
-										event.currentTarget.value
-											? [
-													{
-														method: 'popup',
-														minutes: Number(event.currentTarget.value)
-													}
-												]
-											: []
-									)}
-								disabled={selectedItem?.readOnly ?? false}
-							>
-								<option value="">No reminder</option>
-								<option value="10">10 minutes before</option>
-								<option value="15">15 minutes before</option>
-								<option value="30">30 minutes before</option>
-								<option value="60">1 hour before</option>
-							</select>
 						</label>
 					{/if}
 					{#if editorKind === 'event' && selectedCalendar.capabilities?.availability === 'read-write'}
@@ -680,7 +734,7 @@
 	.title-field {
 		display: block;
 		margin: 8px 0 6px;
-		padding: 0 0 6px 29px;
+		padding: 0 0 6px;
 		border-bottom: 1px solid var(--border);
 	}
 
@@ -688,6 +742,7 @@
 		width: 100%;
 		border: 0;
 		outline: 0;
+		padding: 0;
 		background: transparent;
 		font-size: 18px;
 		font-weight: 500;
@@ -715,6 +770,9 @@
 	}
 
 	.field-icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 		width: 19px;
 		flex: 0 0 19px;
 		color: var(--text-muted);
@@ -745,19 +803,23 @@
 	}
 
 	.description-row .field-icon {
-		padding-top: 6px;
+		min-height: 30px;
 	}
 
 	.description-row textarea {
 		width: 100%;
-		min-height: 48px;
-		resize: vertical;
+		box-sizing: border-box;
+		min-height: 30px;
+		max-height: 40dvh;
+		resize: none;
+		overflow: hidden;
 		border: 0;
 		border-radius: 4px;
 		padding: 6px;
 		background: transparent;
 		color: var(--text);
 		font: inherit;
+		line-height: 18px;
 	}
 
 	.description-row textarea:focus {
@@ -780,7 +842,48 @@
 	}
 
 	.checkbox-row input {
+		margin: 0 0 0 6px;
 		accent-color: var(--accent);
+	}
+
+	.recurrence-summary {
+		margin: 0;
+		padding-left: 6px;
+		color: var(--text);
+	}
+
+	.all-day-toggle {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 28px;
+		flex: 0 0 28px;
+		margin-left: auto;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--text-muted);
+		cursor: pointer;
+	}
+
+	.all-day-toggle:hover:not(:disabled) {
+		background: var(--surface);
+	}
+
+	.all-day-toggle[aria-pressed='true'] {
+		background: color-mix(in srgb, var(--accent) 20%, transparent);
+		color: var(--accent);
+	}
+
+	.all-day-toggle:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	.all-day-toggle:disabled {
+		cursor: not-allowed;
+		opacity: 0.5;
 	}
 
 	.completion-hint {
