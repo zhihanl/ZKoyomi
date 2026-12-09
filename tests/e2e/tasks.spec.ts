@@ -1317,8 +1317,16 @@ test('edits a task from a list and moves it between dated and undated', async ({
 		'data-task-id',
 		'report'
 	);
-	await editor.getByRole('checkbox', { name: 'No date' }).check();
-	await expect(editor.getByLabel('Starts')).toHaveCount(0);
+	await expect(editor.getByRole('checkbox', { name: 'No date' })).toHaveCount(
+		0
+	);
+	const starts = editor.getByLabel('Starts');
+	const ends = editor.getByLabel('Ends');
+	await expect(starts).not.toHaveValue('');
+	await starts.fill('');
+	await expect(ends).toHaveValue('');
+	await expect(ends).toBeDisabled();
+	await expect(editor.getByRole('button', { name: 'Repeat' })).toBeDisabled();
 	await editor.getByRole('button', { name: 'Save' }).click();
 	await expect(editor).toHaveCount(0);
 	await expect(
@@ -1343,8 +1351,12 @@ test('edits a task from a list and moves it between dated and undated', async ({
 
 	await page.goto('/tasks/inbox');
 	await page.getByRole('button', { name: /^Buy stamps/ }).click();
-	await editor.getByRole('checkbox', { name: 'No date' }).uncheck();
-	await expect(editor.getByLabel('Starts')).not.toHaveValue('');
+	await expect(starts).toHaveValue('');
+	await expect(ends).toHaveValue('');
+	await expect(ends).toBeDisabled();
+	await starts.fill('2026-12-07T09:00');
+	await expect(ends).toHaveValue('2026-12-07T09:30');
+	await expect(ends).toBeEnabled();
 	await editor.getByRole('button', { name: 'Save' }).click();
 	await expect(page.getByRole('button', { name: /^Buy stamps/ })).toHaveCount(
 		0
@@ -1356,6 +1368,86 @@ test('edits a task from a list and moves it between dated and undated', async ({
 	await expect(
 		page.getByRole('button', { name: /^Buy stamps, / })
 	).toBeVisible();
+});
+
+test('keeps the duration when the start changes and aligns the title with the fields', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	await mockBackend(page);
+	await page.goto('/tasks/today');
+	await page.getByRole('button', { name: /^Submit report/ }).click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	const starts = editor.getByLabel('Starts');
+	const ends = editor.getByLabel('Ends');
+	const textLeft = (element: HTMLElement) =>
+		element.getBoundingClientRect().left +
+		parseFloat(getComputedStyle(element).paddingLeft);
+	expect(await editor.getByLabel('Title').evaluate(textLeft)).toBe(
+		await starts.evaluate(textLeft)
+	);
+
+	const startBefore = await starts.inputValue();
+	const [date] = startBefore.split('T');
+	await starts.fill(`${date}T14:00`);
+	await expect(ends).toHaveValue(`${date}T15:00`);
+	await ends.fill(`${date}T16:30`);
+	await starts.fill('2026-12-09T08:00');
+	await expect(ends).toHaveValue('2026-12-09T10:30');
+	await editor.getByRole('button', { name: 'Close entry editor' }).click();
+
+	await page.goto('/tasks/calendar/work');
+	await page.getByRole('button', { name: /^Plan trip/ }).click();
+	await expect(starts).toHaveValue('2026-12-10');
+	await ends.fill('2026-12-13');
+	await starts.fill('2026-12-01');
+	await expect(ends).toHaveValue('2026-12-04');
+});
+
+test('keeps the completion checkbox on the title line when rows wrap', async ({
+	page
+}) => {
+	await useFixedClock(page);
+	await mockBackend(page);
+	await page.goto('/tasks/today');
+	await expect(
+		page.getByRole('button', { name: /^Submit report/ })
+	).toBeVisible();
+	const offsets = () =>
+		page.locator('.task-row').evaluateAll((rows) =>
+			rows.map((row) => {
+				const range = document.createRange();
+				range.selectNodeContents(row.querySelector('.task-title')!);
+				const line = range.getClientRects()[0]!;
+				const lineCentre = line.y + line.height / 2;
+				const centre = (element: Element | null) => {
+					const box = element!.getBoundingClientRect();
+					return box.y + box.height / 2;
+				};
+				return {
+					check: centre(row.querySelector('.task-check')) - lineCentre,
+					dot: centre(row.querySelector('.calendar-dot')) - lineCentre,
+					lines: Math.round(
+						(row.querySelector('.task-open')!.getBoundingClientRect().height -
+							20) /
+							21
+					)
+				};
+			})
+		);
+	const wide = await offsets();
+	expect(wide.length).toBeGreaterThan(0);
+	for (const row of wide) {
+		expect(Math.abs(row.check)).toBeLessThanOrEqual(1);
+		expect(Math.abs(row.dot)).toBeLessThanOrEqual(1);
+	}
+	await page.setViewportSize({ width: 390, height: 800 });
+	const narrow = await offsets();
+	expect(narrow.some((row) => row.lines > 1)).toBe(true);
+	for (const row of narrow) {
+		expect(Math.abs(row.check)).toBeLessThanOrEqual(1);
+		expect(Math.abs(row.dot)).toBeLessThanOrEqual(1);
+	}
 });
 
 test('reflects grid changes in task views and retries a failed load', async ({

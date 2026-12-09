@@ -14,6 +14,7 @@
 		CalendarItem,
 		EventAvailability,
 		EventVisibility,
+		InvitationResponse,
 		RecurrenceRule,
 		Reminder,
 		Participant
@@ -36,7 +37,6 @@
 		editorKind,
 		editorCalendarId,
 		editorAllDay,
-		editorNoDate,
 		editorStart,
 		editorEnd,
 		editorCompleted,
@@ -58,10 +58,10 @@
 		onKindChange,
 		onCalendarChange,
 		onAllDayChange,
-		onNoDateChange,
 		onStartChange,
 		onEndChange,
-		onCompletedChange
+		onCompletedChange,
+		onRespond
 	}: {
 		open: boolean;
 		selectedItem: CalendarItem | null;
@@ -79,7 +79,6 @@
 		editorKind: 'event' | 'task';
 		editorCalendarId: string;
 		editorAllDay: boolean;
-		editorNoDate: boolean;
 		editorStart: string;
 		editorEnd: string;
 		editorCompleted: boolean;
@@ -101,14 +100,43 @@
 		onKindChange: (value: 'event' | 'task') => void;
 		onCalendarChange: (value: string) => void;
 		onAllDayChange: (value: boolean) => void;
-		onNoDateChange: (value: boolean) => void;
 		onStartChange: (value: string) => void;
 		onEndChange: (value: string) => void;
 		onCompletedChange: (value: boolean) => void;
+		onRespond: (response: InvitationResponse) => Promise<void>;
 	} = $props();
 
 	const selectedCalendar = $derived(
 		calendars.find((calendar) => calendar.id === editorCalendarId) ?? null
+	);
+	/** A task whose Starts field is empty has no date. */
+	const undated = $derived(editorKind === 'task' && editorStart === '');
+	/** The signed-in account's own attendee entry on a Google invitation. */
+	const selfParticipant = $derived(
+		editorKind === 'event'
+			? (selectedItem?.participants?.find((entry) => entry.self) ?? null)
+			: null
+	);
+	let responding = $state(false);
+	const responses: { value: InvitationResponse; label: string }[] = [
+		{ value: 'accepted', label: 'Yes' },
+		{ value: 'declined', label: 'No' },
+		{ value: 'tentative', label: 'Maybe' }
+	];
+	async function respond(response: InvitationResponse): Promise<void> {
+		if (responding) return;
+		responding = true;
+		try {
+			await onRespond(response);
+		} finally {
+			responding = false;
+		}
+	}
+	/** Google Maps search for the current location, or null when it is empty. */
+	const mapsUrl = $derived(
+		editorLocation.trim()
+			? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(editorLocation.trim())}`
+			: null
 	);
 	// Reminders count back from the start, or from a due-only task's due time.
 	const reminderAnchor = $derived.by(() => {
@@ -121,8 +149,7 @@
 		return editorAllDay ? editorStart.slice(0, 10) : editorStart;
 	});
 	const remindersAvailable = $derived(
-		selectedCalendar?.capabilities?.reminders === 'read-write' &&
-			!(editorKind === 'task' && editorNoDate)
+		selectedCalendar?.capabilities?.reminders === 'read-write' && !undated
 	);
 	const completingOccurrence = $derived(
 		Boolean(
@@ -287,7 +314,7 @@
 
 	$effect(() => {
 		if (!open) return;
-		const previewInputs = [editorStart, editorEnd, editorAllDay, editorNoDate];
+		const previewInputs = [editorStart, editorEnd, editorAllDay];
 		void previewInputs;
 		void tick().then(positionPanel);
 	});
@@ -382,73 +409,57 @@
 			</label>
 
 			<section class="field-group" aria-label="Schedule">
-				{#if editorKind === 'task'}
-					<label class="field-row checkbox-row">
-						<span class="field-icon" aria-hidden="true">∅</span>
-						<input
-							type="checkbox"
-							checked={editorNoDate}
-							disabled={(selectedItem?.readOnly ?? false) ||
-								(selectedItem?.recurrence ?? null) !== null ||
-								editorRecurrence !== null}
-							onchange={(event) => onNoDateChange(event.currentTarget.checked)}
-						/>
-						<span>No date</span>
-					</label>
-				{/if}
-				{#if !editorNoDate || editorKind !== 'task'}
-					<div class="field-row">
-						<span class="field-icon" aria-hidden="true">◷</span>
-						<span class="visually-hidden">Starts</span>
-						<input
-							aria-label="Starts"
-							type={editorAllDay ? 'date' : 'datetime-local'}
-							value={editorStart}
-							oninput={(event) => onStartChange(event.currentTarget.value)}
-							disabled={selectedItem?.readOnly ?? false}
-						/>
-						<button
-							type="button"
-							class="all-day-toggle"
-							aria-label="All day"
-							aria-pressed={editorAllDay}
-							title={editorAllDay ? 'All day (on)' : 'All day'}
-							disabled={selectedItem?.readOnly ?? false}
-							onclick={() => onAllDayChange(!editorAllDay)}
+				<div class="field-row">
+					<span class="field-icon" aria-hidden="true">◷</span>
+					<span class="visually-hidden">Starts</span>
+					<input
+						aria-label="Starts"
+						type={editorAllDay ? 'date' : 'datetime-local'}
+						value={editorStart}
+						oninput={(event) => onStartChange(event.currentTarget.value)}
+						disabled={selectedItem?.readOnly ?? false}
+					/>
+					<button
+						type="button"
+						class="all-day-toggle"
+						aria-label="All day"
+						aria-pressed={editorAllDay}
+						title={editorAllDay ? 'All day (on)' : 'All day'}
+						disabled={selectedItem?.readOnly ?? false}
+						onclick={() => onAllDayChange(!editorAllDay)}
+					>
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
 						>
-							<svg
-								width="16"
-								height="16"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								aria-hidden="true"
-							>
-								<circle cx="12" cy="12" r="4" />
-								<path
-									d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"
-								/>
-							</svg>
-						</button>
-					</div>
-					<label class="field-row">
-						<span class="field-icon" aria-hidden="true">↦</span>
-						<span class="visually-hidden">
-							Ends {editorAllDay ? '(exclusive)' : ''}
-						</span>
-						<input
-							aria-label={`Ends${editorAllDay ? ' (exclusive)' : ''}`}
-							type={editorAllDay ? 'date' : 'datetime-local'}
-							value={editorEnd}
-							oninput={(event) => onEndChange(event.currentTarget.value)}
-							disabled={selectedItem?.readOnly ?? false}
-						/>
-					</label>
-				{/if}
-				{#if !editorAllDay && !(editorNoDate && editorKind === 'task') && selectedCalendar?.capabilities?.timeZone === 'read-write'}
+							<circle cx="12" cy="12" r="4" />
+							<path
+								d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"
+							/>
+						</svg>
+					</button>
+				</div>
+				<label class="field-row">
+					<span class="field-icon" aria-hidden="true">↦</span>
+					<span class="visually-hidden">
+						Ends {editorAllDay ? '(exclusive)' : ''}
+					</span>
+					<input
+						aria-label={`Ends${editorAllDay ? ' (exclusive)' : ''}`}
+						type={editorAllDay ? 'date' : 'datetime-local'}
+						value={editorEnd}
+						oninput={(event) => onEndChange(event.currentTarget.value)}
+						disabled={(selectedItem?.readOnly ?? false) || undated}
+					/>
+				</label>
+				{#if !editorAllDay && !undated && selectedCalendar?.capabilities?.timeZone === 'read-write'}
 					<label class="field-row">
 						<span class="field-icon" aria-hidden="true">◎</span>
 						<span class="visually-hidden">Time zone</span>
@@ -484,7 +495,7 @@
 							onChange={onRecurrenceChange}
 							disabled={(selectedItem?.readOnly ?? false) ||
 								completingOccurrence ||
-								(editorKind === 'task' && editorNoDate)}
+								undated}
 						/>
 					</div>
 				{/if}
@@ -533,17 +544,73 @@
 						</div>
 					{/if}
 					{#if selectedCalendar.capabilities?.location === 'read-write'}
-						<label class="field-row">
+						<div class="field-row description-row location-row">
 							<span class="field-icon" aria-hidden="true">⌖</span>
-							<span class="visually-hidden">Location</span>
-							<input
-								aria-label="Location"
-								placeholder="Add location"
-								value={editorLocation}
-								oninput={(event) => onLocationChange(event.currentTarget.value)}
-								disabled={selectedItem?.readOnly ?? false}
-							/>
-						</label>
+							{#if selectedItem?.readOnly}
+								<span class="visually-hidden">Location</span>
+								{#if mapsUrl}
+									<a
+										class="location-text"
+										href={mapsUrl}
+										target="_blank"
+										rel="external noopener noreferrer"
+										title="Open in Google Maps"
+									>
+										{editorLocation}
+									</a>
+								{:else}
+									<span class="location-text muted">No location</span>
+								{/if}
+							{:else}
+								<label class="location-field">
+									<span class="visually-hidden">Location</span>
+									<textarea
+										aria-label="Location"
+										placeholder="Add location"
+										rows="1"
+										use:autoGrow={editorLocation}
+										value={editorLocation}
+										oninput={(event) =>
+											onLocationChange(
+												event.currentTarget.value.replace(/\r?\n/g, ' ')
+											)}
+										onkeydown={(event) => {
+											// Locations are one line: Enter saves like the other fields.
+											if (event.key === 'Enter' && !event.shiftKey) {
+												event.preventDefault();
+												event.currentTarget.form?.requestSubmit();
+											}
+										}}></textarea>
+								</label>
+								{#if mapsUrl}
+									<a
+										class="maps-link"
+										href={mapsUrl}
+										target="_blank"
+										rel="external noopener noreferrer"
+										aria-label="Open in Google Maps"
+										title="Open in Google Maps"
+									>
+										<svg
+											width="16"
+											height="16"
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="2"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											aria-hidden="true"
+										>
+											<path
+												d="M12 21s-6-5.33-6-10a6 6 0 0 1 12 0c0 4.67-6 10-6 10z"
+											/>
+											<circle cx="12" cy="11" r="2" />
+										</svg>
+									</a>
+								{/if}
+							{/if}
+						</div>
 					{/if}
 					{#if selectedCalendar.capabilities?.description === 'read-write'}
 						<label class="field-row description-row">
@@ -620,6 +687,28 @@
 				</section>
 			{/if}
 
+			{#if selfParticipant}
+				<section class="field-group rsvp-group" aria-label="Invitation">
+					<div class="field-row rsvp-row" role="group" aria-label="Going?">
+						<span class="field-icon" aria-hidden="true">✉</span>
+						<span class="rsvp-label">Going?</span>
+						<span class="rsvp-choices">
+							{#each responses as choice (choice.value)}
+								<button
+									type="button"
+									class="rsvp-choice"
+									aria-pressed={selfParticipant.responseStatus === choice.value}
+									disabled={responding}
+									onclick={() => void respond(choice.value)}
+								>
+									{choice.label}
+								</button>
+							{/each}
+						</span>
+					</div>
+				</section>
+			{/if}
+
 			{#if editorError}
 				<p class="inline-error" role="alert">{editorError}</p>
 			{/if}
@@ -654,6 +743,9 @@
 	}
 
 	.entry-panel {
+		--field-icon-width: 19px;
+		--field-gap: 10px;
+		--field-padding: 6px;
 		position: fixed;
 		z-index: 9;
 		width: min(300px, calc(100vw - 24px));
@@ -729,7 +821,9 @@
 	.title-field {
 		display: block;
 		margin: 8px 0 6px;
-		padding: 0 0 6px;
+		/* Text starts where the field inputs' text starts: icon column, gap, input padding. */
+		padding: 0 0 6px
+			calc(var(--field-icon-width) + var(--field-gap) + var(--field-padding));
 		border-bottom: 1px solid var(--border);
 	}
 
@@ -759,7 +853,7 @@
 		display: flex;
 		min-height: 30px;
 		align-items: center;
-		gap: 10px;
+		gap: var(--field-gap);
 		color: var(--text-muted);
 		font-size: 12px;
 	}
@@ -768,8 +862,8 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 19px;
-		flex: 0 0 19px;
+		width: var(--field-icon-width);
+		flex: 0 0 var(--field-icon-width);
 		color: var(--text-muted);
 		font-size: 15px;
 		text-align: center;
@@ -779,7 +873,7 @@
 		min-width: 0;
 		border: 0;
 		border-radius: 4px;
-		padding: 6px;
+		padding: var(--field-padding);
 		background: transparent;
 		color: var(--text);
 	}
@@ -788,7 +882,7 @@
 		min-width: 0;
 		border: 0;
 		border-radius: 4px;
-		padding: 6px;
+		padding: var(--field-padding);
 		background: transparent;
 		color: var(--text);
 	}
@@ -815,6 +909,55 @@
 		color: var(--text);
 		font: inherit;
 		line-height: 18px;
+	}
+
+	.location-row {
+		gap: var(--field-gap);
+	}
+
+	.location-field {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+	}
+
+	.location-text {
+		min-width: 0;
+		flex: 1;
+		padding: var(--field-padding);
+		color: var(--text);
+		line-height: 18px;
+		overflow-wrap: anywhere;
+	}
+
+	.location-text.muted {
+		color: var(--text-muted);
+	}
+
+	a.location-text {
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+
+	.maps-link {
+		display: inline-flex;
+		width: 28px;
+		height: 28px;
+		flex: 0 0 28px;
+		align-items: center;
+		justify-content: center;
+		border-radius: 4px;
+		color: var(--text-muted);
+	}
+
+	.maps-link:hover {
+		background: var(--surface);
+		color: var(--accent);
+	}
+
+	.maps-link:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 
 	.description-row textarea:focus {
@@ -845,6 +988,54 @@
 		margin: 0;
 		padding-left: 6px;
 		color: var(--text);
+	}
+
+	.rsvp-row {
+		color: var(--text);
+	}
+
+	.rsvp-label {
+		padding-left: var(--field-padding);
+	}
+
+	.rsvp-choices {
+		display: inline-flex;
+		margin-left: auto;
+		overflow: hidden;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-small);
+	}
+
+	.rsvp-choice {
+		border: 0;
+		padding: 4px 10px;
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 12px;
+		cursor: pointer;
+	}
+
+	.rsvp-choice + .rsvp-choice {
+		border-left: 1px solid var(--border);
+	}
+
+	.rsvp-choice:hover:not(:disabled) {
+		background: var(--surface);
+	}
+
+	.rsvp-choice[aria-pressed='true'] {
+		background: color-mix(in srgb, var(--accent) 20%, transparent);
+		color: var(--accent);
+		font-weight: 600;
+	}
+
+	.rsvp-choice:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+
+	.rsvp-choice:disabled {
+		cursor: progress;
 	}
 
 	.all-day-toggle {

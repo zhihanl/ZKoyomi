@@ -168,7 +168,8 @@ function parseParticipants(value: unknown): CalendarItem['participants'] {
 						responseStatus: participant.responseStatus as
 							'needsAction' | 'declined' | 'tentative' | 'accepted'
 					}
-				: {})
+				: {}),
+			...(participant.self === true ? { self: true } : {})
 		};
 	});
 }

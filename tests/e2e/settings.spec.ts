@@ -146,7 +146,12 @@ test('shows one-way task sync cards with health and issues', async ({
 					{
 						taskId: 'three',
 						title: 'Water plants',
-						reason: 'Recurring task has no start'
+						reason: 'Recurring task has no start',
+						url: 'https://caldav.example/tasks/three.ics',
+						status: 'NEEDS-ACTION',
+						start: 'none',
+						due: '2026-06-01',
+						duration: 'none'
 					}
 				]
 			}
@@ -272,10 +277,27 @@ test('shows one-way task sync cards with health and issues', async ({
 		'Recurring task has no start'
 	);
 	await expect(unsupported.locator('.issue-id')).toHaveText('three');
+	await expect(unsupported.locator('.issue-facts dt')).toHaveText([
+		'Status',
+		'Start',
+		'Due',
+		'Duration',
+		'Resource'
+	]);
+	await expect(unsupported.locator('.issue-facts dd')).toHaveText([
+		'NEEDS-ACTION',
+		'none',
+		'2026-06-01',
+		'none',
+		'https://caldav.example/tasks/three.ics'
+	]);
 	await cards.first().getByText('Task has no schedule (2)').click();
 	await expect(
 		cards.first().locator('.issue').first().locator('.issue-task')
 	).toHaveText(['one', 'two']);
+	await expect(
+		cards.first().locator('.issue').first().locator('.issue-facts')
+	).toHaveCount(0);
 	await expect(
 		dialog.getByText(/changes made to mirrored events/)
 	).toBeVisible();

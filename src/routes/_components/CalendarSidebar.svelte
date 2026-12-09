@@ -7,6 +7,7 @@
 	import type { TaskCounts } from '#lib/calendar/tasks/derive.js';
 	import {
 		reconcilePresentation,
+		taskCalendarOrder,
 		type CalendarPresentation,
 		type PresentationMutation
 	} from '#lib/calendar/presentation.js';
@@ -75,10 +76,16 @@
 		)
 	);
 	const byId = $derived(new Map(calendars.map((entry) => [entry.id, entry])));
-	const sections = $derived([
-		{ id: null, name: '', calendarIds: organised.ungrouped },
-		...organised.groups
-	]);
+	// Tasks lists task calendars flat in their own saved order; groups are a
+	// Calendar-mode feature.
+	const sections = $derived(
+		mode === 'tasks'
+			? [{ id: null, name: '', calendarIds: taskCalendarOrder(organised) }]
+			: [
+					{ id: null, name: '', calendarIds: organised.ungrouped },
+					...organised.groups
+				]
+	);
 	const overdueCount = $derived(taskCounts?.overdue ?? 0);
 	const views = $derived([
 		{
@@ -107,7 +114,7 @@
 		views.find((view) => view.key === lastTaskView)?.key ?? 'today'
 	);
 	let root: HTMLElement;
-	let addButton: HTMLButtonElement;
+	let addButton = $state<HTMLButtonElement | undefined>();
 	let editInput: HTMLInputElement;
 	let collapsed = $state<string[]>([]);
 	let localError = $state<string | null>(null);
@@ -248,7 +255,7 @@
 			editing = null;
 			localError = null;
 			await tick();
-			if (edit.kind === 'create') addButton.focus();
+			if (edit.kind === 'create') addButton?.focus();
 			else focusOptions(edit.id);
 		}
 	}
@@ -263,7 +270,7 @@
 		if (await onMutation({ type: 'delete-group', id })) {
 			persistCollapse(collapsed.filter((entry) => entry !== id));
 			await tick();
-			addButton.focus();
+			addButton?.focus();
 		} else focusOptions(id);
 	}
 	function editKeydown(event: KeyboardEvent) {
@@ -279,7 +286,7 @@
 			localError = null;
 			void tick().then(() =>
 				edit?.kind === 'create'
-					? addButton.focus()
+					? addButton?.focus()
 					: edit && focusOptions(edit.id)
 			);
 		}
@@ -316,7 +323,7 @@
 		const group = organised.groups.find(
 			(entry) => entry.id === target?.groupId
 		);
-		announcement = `${moving.label}: ${moving.kind === 'group' ? 'group position' : (group?.name ?? 'ungrouped')}, ${target.beforeId ? 'before ' + (byId.get(target.beforeId)?.name ?? organised.groups.find((entry) => entry.id === target?.beforeId)?.name) : 'at end'}. Space to save, Escape to cancel.`;
+		announcement = `${moving.label}: ${moving.kind === 'group' ? 'group position' : mode === 'tasks' ? 'task lists' : (group?.name ?? 'ungrouped')}, ${target.beforeId ? 'before ' + (byId.get(target.beforeId)?.name ?? organised.groups.find((entry) => entry.id === target?.beforeId)?.name) : 'at end'}. Space to save, Escape to cancel.`;
 	}
 	function focusRow(move: Moving) {
 		root
@@ -335,7 +342,13 @@
 		const success = await onMutation(
 			move.kind === 'group'
 				? { type: 'move-group', id: move.id, beforeId: destination.beforeId }
-				: { type: 'move-calendar', id: move.id, ...destination }
+				: mode === 'tasks'
+					? {
+							type: 'move-task-calendar',
+							id: move.id,
+							beforeId: destination.beforeId
+						}
+					: { type: 'move-calendar', id: move.id, ...destination }
 		);
 		announcement = success
 			? `${move.label} moved.`
@@ -686,7 +699,7 @@
 				{/each}
 			</ul>
 		</nav>
-		{#if calendars.some((calendar) => calendar.supports.tasks) || organised.groups.length > 0}
+		{#if calendars.some((calendar) => calendar.supports.tasks)}
 			<hr />
 		{/if}
 	{/if}
@@ -713,7 +726,11 @@
 					(!section.id &&
 						dropLine(section, null, visibleRows.length === 0) === 'after')}
 				data-group-id={section.id ?? ''}
-				aria-label={section.id ? section.name : 'Ungrouped calendars'}
+				aria-label={section.id
+					? section.name
+					: mode === 'tasks'
+						? 'Task lists'
+						: 'Ungrouped calendars'}
 			>
 				{#if section.id}
 					<div
@@ -898,17 +915,19 @@
 			</span>
 		</div>
 	{/if}
-	<div class="add-group">
-		{#if editing?.kind === 'create'}{@render nameInput()}{/if}
-		<button
-			bind:this={addButton}
-			type="button"
-			disabled={presentationBusy}
-			onclick={() => void startEdit('create', crypto.randomUUID(), '')}
-		>
-			+ Add group
-		</button>
-	</div>
+	{#if mode === 'calendar'}
+		<div class="add-group">
+			{#if editing?.kind === 'create'}{@render nameInput()}{/if}
+			<button
+				bind:this={addButton}
+				type="button"
+				disabled={presentationBusy}
+				onclick={() => void startEdit('create', crypto.randomUUID(), '')}
+			>
+				+ Add group
+			</button>
+		</div>
+	{/if}
 	<p class="visually-hidden" aria-live="polite" aria-atomic="true">
 		{announcement}
 	</p>

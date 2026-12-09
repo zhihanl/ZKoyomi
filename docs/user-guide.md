@@ -165,11 +165,15 @@ tasks and read-only entries.
 ## Tasks
 
 Select Tasks in the sidebar to open the task views. The sidebar then lists
-Inbox, Today, and Tomorrow, followed by every enabled calendar that supports tasks,
-using the same custom groups, order, names, colours, and menus as Calendar.
-Clicking a calendar's name opens its task list; the eye still controls only
-grid visibility, including all enabled members for group eyes. Moving calendars
-or deleting a group from Tasks also preserves calendars not shown in that mode.
+Inbox, Today, and Tomorrow, followed by every enabled calendar that supports tasks
+as one flat list with the same names, colours, eyes, and menus as Calendar.
+Groups, group eyes and menus, and **Add group** belong to Calendar mode and are
+not shown here. The task list has its own order: drag a calendar (or focus its
+name, press Space, choose a position with the arrow keys, and press Space
+again) to reorder it. That order is shared across browsers but independent of
+the calendar sidebar's groups; calendars you have not placed follow the placed
+ones in the calendar sidebar's order. Clicking a calendar's name opens its task
+list; the eye still controls only grid visibility.
 Each view has its own address (for example `/tasks/today`),
 so back/forward and bookmarks work. Tasks reopens the last task view you used;
 Calendar returns to the grid with its date, view, zoom, scroll position, and
@@ -233,10 +237,12 @@ calendars. Blank location and description fields clear those values; omitted
 API patch fields preserve existing values. Existing entry types cannot be
 changed.
 
-Tasks can be undated. Select No date to clear a task's start and due times;
-the task moves to the Inbox and to its calendar's No date section. Clear No
-date to give the task a date again. No date is unavailable for read-only and
-recurring tasks.
+Tasks can be undated. Clear the **Starts** field (with its clear button, or by
+deleting its value) to remove a task's start and due times; **Ends** empties,
+reminders and repeat become unavailable, and after saving the task moves to
+the Inbox and to its calendar's No date section. Enter a start to give the
+task a date again; Ends is filled in after it. Events always need a start, and
+a repeating task cannot be made undated.
 
 Google events expose time-zone, common recurrence, reminder, and participant
 controls where supported. Their time fields use the editor's selected zone;
@@ -257,8 +263,9 @@ alarms the editor does not manage are preserved, while unsupported controls
 are omitted or identified as provider limitations.
 
 Use the sun icon at the right of the **Starts** row to switch an entry between
-timed and all-day; it highlights when all-day is on. A recurring entry shows
-its pattern in the Repeat row itself.
+timed and all-day; it highlights when all-day is on. Changing **Starts** moves
+**Ends** by the same amount so the entry keeps its length; change **Ends** to
+set a new length. A recurring entry shows its pattern in the Repeat row itself.
 
 The **Reminder** row, shown first in the details group above Location, is
 available for writable CalDAV events and tasks and Google events. It opens a menu with **No reminder**, **At time of event** or **At time of
@@ -323,6 +330,17 @@ no participant notification unless the editor explicitly confirms the change;
 the confirmation explains that invitations or updates may be sent. CalDAV
 participant scheduling is not controlled by this app. Declining confirmation
 keeps the draft and issues no notification-triggering provider operation.
+
+When a Google event lists your own account among its participants, the editor
+shows a **Going?** row with **Yes**, **No**, and **Maybe**. Choosing one records
+your response on Google right away, even for invitations you cannot otherwise
+edit, and Google notifies the organizer as its own calendar does. For a
+recurring invitation you are asked whether the response applies to this
+occurrence or to all occurrences.
+
+The **Location** field grows to show its whole text. When it is not empty, the
+map-pin link at its right opens the location as a Google Maps search in a new
+tab; on read-only entries the location text itself is that link.
 
 ## Settings
 
@@ -458,11 +476,15 @@ Recurring tasks are mirrored as individual events for their next 7 upcoming
 occurrences; occurrences already mirrored stay in Google after they pass.
 Undated tasks and tasks that cannot be expanded are listed as issues on the
 connection card; expand an issue to see each task's title, UID (or resource
-URL when it could not be read), and the reason it was skipped. The server log
-records each unsynced task the first time it is seen and when it clears. Both the task and its mirrored event appear on the calendar
-grid when both calendars are visible; hide one calendar to avoid the duplicate
-display.
-display.
+URL when it could not be read), the reason it was skipped, and the values that
+locate it: its status, its start, due, and duration as written in CalDAV, the
+occurrence when only one occurrence of a series is affected, and the resource
+URL. Cancelled tasks (for example a series deleted from its first occurrence,
+which other clients may keep as a cancelled master) are never mirrored and
+never listed. The server log records each unsynced task with the same details
+the first time it is seen and when it clears. Both the task and its mirrored
+event appear on the calendar grid when both calendars are visible; hide one
+calendar to avoid the duplicate display.
 
 See [source configuration](./calendar-sources.md) for persistence, credential
 storage, and manual configuration, and [Google Calendar OAuth](./google-calendar.md)

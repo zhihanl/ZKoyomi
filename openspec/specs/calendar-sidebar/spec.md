@@ -8,7 +8,7 @@ Let users organise connected calendars into custom groups and adjust their prese
 
 ### Requirement: Custom calendar groups
 
-The sidebar SHALL display ungrouped enabled calendars first without a heading, followed by ordered, named custom groups. Groups SHALL permit calendars from different connections. An Add group button at the bottom of the sidebar SHALL create an empty group with a nonempty name. Calendars SHALL belong to at most one group. Consecutive groups and their calendar rows SHALL follow one another with no vertical gap.
+In Calendar mode, the sidebar SHALL display ungrouped enabled calendars first without a heading, followed by ordered, named custom groups. Groups SHALL permit calendars from different connections. An Add group button at the bottom of the sidebar SHALL create an empty group with a nonempty name. Calendars SHALL belong to at most one group. Consecutive groups and their calendar rows SHALL follow one another with no vertical gap. Groups and Add group SHALL appear only in Calendar mode.
 
 #### Scenario: Initial organisation
 
@@ -37,6 +37,11 @@ The sidebar SHALL display ungrouped enabled calendars first without a heading, f
 - **WHEN** two groups with calendars are listed one after the other
 - **THEN** the header of the second group starts where the last calendar row of the first group ends
 - **AND** starting a drag shifts no rows or groups
+
+#### Scenario: Groups only in Calendar mode
+
+- **WHEN** the user switches from Calendar to Tasks
+- **THEN** no group header, collapse control, group eye, group menu, or Add group button is shown, and switching back to Calendar shows the groups unchanged
 
 ### Requirement: Calendar and group ordering
 
@@ -125,9 +130,8 @@ A group header SHALL reveal an eye control on hover or focus, also reachable on 
 
 #### Scenario: Group visibility from Tasks
 
-- **WHEN** a group eye is activated in Tasks
-- **THEN** its bulk action includes all enabled members, including those without task support
-- **AND** task-list contents and task navigation availability are unchanged
+- **WHEN** the user is in Tasks
+- **THEN** no group eye is offered; each task calendar keeps its own eye, and task-list contents and task navigation availability are unchanged by visibility
 
 #### Scenario: Move a hidden calendar
 
@@ -205,9 +209,8 @@ Delete in a group's overflow menu SHALL atomically remove the group and append a
 
 #### Scenario: Delete from Tasks
 
-- **WHEN** a group is deleted from Tasks
-- **THEN** all its saved members become ungrouped, including calendars without task support and disabled or temporarily unavailable calendars
-- **AND** filtered-out members retain the resulting placement when they next appear
+- **WHEN** the user is in Tasks
+- **THEN** no group menu or Delete action is offered; group deletion happens in Calendar mode and applies to all saved members, including calendars without task support and disabled or temporarily unavailable calendars
 
 #### Scenario: Delete an empty or collapsed group
 
@@ -224,6 +227,11 @@ Delete in a group's overflow menu SHALL atomically remove the group and append a
 
 - **WHEN** a group deletion fails persistence or uses a superseded revision
 - **THEN** an explicit error or conflict is reported and no partial group removal or member movement is committed
+
+#### Scenario: Task order survives deletion
+
+- **WHEN** a group containing task-capable calendars is deleted
+- **THEN** the task sidebar keeps its own saved order for those calendars
 
 ### Requirement: Theme-aware colour picker
 

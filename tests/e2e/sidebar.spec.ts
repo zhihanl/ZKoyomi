@@ -216,7 +216,7 @@ test('creates, renames, collapses and deletes shared groups without losing calen
 	expect(state.providerWrites).toBe(0);
 });
 
-test('group eyes bulk-toggle all members from Tasks while names navigate independently', async ({
+test('group eyes bulk-toggle all members while Tasks lists task calendars flat without groups', async ({
 	page
 }) => {
 	const state = await setup(page, backend(grouped()));
@@ -240,23 +240,41 @@ test('group eyes bulk-toggle all members from Tasks while names navigate indepen
 	await expect(work.locator('.calendar-dot')).toHaveCSS('opacity', '0.4');
 	await expect(work.locator('.eye-slash')).toHaveCount(1);
 	await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+	// Tasks is a flat list: no group headers, eyes, menus, or Add group, and
+	// calendars without task support are not shown.
+	const sidebar = page.getByRole('complementary', { name: 'Tasks' });
 	await expect(
-		page.getByRole('link', { name: 'Work', exact: true })
-	).toBeVisible();
-	await groupEye.focus();
-	await groupEye.click();
+		sidebar
+			.getByRole('region', { name: 'Task lists' })
+			.locator('.calendar-name')
+	).toHaveText(['Personal', 'Work']);
+	await expect(sidebar.getByRole('group')).toHaveCount(0);
+	await expect(groupEye).toHaveCount(0);
+	await expect(
+		sidebar.getByRole('button', { name: 'Options for Together', exact: true })
+	).toHaveCount(0);
+	await expect(
+		sidebar.getByRole('button', { name: '+ Add group', exact: true })
+	).toHaveCount(0);
 	await expect(
 		page.getByRole('link', { name: 'Events', exact: true })
 	).toHaveCount(0);
+	await expect(work.locator('.eye-slash')).toHaveCount(1);
+	await page
+		.getByRole('button', { name: 'Work visibility', exact: true })
+		.click();
+	await expect(work.locator('.eye-slash')).toHaveCount(0);
+	await expect(page).toHaveURL(/\/tasks\/today$/);
 	await page.getByRole('link', { name: 'Work', exact: true }).click();
 	await expect(page.locator('.toolbar h1')).toHaveText('Work');
+	await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+	await expect(groupEye).toHaveAttribute('aria-pressed', 'true');
 	await openOptions(page, 'Together');
 	await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
 	expect(state.presentation.ungrouped).toEqual([c, a, b, absent]);
-	await page.getByRole('link', { name: 'Calendar', exact: true }).click();
 	await expect(
 		page.getByRole('button', { name: 'Events visibility', exact: true })
-	).toHaveAttribute('aria-pressed', 'true');
+	).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('right-opening calendar menus rename read-only calendars and apply semantic colours in both themes', async ({
@@ -647,16 +665,17 @@ test('leaves no gap between groups and shows a drag copy with an insertion line'
 	await page.mouse.up();
 });
 
-test('row actions cannot start drags and dragging a Tasks name does not navigate', async ({
+test('row actions cannot start drags and Tasks drags reorder task lists without touching groups', async ({
 	page
 }) => {
 	const state = await setup(page, backend(grouped()));
 	await page.goto('/tasks/today');
-	for (const name of ['Personal visibility', 'Options for Together']) {
+	const workRow = page.locator(`[data-entry-id="${a}"]`);
+	for (const name of ['Personal visibility', 'Options for Personal']) {
 		const action = page.getByRole('button', { name, exact: true });
 		await action.focus();
 		const from = (await action.boundingBox())!;
-		const to = (await page.locator('[data-entry-id="work"]').boundingBox())!;
+		const to = (await workRow.boundingBox())!;
 		await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
 		await page.mouse.down();
 		await page.mouse.move(to.x + 10, to.y + to.height / 2, { steps: 8 });
@@ -666,17 +685,41 @@ test('row actions cannot start drags and dragging a Tasks name does not navigate
 	expect(state.revision).toBe(0);
 	const name = page.getByRole('link', { name: 'Personal', exact: true });
 	const from = (await name.boundingBox())!;
-	const to = (await page.locator('[data-entry-id="work"]').boundingBox())!;
+	const to = (await workRow.boundingBox())!;
 	await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
 	await page.mouse.down();
-	await page.mouse.move(to.x + 40, to.y + to.height / 2, { steps: 8 });
+	await page.mouse.move(to.x + 40, to.y + to.height - 2, { steps: 8 });
 	await page.mouse.up();
+	// Only the task order changes (the drop at the end of the visible list lands
+	// after calendars Tasks does not show); group membership is untouched.
+	await expect
+		.poll(() => state.presentation.taskOrder)
+		.toEqual([a, b, absent, c]);
+	expect(state.presentation.groups[0].calendarIds).toEqual([a, b, absent]);
+	expect(state.presentation.ungrouped).toEqual([c]);
+	await expect(page).toHaveURL(/\/tasks\/today$/);
+	const taskNames = page
+		.getByRole('region', { name: 'Task lists' })
+		.locator('.calendar-name');
+	await expect(taskNames).toHaveText(['Work', 'Personal']);
+	await name.click();
+	await expect(page.locator('.toolbar h1')).toHaveText('Personal');
+	// Calendar-mode moves do not reorder Tasks, and the task order persists.
+	await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+	const personal = page.getByRole('button', {
+		name: 'Move Personal',
+		exact: true
+	});
+	await personal.focus();
+	await personal.press('Space');
+	await personal.press('End');
+	await personal.press('Space');
 	await expect
 		.poll(() => state.presentation.groups[0].calendarIds)
 		.toEqual([a, b, absent, c]);
-	await expect(page).toHaveURL(/\/tasks\/today$/);
-	await name.click();
-	await expect(page.locator('.toolbar h1')).toHaveText('Personal');
+	expect(state.presentation.taskOrder).toEqual([a, b, absent, c]);
+	await page.goto('/tasks/today');
+	await expect(taskNames).toHaveText(['Work', 'Personal']);
 });
 
 test('save failures and conflicts retain committed groups and allow explicit retry', async ({

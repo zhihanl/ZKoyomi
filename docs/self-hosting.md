@@ -61,7 +61,9 @@ Subsystems include `HTTP` (every API request and its status), `API` (rejected
 and unexpected errors), `Calendar` (item, task, and search loads), `Cache`,
 `CalDAV`, `Google` and `Google:auth` (provider calls, sync-token fallbacks,
 token refreshes), `Sources` (connection changes), `TaskSync` (each run and what
-it reconciled), and `Reminders` (device registrations, scans, deliveries).
+it reconciled; a task that cannot be mirrored is logged once at WARN with
+`status`, `start`, `due`, `duration`, `occurrence`, and `url` details), and
+`Reminders` (device registrations, scans, deliveries).
 
 Set `LOG_LEVEL` in `.env` to `debug` (default), `info`, `warn`, or `error` and
 recreate the container. `debug` traces every request and provider call with

@@ -140,6 +140,33 @@ describe('write request validation and provider errors', () => {
 		).toThrow('description must be a string');
 	});
 
+	it('accepts a standalone invitation response and rejects combined or unknown ones', () => {
+		expect(
+			validatePatch({
+				scope: 'occurrence',
+				etag: '"v1"',
+				seriesEtag: '"m1"',
+				responseStatus: 'tentative'
+			})
+		).toEqual({
+			scope: 'occurrence',
+			etag: '"v1"',
+			seriesEtag: '"m1"',
+			responseStatus: 'tentative'
+		});
+		expect(() =>
+			validatePatch({ scope: 'series', etag: null, responseStatus: 'maybe' })
+		).toThrow('responseStatus must be');
+		expect(() =>
+			validatePatch({
+				scope: 'series',
+				etag: null,
+				responseStatus: 'accepted',
+				title: 'Renamed'
+			})
+		).toThrow('cannot be combined');
+	});
+
 	it('validates time zones and preserves all-day date patch types', () => {
 		expect(
 			validatePatch({

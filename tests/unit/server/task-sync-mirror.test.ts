@@ -174,7 +174,12 @@ describe('task mirror planning', () => {
 					{
 						taskId: 'undated',
 						title: 'Someday',
-						reason: 'Task has neither a start nor a due date'
+						reason: 'Task has neither a start nor a due date',
+						url: 'https://calendar.example/tasks/series.ics',
+						status: 'NEEDS-ACTION',
+						start: 'none',
+						due: 'none',
+						duration: 'none'
 					}
 				]
 			},
@@ -186,21 +191,121 @@ describe('task mirror planning', () => {
 					{
 						taskId: 'no-start',
 						title: 'Daily',
-						reason: 'Recurring task has no start'
+						reason: 'Recurring task has no start',
+						url: 'https://calendar.example/tasks/series.ics',
+						status: 'NEEDS-ACTION',
+						start: 'none',
+						due: '2026-06-01',
+						duration: 'none'
 					},
 					{
 						taskId: 'both',
 						title: 'Both',
-						reason: 'Task has both due and duration'
+						reason: 'Task has both due and duration',
+						url: 'https://calendar.example/tasks/series.ics',
+						status: 'NEEDS-ACTION',
+						start: '2026-06-01T09:00:00Z',
+						due: '2026-06-01T10:00:00Z',
+						duration: 'PT1H'
 					},
 					{
 						taskId: 'dup',
 						title: 'First',
-						reason: 'More than one master task shares this UID'
+						reason: 'More than one master task shares this UID',
+						url: 'https://calendar.example/tasks/series.ics',
+						status: 'NEEDS-ACTION',
+						start: 'none',
+						due: 'none',
+						duration: 'none'
 					}
 				]
 			}
 		]);
+	});
+
+	it('describes the occurrence when one occurrence cannot be mirrored', () => {
+		const result = plan([
+			[
+				'UID:series',
+				'SUMMARY:Standup',
+				'DTSTART;TZID=Europe/Berlin:20260501T090000',
+				'DUE;TZID=Europe/Berlin:20260501T093000',
+				'RRULE:FREQ=DAILY;COUNT=3'
+			],
+			[
+				'UID:series',
+				'RECURRENCE-ID;TZID=Europe/Berlin:20260502T090000',
+				'DTSTART;TZID=Europe/Berlin:20260502T100000',
+				'DUE;TZID=Europe/Berlin:20260502T093000'
+			]
+		]);
+		expect(result.events).toEqual([]);
+		expect(result.issues[0].details).toEqual([
+			{
+				taskId: 'series',
+				title: 'Standup',
+				reason: 'Schedule end must follow start',
+				url: 'https://calendar.example/tasks/series.ics',
+				status: 'NEEDS-ACTION',
+				start: '2026-05-02T10:00:00 (Europe/Berlin)',
+				due: '2026-05-02T09:30:00 (Europe/Berlin)',
+				duration: 'none',
+				occurrence: '2026-05-02T09:00:00'
+			}
+		]);
+	});
+
+	it('ignores cancelled tasks and occurrences before examining their schedule', () => {
+		const result = plan(
+			[
+				[
+					'UID:gone',
+					'SUMMARY:Gone',
+					'DTSTART:20260601T100000Z',
+					'DUE:20260601T090000Z',
+					'STATUS:CANCELLED'
+				],
+				[
+					'UID:split',
+					'SUMMARY:Split series',
+					'DTSTART;VALUE=DATE:20260420',
+					'RRULE:FREQ=DAILY',
+					'STATUS:CANCELLED'
+				],
+				[
+					'UID:split',
+					'RECURRENCE-ID;VALUE=DATE:20260421',
+					'DTSTART;VALUE=DATE:20260421',
+					'STATUS:COMPLETED'
+				],
+				[
+					'UID:live',
+					'SUMMARY:Live',
+					'DTSTART:20260501T090000Z',
+					'DUE:20260501T093000Z',
+					'RRULE:FREQ=DAILY;COUNT=3'
+				],
+				[
+					'UID:live',
+					'RECURRENCE-ID:20260502T090000Z',
+					'DTSTART:20260502T100000Z',
+					'DUE:20260502T093000Z',
+					'STATUS:CANCELLED'
+				]
+			],
+			{
+				gone: [''],
+				split: ['2026-04-21', '2026-04-22'],
+				live: ['2026-05-01T09:00:00Z']
+			}
+		);
+		expect(result.issues).toEqual([]);
+		expect([...result.preservedUids]).toEqual([]);
+		expect([...result.taskUids]).toEqual(['gone', 'split', 'live']);
+		expect(result.deleteOrphans).toBe(true);
+		expect(
+			result.events.map((event) => `${event.uid}:${event.occurrence}`)
+		).toEqual(['live:2026-05-01T09:00:00Z', 'live:2026-05-03T09:00:00Z']);
 	});
 
 	it('names an unreadable resource by URL', () => {
@@ -219,7 +324,8 @@ describe('task mirror planning', () => {
 				title: null,
 				reason: expect.stringMatching(
 					/^Resource could not be parsed as iCalendar: /
-				)
+				),
+				url: 'https://calendar.example/tasks/broken.ics'
 			}
 		]);
 	});

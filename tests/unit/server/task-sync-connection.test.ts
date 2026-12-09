@@ -22,7 +22,10 @@ const mocks = vi.hoisted(() => ({
 	writeGoogleSyncEvent: vi.fn(),
 	invalidate: vi.fn()
 }));
-vi.mock('#lib/server/task-sync/repository.js', () => ({
+vi.mock('#lib/server/task-sync/repository.js', async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import('#lib/server/task-sync/repository.js')
+	>()),
 	taskSyncRepository: { read: mocks.read },
 	updateConnectionState: mocks.updateState
 }));
@@ -190,17 +193,23 @@ describe('one-way task mirror runner', () => {
 						{
 							taskId: 'undated',
 							title: 'Someday',
-							reason: 'Task has neither a start nor a due date'
+							reason: 'Task has neither a start nor a due date',
+							url: 'https://calendar.example/tasks/undated.ics',
+							status: 'NEEDS-ACTION',
+							start: 'none',
+							due: 'none',
+							duration: 'none'
 						}
 					]
 				}
 			]
 		});
 		expect(mocks.invalidate).toHaveBeenCalledTimes(1);
-		// Each unsynced task is logged once, when it first appears.
+		// Each unsynced task is logged once, when it first appears, with the
+		// values that locate it.
 		expect(warn).toHaveBeenCalledTimes(1);
 		expect(warn.mock.calls[0][0]).toMatch(
-			/^\d{4}-\d{2}-\d{2}T[\d:.]+Z WARN {2}\[TaskSync\] caldav:tasks:YQ → google:events:Yg: Task has no schedule: "Someday" \(undated\) — Task has neither a start nor a due date$/
+			/^\d{4}-\d{2}-\d{2}T[\d:.]+Z WARN {2}\[TaskSync\] caldav:tasks:YQ → google:events:Yg: Task has no schedule: "Someday" \(undated\) — Task has neither a start nor a due date status=NEEDS-ACTION start=none due=none duration=none url=https:\/\/calendar.example\/tasks\/undated.ics$/
 		);
 
 		mocks.writeGoogleSyncEvent.mockClear();

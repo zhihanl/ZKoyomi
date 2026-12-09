@@ -18,6 +18,7 @@ import {
 	type DesiredEvent
 } from './mirror.js';
 import {
+	SYNC_ISSUE_DETAIL_FIELDS,
 	taskSyncRepository,
 	updateConnectionState,
 	type SyncConnection,
@@ -333,7 +334,12 @@ function logIssueChanges(
 			current.add(key(issue.type, detail.taskId));
 			if (previous.has(key(issue.type, detail.taskId))) continue;
 			log.warn(
-				`${label}: ${ISSUE_LABELS[issue.type]}: ${detail.title ? `"${detail.title}" ` : ''}(${detail.taskId}) — ${detail.reason}`
+				`${label}: ${ISSUE_LABELS[issue.type]}: ${detail.title ? `"${detail.title}" ` : ''}(${detail.taskId}) — ${detail.reason}`,
+				Object.fromEntries(
+					SYNC_ISSUE_DETAIL_FIELDS.flatMap((field) =>
+						detail[field] ? [[field, detail[field]]] : []
+					)
+				)
 			);
 		}
 	}

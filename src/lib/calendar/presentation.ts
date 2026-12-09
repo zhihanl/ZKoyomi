@@ -163,6 +163,8 @@ export interface CalendarPresentation {
 	ungrouped: string[];
 	groups: CalendarGroup[];
 	overrides: Record<string, { name?: string; colour?: CalendarColour }>;
+	/** Task sidebar order, independent of groups; absent calendars follow the flat order. */
+	taskOrder: string[];
 }
 export interface PresentationSnapshot {
 	presentation: CalendarPresentation;
@@ -179,11 +181,18 @@ export type PresentationMutation =
 			groupId: string | null;
 			beforeId: string | null;
 	  }
+	| { type: 'move-task-calendar'; id: string; beforeId: string | null }
 	| { type: 'rename-calendar'; id: string; name: string }
 	| { type: 'colour-calendar'; id: string; colour: CalendarColour | null };
 
 export function emptyPresentation(): CalendarPresentation {
-	return { version: 1, ungrouped: [], groups: [], overrides: {} };
+	return {
+		version: 1,
+		ungrouped: [],
+		groups: [],
+		overrides: {},
+		taskOrder: []
+	};
 }
 function record(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -238,6 +247,8 @@ export function validatePresentation(value: unknown): CalendarPresentation {
 		new Set(groups.map((group) => group.id)).size !== groups.length
 	)
 		throw new TypeError('Calendar membership or group IDs are duplicated');
+	// Older files have no task order; it then follows the flat calendar order.
+	const taskOrder = validateCalendarIds(value.taskOrder ?? []);
 	const overrides = Object.fromEntries(
 		Object.entries(value.overrides).map(([id, override]) => {
 			if (!calendarId(id) || !record(override))
@@ -253,7 +264,7 @@ export function validatePresentation(value: unknown): CalendarPresentation {
 			];
 		})
 	);
-	return { version: 1, ungrouped, groups, overrides };
+	return { version: 1, ungrouped, groups, overrides, taskOrder };
 }
 export function parsePresentationMutation(
 	value: unknown
@@ -297,6 +308,10 @@ export function parsePresentationMutation(
 				groupId: value.groupId,
 				beforeId: value.beforeId
 			};
+		case 'move-task-calendar':
+			if (value.beforeId !== null && !calendarId(value.beforeId))
+				throw new TypeError('Calendar insertion target is invalid');
+			return { type: value.type, id, beforeId: value.beforeId };
 		default:
 			throw new TypeError('Unknown calendar presentation action');
 	}
@@ -317,7 +332,8 @@ export function reconcilePresentation(
 				id,
 				{ ...override }
 			])
-		)
+		),
+		taskOrder: []
 	};
 	const known = new Set([
 		...next.ungrouped,
@@ -329,7 +345,31 @@ export function reconcilePresentation(
 			known.add(id);
 		}
 	}
+	// Task positions survive only for calendars that still belong somewhere.
+	next.taskOrder = presentation.taskOrder.filter((id) => known.has(id));
 	return next;
+}
+/** Flat calendar order: ungrouped first, then each group's members. */
+export function flatCalendarOrder(
+	presentation: CalendarPresentation
+): string[] {
+	return [
+		...presentation.ungrouped,
+		...presentation.groups.flatMap((group) => group.calendarIds)
+	];
+}
+/**
+ * Task sidebar order: saved task positions first, then every other calendar
+ * in the flat order. Call with a reconciled presentation.
+ */
+export function taskCalendarOrder(
+	presentation: CalendarPresentation
+): string[] {
+	const placed = new Set(presentation.taskOrder);
+	return [
+		...presentation.taskOrder,
+		...flatCalendarOrder(presentation).filter((id) => !placed.has(id))
+	];
 }
 export function mutatePresentation(
 	presentation: CalendarPresentation,
@@ -381,7 +421,14 @@ export function mutatePresentation(
 		default: {
 			if (!lists.some((list) => list.includes(mutation.id)))
 				throw new TypeError('Calendar no longer exists');
-			if (mutation.type === 'move-calendar') {
+			if (mutation.type === 'move-task-calendar') {
+				if (mutation.beforeId === mutation.id) break;
+				const order = taskCalendarOrder(next).filter(
+					(id) => id !== mutation.id
+				);
+				insert(order, mutation.id, mutation.beforeId);
+				next.taskOrder = order;
+			} else if (mutation.type === 'move-calendar') {
 				const target =
 					mutation.groupId === null
 						? next.ungrouped

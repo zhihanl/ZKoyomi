@@ -246,10 +246,13 @@ test('all-day tasks describe the all-day reminder time and disable reminders wit
 	await expect(popup).toContainText('arrive at 7:30 AM');
 	await popup.getByRole('button', { name: 'Close custom reminder' }).click();
 	await expect(reminderButton(page)).toHaveText(/10 minutes before/);
-	await editor.getByLabel('No date').check();
+	const starts = editor.getByLabel('Starts');
+	const dateBefore = await starts.inputValue();
+	await starts.fill('');
+	await expect(editor.getByLabel('Ends (exclusive)')).toBeDisabled();
 	await expect(reminderButton(page)).toBeDisabled();
 	await expect(reminderButton(page)).toHaveText(/No reminder/);
-	await editor.getByLabel('No date').uncheck();
+	await starts.fill(dateBefore);
 	await expect(reminderButton(page)).toBeEnabled();
 });
 

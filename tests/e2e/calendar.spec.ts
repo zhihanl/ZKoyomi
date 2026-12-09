@@ -386,6 +386,30 @@ test('collapses the desktop sidebar without changing calendar state', async ({
 	]) {
 		expect((await page.locator(selector).boundingBox())!.height).toBe(28);
 	}
+	// The view dropdown never clips its label, keeps one width for every option,
+	// and stays in place while focused or open.
+	const view = page.getByLabel('Calendar view');
+	const viewMetrics = () =>
+		view.evaluate((element) => {
+			const box = element.getBoundingClientRect();
+			return {
+				x: box.x,
+				y: box.y,
+				width: box.width,
+				clips: element.scrollWidth > element.clientWidth
+			};
+		});
+	const restingView = await viewMetrics();
+	for (const mode of ['day', 'three-day', 'week']) {
+		await view.selectOption(mode);
+		await expect(view).toHaveValue(mode);
+		expect(await viewMetrics()).toEqual({ ...restingView, clips: false });
+	}
+	await view.focus();
+	expect(await viewMetrics()).toEqual({ ...restingView, clips: false });
+	await page.keyboard.press('Alt+ArrowDown');
+	expect(await viewMetrics()).toEqual({ ...restingView, clips: false });
+	await page.keyboard.press('Escape');
 	const calendar = sidebar.getByRole('link', {
 		name: 'Calendar',
 		exact: true
@@ -592,8 +616,9 @@ test('renders the seeded calendar and switches between calendar views', async ({
 	await expect(page.locator('.day-heading')).toHaveCount(3);
 	await expect(page).toHaveTitle('ZKoyomi');
 	const threeDayWidth = (await view.boundingBox())!.width;
-	expect(dayWidth).toBeLessThan(weekWidth);
-	expect(weekWidth).toBeLessThan(threeDayWidth);
+	// The dropdown is sized to its longest option, so it never changes width.
+	expect(dayWidth).toBe(weekWidth);
+	expect(threeDayWidth).toBe(weekWidth);
 	await view.focus();
 	await page.keyboard.press('ArrowDown');
 	await expect(view).toHaveValue('week');
@@ -1178,6 +1203,164 @@ test('exposes Google event availability and visibility controls and saves them',
 	).toBe(originalStart.epochNanoseconds);
 });
 
+test('wraps a long location and links it to Google Maps', async ({ page }) => {
+	await page.goto('/');
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility' })
+	).toBeVisible();
+	await page.keyboard.press('c');
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	await expect(editor).toBeVisible();
+	const location = editor.getByLabel('Location');
+	const mapsLink = editor.getByRole('link', { name: 'Open in Google Maps' });
+	await expect(mapsLink).toHaveCount(0);
+	const address =
+		'1600 Amphitheatre Parkway, Mountain View, CA 94043, United States of America';
+	await location.fill(address);
+	const metrics = await location.evaluate((element) => ({
+		height: element.getBoundingClientRect().height,
+		overflows: element.scrollWidth > element.clientWidth
+	}));
+	expect(metrics.height).toBeGreaterThan(40);
+	expect(metrics.overflows).toBe(false);
+	await expect(mapsLink).toHaveAttribute(
+		'href',
+		`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`
+	);
+	await expect(mapsLink).toHaveAttribute('target', '_blank');
+	await expect(mapsLink).toHaveAttribute('rel', /noopener/);
+	await page
+		.context()
+		.route('https://www.google.com/**', (route) =>
+			route.fulfill({ body: 'maps', contentType: 'text/plain' })
+		);
+	const [popup] = await Promise.all([
+		page.context().waitForEvent('page'),
+		mapsLink.click()
+	]);
+	await expect
+		.poll(() => popup.url())
+		.toMatch(/^https:\/\/www\.google\.com\/maps\/search\//);
+	await popup.close();
+	await expect(editor).toBeVisible();
+	await expect(location).toHaveValue(address);
+	await location.fill('');
+	await expect(mapsLink).toHaveCount(0);
+	await page.keyboard.press('Escape');
+});
+
+test('responds to a Google invitation without editing the event', async ({
+	page
+}) => {
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+	const patches: Record<string, unknown>[] = [];
+	let failNext = false;
+	const invite = {
+		id: 'google-invite',
+		calendarId: 'google-calendar',
+		kind: 'event',
+		title: 'Team offsite',
+		allDay: true,
+		start: '2026-12-08',
+		end: '2026-12-09',
+		readOnly: true,
+		etag: '"v1"',
+		recurrence: null,
+		task: null,
+		participants: [
+			{ email: 'boss@example.test', responseStatus: 'accepted' },
+			{ email: 'me@example.test', responseStatus: 'needsAction', self: true }
+		]
+	};
+	const ownEvent = {
+		...invite,
+		id: 'own-event',
+		title: 'My own event',
+		readOnly: false,
+		participants: [{ email: 'guest@example.test', responseStatus: 'accepted' }]
+	};
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({
+			json: {
+				sources: [{ id: 'google-source', provider: 'google', name: 'Google' }],
+				calendars: [
+					{
+						id: 'google-calendar',
+						sourceId: 'google-source',
+						name: 'Google events',
+						color: '#345678',
+						readOnly: false,
+						supports: { events: true, tasks: false },
+						capabilities: {
+							location: 'read-write',
+							description: 'read-write',
+							timeZone: 'read-write',
+							recurrence: 'read-write',
+							reminders: 'read-write',
+							availability: 'read-write',
+							visibility: 'read-write',
+							participants: 'read-write',
+							participantNotifications: 'controllable'
+						},
+						visible: true
+					}
+				]
+			}
+		})
+	);
+	await page.route('**/api/items**', async (route) => {
+		if (route.request().method() === 'PATCH') {
+			const payload = route.request().postDataJSON() as Record<string, unknown>;
+			patches.push(payload);
+			if (failNext) {
+				failNext = false;
+				await route.fulfill({
+					status: 502,
+					json: { error: 'Google rejected the response' }
+				});
+				return;
+			}
+			invite.etag = `"v${patches.length + 1}"`;
+			invite.participants[1].responseStatus = String(payload.responseStatus);
+			await route.fulfill({ json: invite });
+			return;
+		}
+		await route.fulfill({ json: [invite, ownEvent] });
+	});
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Team offsite' }).click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	const going = editor.getByRole('group', { name: 'Going?' });
+	const yes = going.getByRole('button', { name: 'Yes' });
+	const no = going.getByRole('button', { name: 'No' });
+	const maybe = going.getByRole('button', { name: 'Maybe' });
+	await expect(yes).toHaveAttribute('aria-pressed', 'false');
+	await expect(editor.getByLabel('Title')).toBeDisabled();
+	await yes.click();
+	await expect(yes).toHaveAttribute('aria-pressed', 'true');
+	expect(patches).toEqual([
+		{ scope: 'series', etag: '"v1"', responseStatus: 'accepted' }
+	]);
+	await no.click();
+	await expect(no).toHaveAttribute('aria-pressed', 'true');
+	await expect(yes).toHaveAttribute('aria-pressed', 'false');
+	expect(patches[1]).toMatchObject({
+		etag: '"v2"',
+		responseStatus: 'declined'
+	});
+	failNext = true;
+	await maybe.click();
+	await expect(editor.getByRole('alert')).toContainText(
+		'Google rejected the response'
+	);
+	await expect(no).toHaveAttribute('aria-pressed', 'true');
+	await expect(maybe).toHaveAttribute('aria-pressed', 'false');
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'My own event' }).click();
+	await expect(editor).toBeVisible();
+	await expect(editor.getByRole('group', { name: 'Going?' })).toHaveCount(0);
+});
+
 test('keeps the editor draft visible and closes it from an outside click', async ({
 	page
 }) => {
@@ -1196,12 +1379,12 @@ test('keeps the editor draft visible and closes it from an outside click', async
 	await expect(draft).toHaveText('Visible unsaved draft');
 	const validStart = await page.getByLabel('Starts').inputValue();
 	const validEnd = await page.getByLabel('Ends').inputValue();
-	await page.getByLabel('Starts').fill(validEnd);
+	await page.getByLabel('Ends').fill(validStart);
 	await expect(page.getByRole('alert')).toHaveText(
 		'End time must be after start time.'
 	);
 	await expect(draft).toHaveText('Visible unsaved draft');
-	await page.getByLabel('Starts').fill(validStart);
+	await page.getByLabel('Ends').fill(validEnd);
 	await expect(page.getByRole('alert')).toHaveCount(0);
 
 	const editorBounds = await editor.boundingBox();

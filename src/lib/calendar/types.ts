@@ -52,7 +52,12 @@ export interface Participant {
 	name?: string;
 	optional?: boolean;
 	responseStatus?: 'needsAction' | 'declined' | 'tentative' | 'accepted';
+	/** True for the signed-in account's own attendee entry. */
+	self?: boolean;
 }
+
+/** An attendee's answer to an invitation. */
+export type InvitationResponse = 'accepted' | 'declined' | 'tentative';
 
 export interface CalendarCapabilities {
 	location: FieldCapability;
@@ -143,6 +148,8 @@ export interface ItemPatch {
 	reminders?: Reminder[] | null;
 	participants?: Participant[] | null;
 	notifyParticipants?: boolean;
+	/** The signed-in attendee's own invitation response; sent alone. */
+	responseStatus?: InvitationResponse;
 }
 
 export type DeleteScope = 'occurrence' | 'series' | 'future';

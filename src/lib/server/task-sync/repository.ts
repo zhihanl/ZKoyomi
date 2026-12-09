@@ -18,7 +18,27 @@ export interface SyncIssueDetail {
 	taskId: string;
 	title: string | null;
 	reason: string;
+	/** CalDAV resource URL, so the task can be located outside ZKoyomi. */
+	url?: string;
+	/** Task STATUS as written, or NEEDS-ACTION when absent. */
+	status?: string;
+	/** DTSTART, DUE, and DURATION as written in the resource, or "none". */
+	start?: string;
+	due?: string;
+	duration?: string;
+	/** RECURRENCE-ID when the problem concerns one occurrence of a series. */
+	occurrence?: string;
 }
+
+/** Optional locating fields of a sync issue detail, in display order. */
+export const SYNC_ISSUE_DETAIL_FIELDS = [
+	'status',
+	'start',
+	'due',
+	'duration',
+	'occurrence',
+	'url'
+] as const;
 
 export interface SyncIssue {
 	id: string;
@@ -93,17 +113,30 @@ function validateIssueDetails(value: unknown): SyncIssueDetail[] {
 	return value.map((entry: unknown): SyncIssueDetail => {
 		if (
 			!isRecord(entry) ||
-			!hasOnlyKeys(entry, ['taskId', 'title', 'reason']) ||
+			!hasOnlyKeys(entry, [
+				'taskId',
+				'title',
+				'reason',
+				...SYNC_ISSUE_DETAIL_FIELDS
+			]) ||
 			!nonempty(entry.taskId) ||
 			(entry.title !== null && typeof entry.title !== 'string') ||
-			!nonempty(entry.reason)
+			!nonempty(entry.reason) ||
+			SYNC_ISSUE_DETAIL_FIELDS.some(
+				(field) => entry[field] !== undefined && !nonempty(entry[field])
+			)
 		)
 			throw new TypeError('Sync issue detail is invalid');
-		return {
+		const detail: SyncIssueDetail = {
 			taskId: entry.taskId,
 			title: entry.title ?? null,
 			reason: entry.reason
 		};
+		for (const field of SYNC_ISSUE_DETAIL_FIELDS) {
+			const fieldValue = entry[field];
+			if (nonempty(fieldValue)) detail[field] = fieldValue;
+		}
+		return detail;
 	});
 }
 

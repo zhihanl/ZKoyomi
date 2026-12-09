@@ -1116,6 +1116,104 @@ describe('Google Calendar adapter', () => {
 		).rejects.toMatchObject({ status: 403 });
 	});
 
+	it('records the signed-in attendee response on an invitation it cannot edit', async () => {
+		const current = {
+			id: 'invite',
+			summary: 'Team offsite',
+			start: { dateTime: '2026-12-07T09:00:00-07:00' },
+			end: { dateTime: '2026-12-07T10:00:00-07:00' },
+			etag: '"v1"',
+			organizer: { email: 'boss@example.test' },
+			attendees: [
+				{
+					email: 'boss@example.test',
+					organizer: true,
+					responseStatus: 'accepted'
+				},
+				{ email: 'me@example.test', self: true, responseStatus: 'needsAction' },
+				{
+					email: 'peer@example.test',
+					optional: true,
+					responseStatus: 'declined'
+				}
+			]
+		};
+		const patch = vi.fn().mockImplementation(({ requestBody }) => ({
+			data: { ...current, ...requestBody, etag: '"v2"' }
+		}));
+		const mockedApi = {
+			calendarList: {
+				list: vi.fn().mockResolvedValue({
+					data: {
+						items: [{ id: 'primary', summary: 'Primary', accessRole: 'owner' }]
+					}
+				})
+			},
+			events: { get: vi.fn().mockResolvedValue({ data: current }), patch }
+		} as unknown as ReturnType<typeof google.calendar>;
+		setGoogleClientFactoryForTests(() => mockedApi);
+		const calendar = (await listGoogleCalendars(source))[0];
+		const id = encodeItemId({
+			calendarId: calendar.id,
+			objectRef: 'invite',
+			recurrenceId: null
+		});
+		// Other edits on someone else's event stay forbidden.
+		await expect(
+			patchGoogleItem(source, id, { scope: 'series', etag: '"v1"', title: 'X' })
+		).rejects.toMatchObject({ status: 403 });
+		const saved = await patchGoogleItem(source, id, {
+			scope: 'series',
+			etag: '"v1"',
+			responseStatus: 'accepted'
+		});
+		expect(patch).toHaveBeenCalledWith(
+			{
+				calendarId: 'primary',
+				eventId: 'invite',
+				sendUpdates: 'all',
+				requestBody: {
+					attendees: [
+						current.attendees[0],
+						{ ...current.attendees[1], responseStatus: 'accepted' },
+						current.attendees[2]
+					]
+				}
+			},
+			{ headers: { 'If-Match': '"v1"' } }
+		);
+		expect(saved.readOnly).toBe(true);
+		expect(saved.participants).toEqual([
+			{
+				email: 'boss@example.test',
+				optional: false,
+				responseStatus: 'accepted'
+			},
+			{
+				email: 'me@example.test',
+				optional: false,
+				responseStatus: 'accepted',
+				self: true
+			},
+			{
+				email: 'peer@example.test',
+				optional: true,
+				responseStatus: 'declined'
+			}
+		]);
+		// Without a self attendee there is nothing to respond to.
+		mockedApi.events.get = vi.fn().mockResolvedValue({
+			data: { ...current, attendees: [current.attendees[0]] }
+		}) as never;
+		await expect(
+			patchGoogleItem(source, id, {
+				scope: 'series',
+				etag: '"v1"',
+				responseStatus: 'declined'
+			})
+		).rejects.toMatchObject({ status: 400 });
+	});
+
 	it('conditionally patches a whole series by shifting both endpoints', async () => {
 		const current = {
 			id: 'series',

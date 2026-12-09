@@ -162,6 +162,62 @@ describe('task sync configuration repository', () => {
 		expect(await repository.read()).toEqual(saved);
 	});
 
+	it('keeps locating details on issues and accepts details without them', async () => {
+		const file = join(directory, 'sync.json');
+		const repository = createTaskSyncRepository(file);
+		const { revision } = await repository.read();
+		const detailed = {
+			taskId: 'task-1',
+			title: 'Standup',
+			reason: 'Schedule end must follow start',
+			url: 'https://calendar.example/tasks/task-1.ics',
+			status: 'CANCELLED',
+			start: '2026-05-02T10:00:00Z',
+			due: '2026-05-02T09:30:00Z',
+			duration: 'none',
+			occurrence: '2026-05-02T09:00:00Z'
+		};
+		const older = { taskId: 'task-2', title: null, reason: 'Unsupported' };
+		const state = {
+			lastSuccessfulSync: null,
+			lastError: null,
+			issues: [
+				{
+					id: 'issue',
+					type: 'unsupported',
+					taskIds: ['task-1', 'task-2'],
+					details: [detailed, older]
+				}
+			]
+		};
+		const saved = await repository.save(revision, {
+			version: 1,
+			connections: [{ ...connection, state }]
+		});
+		expect(
+			(await createTaskSyncRepository(file).read()).configuration.connections[0]
+				.state.issues[0].details
+		).toEqual([detailed, older]);
+		for (const invalid of [
+			{ ...detailed, url: '' },
+			{ ...detailed, calendar: 'extra' }
+		])
+			await expect(
+				repository.save(saved.revision, {
+					version: 1,
+					connections: [
+						{
+							...connection,
+							state: {
+								...state,
+								issues: [{ ...state.issues[0], details: [invalid] }]
+							}
+						}
+					]
+				})
+			).rejects.toMatchObject({ status: 400 });
+	});
+
 	it('retries a state update after a concurrent save', async () => {
 		const repository = createTaskSyncRepository(join(directory, 'sync.json'));
 		const { revision } = await repository.read();

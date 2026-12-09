@@ -6,7 +6,22 @@
 		taskId: string;
 		title: string | null;
 		reason: string;
+		url?: string;
+		status?: string;
+		start?: string;
+		due?: string;
+		duration?: string;
+		occurrence?: string;
 	};
+	/** Locating values shown under an unsynced task, in display order. */
+	const detailFields = [
+		['status', 'Status'],
+		['start', 'Start'],
+		['due', 'Due'],
+		['duration', 'Duration'],
+		['occurrence', 'Occurrence'],
+		['url', 'Resource']
+	] as const;
 	type SyncIssue = {
 		id: string;
 		type: 'undated' | 'unsupported';
@@ -255,6 +270,16 @@
 													{#if detail.title}<code class="issue-id">
 															{detail.taskId}
 														</code>{/if}
+													{#if detailFields.some(([field]) => detail[field])}
+														<dl class="issue-facts">
+															{#each detailFields as [field, label] (field)}
+																{#if detail[field]}
+																	<dt>{label}</dt>
+																	<dd>{detail[field]}</dd>
+																{/if}
+															{/each}
+														</dl>
+													{/if}
 												</li>
 											{/each}
 										</ul>
@@ -445,6 +470,22 @@
 	.issue-id {
 		color: var(--text-muted);
 		font-size: 11px;
+	}
+	.issue-facts {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		margin: 2px 0 0;
+		column-gap: 8px;
+		row-gap: 1px;
+		color: var(--text-muted);
+		font-size: 11px;
+	}
+	.issue-facts dt {
+		font-weight: 600;
+	}
+	.issue-facts dd {
+		margin: 0;
+		font-family: ui-monospace, monospace;
 	}
 	label {
 		display: flex;

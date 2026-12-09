@@ -524,6 +524,11 @@ export async function patchItem(
 ): Promise<CalendarItem> {
 	const source = await sourceForItem(id);
 	const startedAt = Date.now();
+	if (patch.responseStatus !== undefined && source.provider !== 'google')
+		throw new HttpError(
+			400,
+			'Invitation responses are only supported for Google events'
+		);
 	let targetCalendar: Calendar | undefined;
 	if (patch.calendarId) {
 		const target = await sourceForCalendarId(patch.calendarId);

@@ -5,9 +5,11 @@ import {
 	mutatePresentation,
 	parsePresentationMutation,
 	presentCalendars,
+	taskCalendarOrder,
 	validatePresentation
 } from '#lib/calendar/presentation.js';
 import { resolveDefaultTaskCalendar } from '#lib/calendar/preferences.js';
+import { reconcilePresentation as reconcile } from '#lib/calendar/presentation.js';
 import type { Calendar } from '#lib/calendar/types.js';
 
 const a = 'caldav:one:YQ';
@@ -91,6 +93,65 @@ describe('calendar presentation', () => {
 				beforeId: null
 			})
 		).toThrow(/Group/);
+	});
+	it('keeps a separate task order that group changes leave alone', () => {
+		const state = grouped();
+		// Files written before task ordering existed load with the flat order.
+		const { taskOrder: _ignored, ...legacy } = state;
+		void _ignored;
+		expect(validatePresentation(legacy).taskOrder).toEqual([]);
+		expect(taskCalendarOrder(state)).toEqual([c, a, b]);
+		const moved = mutatePresentation(state, {
+			type: 'move-task-calendar',
+			id: b,
+			beforeId: c
+		});
+		expect(moved.taskOrder).toEqual([b, c, a]);
+		expect(taskCalendarOrder(moved)).toEqual([b, c, a]);
+		expect(moved.groups).toEqual(state.groups);
+		expect(moved.ungrouped).toEqual(state.ungrouped);
+		// Group moves and deletion do not touch the task order.
+		const regrouped = mutatePresentation(moved, {
+			type: 'move-calendar',
+			id: a,
+			groupId: null,
+			beforeId: c
+		});
+		expect(regrouped.taskOrder).toEqual([b, c, a]);
+		const deleted = mutatePresentation(regrouped, {
+			type: 'delete-group',
+			id: 'work'
+		});
+		expect(deleted.taskOrder).toEqual([b, c, a]);
+		// A calendar without a task position follows the placed ones in flat order.
+		const extra = 'caldav:one:ZA';
+		expect(taskCalendarOrder(reconcile(deleted, [extra]))).toEqual([
+			b,
+			c,
+			a,
+			extra
+		]);
+		expect(
+			parsePresentationMutation({
+				type: 'move-task-calendar',
+				id: a,
+				beforeId: null
+			})
+		).toEqual({ type: 'move-task-calendar', id: a, beforeId: null });
+		expect(() =>
+			parsePresentationMutation({
+				type: 'move-task-calendar',
+				id: a,
+				beforeId: 'work'
+			})
+		).toThrow(/target/);
+		expect(() =>
+			mutatePresentation(state, {
+				type: 'move-task-calendar',
+				id: a,
+				beforeId: 'caldav:one:bWlzc2luZw'
+			})
+		).toThrow(/no longer exists/);
 	});
 	it('preserves filtered and absent members through moves, renames, and deletion', () => {
 		const state = grouped();

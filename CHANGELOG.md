@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-fix-editor-task-list-and-sync -->
+
+### fix-editor-task-list-and-sync
+
+- The editor's Location field grows to show its whole text and offers an "Open in Google Maps" link beside it that opens the address in a new tab; on read-only entries the location text itself is the link.
+- Google events the user is invited to show a "Going?" row with Yes, No, and Maybe; choosing one records the response on Google (for one occurrence or the whole series of a recurring invitation) without requiring edit rights to the event.
+
+- The entry editor's title field is indented so its text starts on the same left edge as the Starts, Ends, and detail inputs instead of under the field icons.
+- Changing an entry's start date or time moves its end by the same amount, so the entry keeps its duration; an end edit still only changes the end.
+- The task editor no longer has a "No date" checkbox. Starts and Ends are always shown for tasks; clearing the Starts field makes the task undated (Ends empties and reminders and repeat become unavailable as before), and entering a start on an undated task fills Ends with the default duration. Events still require a start.
+- Task-list rows centre the completion checkbox and calendar dot on the title's first line of text, on every platform and when a long title or date wraps.
+- The task sidebar is its own flat list: Inbox, Today, Tomorrow, then every enabled task-capable calendar as a single list with no group headers, no collapse controls, and no "+ Add group". Calendars keep their colour, name, visibility and overflow actions, and can be dragged into a task-sidebar order that is saved and shared between browsers but separate from the calendar sidebar's groups.
+- The calendar toolbar's view dropdown always shows its full label and stays in place when focused or opened, including on Windows browsers; its width is sized to its longest option so it no longer changes width when the view changes.
+- Task sync ignores CANCELLED tasks and occurrences before examining their schedule, so a deleted or cancelled task that is invisible in ZKoyomi is never reported as unsupported, and each unsynced task is reported with its status, start, due and duration values, recurrence occurrence where relevant, and resource URL in the connection card and the server log, so it can be located.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-fix-editor-task-list-and-sync/proposal.md)
+
 ## [0.7.1] - 2026-12-09
 
 <!-- openspec-archive: 2026-12-09-add-server-logging-and-grid-fixes -->

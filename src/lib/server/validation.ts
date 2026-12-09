@@ -163,11 +163,31 @@ export function validatePatch(value: unknown): ServerItemPatch {
 		'reminders',
 		'participants',
 		'notifyParticipants',
+		'responseStatus',
 		'seriesEtag',
 		'confirmRecurrenceChange'
 	]);
 	if (Object.keys(value).some((key) => !allowed.has(key))) {
 		throw new HttpError(400, 'Patch contains an unsupported field');
+	}
+	if (value.responseStatus !== undefined) {
+		if (
+			value.responseStatus !== 'accepted' &&
+			value.responseStatus !== 'declined' &&
+			value.responseStatus !== 'tentative'
+		)
+			throw new HttpError(
+				400,
+				'responseStatus must be "accepted", "declined", or "tentative"'
+			);
+		const others = Object.keys(value).filter(
+			(key) => !['scope', 'etag', 'seriesEtag', 'responseStatus'].includes(key)
+		);
+		if (others.length)
+			throw new HttpError(
+				400,
+				'An invitation response cannot be combined with other changes'
+			);
 	}
 	if (value.scope !== 'series' && value.scope !== 'occurrence') {
 		throw new HttpError(400, 'Patch scope must be "series" or "occurrence"');
@@ -349,6 +369,12 @@ export function validatePatch(value: unknown): ServerItemPatch {
 		}
 		patch.notifyParticipants = value.notifyParticipants;
 	}
+	if (
+		value.responseStatus === 'accepted' ||
+		value.responseStatus === 'declined' ||
+		value.responseStatus === 'tentative'
+	)
+		patch.responseStatus = value.responseStatus;
 	return patch;
 }
 

@@ -102,6 +102,7 @@
 		CalendarViewMode,
 		EventAvailability,
 		EventVisibility,
+		InvitationResponse,
 		ItemPatch,
 		DeleteScope,
 		RecurrenceRule,
@@ -226,9 +227,12 @@
 	} | null>(null);
 	let resolveScope: ((scope: DeleteScope | null) => void) | null = null;
 	let editorAllDay = $state(false);
-	let editorNoDate = $state(false);
+	/** Duration kept while a task's start is cleared, restored when a start is entered again. */
+	let editorPendingDuration: { minutes?: number; days?: number } | null = null;
 	let editorCalendarId = $state('');
 	let editorKind = $state<'event' | 'task'>('event');
+	/** A task with no start is undated; events always need a start. */
+	const editorUndated = $derived(editorKind === 'task' && editorStart === '');
 	let editorCompleted = $state(false);
 	let editorError = $state<string | null>(null);
 	let editorDateError = $state<string | null>(null);
@@ -1015,9 +1019,10 @@
 		editorReminders = item.reminders ?? [];
 		editorParticipants = item.participants ?? [];
 		editorAllDay = item.allDay;
-		editorNoDate = item.start === null;
+		editorPendingDuration = null;
 		if (item.start === null || item.end === null) {
-			setDefaultEditorTimes(now.toPlainDate());
+			editorStart = '';
+			editorEnd = '';
 		} else {
 			editorStart = item.allDay
 				? (item.start as PlainDate).toString()
@@ -1061,8 +1066,13 @@
 		editorAnchor = anchor;
 	}
 
-	/** Fills the editor's hidden time fields for an undated task. */
+	/** Fills the editor's time fields from a date when the schedule is empty. */
 	function setDefaultEditorTimes(date: PlainDate): void {
+		if (editorAllDay) {
+			editorStart = date.toString();
+			editorEnd = date.add({ days: 1 }).toString();
+			return;
+		}
 		const start = date.toZonedDateTime({
 			timeZone: editorTimeZone,
 			plainTime: '09:00'
@@ -1075,13 +1085,6 @@
 			.slice(0, 16);
 	}
 
-	function changeEditorNoDate(noDate: boolean): void {
-		editorNoDate = noDate;
-		if (noDate) editorReminders = [];
-		else applyDraftReminderDefault();
-		updateEditorPreview();
-	}
-
 	function openDraft(
 		date = now.toPlainDate(),
 		minute?: number,
@@ -1091,7 +1094,7 @@
 		selectedItem = null;
 		editorAnchor = anchor;
 		editorAllDay = allDay;
-		editorNoDate = false;
+		editorPendingDuration = null;
 		editorKind = 'event';
 		editorCompleted = false;
 		editorTitle = '';
@@ -1139,10 +1142,13 @@
 			preferences,
 			editorKind,
 			calendars.find((calendar) => calendar.id === editorCalendarId),
-			!(editorKind === 'task' && editorNoDate)
+			!editorUndated
 		);
+		const wasUndated = editorUndated;
 		editorKind = kind;
-		if (kind === 'event') editorNoDate = false;
+		// An event always needs a schedule, so an undated task's empty fields are filled.
+		if (kind === 'event' && wasUndated)
+			setDefaultEditorTimes(now.toPlainDate());
 		const supportsKind = (calendar: Calendar) =>
 			kind === 'event' ? calendar.supports.events : calendar.supports.tasks;
 		const current = calendars.find(
@@ -1168,9 +1174,12 @@
 	}
 
 	function updateEditorPreview(): void {
-		if (editorNoDate && editorKind === 'task') {
-			editorDateError = null;
+		if (editorUndated) {
 			editorPreview = null;
+			editorDateError =
+				editorRecurrence !== null || (selectedItem?.recurrence ?? null) !== null
+					? 'A repeating task needs a start date.'
+					: null;
 			return;
 		}
 		try {
@@ -1215,8 +1224,58 @@
 		updateEditorPreview();
 	}
 
+	/** Length of the current schedule, or null when it is empty or invalid. */
+	function editorDuration(
+		start: string,
+		end: string
+	): { minutes?: number; days?: number } | null {
+		try {
+			if (editorAllDay) {
+				const days = Temporal.PlainDate.from(start).until(
+					Temporal.PlainDate.from(end)
+				).days;
+				return days > 0 ? { days } : null;
+			}
+			const minutes = Temporal.PlainDateTime.from(start)
+				.until(Temporal.PlainDateTime.from(end))
+				.total({ unit: 'minutes' });
+			return minutes > 0 ? { minutes } : null;
+		} catch {
+			return null;
+		}
+	}
+
+	/** Moves the end with the start so the entry keeps its duration. */
 	function changeEditorStart(value: string): void {
+		const duration =
+			editorDuration(editorStart, editorEnd) ?? editorPendingDuration;
+		const wasEmpty = editorStart === '';
 		editorStart = value;
+		if (value === '') {
+			if (editorKind === 'task') {
+				editorPendingDuration = duration;
+				editorEnd = '';
+				editorReminders = [];
+			}
+			updateEditorPreview();
+			return;
+		}
+		try {
+			if (editorAllDay) {
+				editorEnd = Temporal.PlainDate.from(value)
+					.add({ days: duration?.days ?? 1 })
+					.toString();
+			} else {
+				editorEnd = Temporal.PlainDateTime.from(value)
+					.add({ minutes: duration?.minutes ?? Math.max(30, snapMinutes) })
+					.toString()
+					.slice(0, 16);
+			}
+			editorPendingDuration = null;
+			if (wasEmpty) applyDraftReminderDefault();
+		} catch {
+			// A partially typed start keeps the previous end until it is complete.
+		}
 		updateEditorPreview();
 	}
 
@@ -1341,7 +1400,7 @@
 			preferences,
 			editorKind,
 			calendars.find((calendar) => calendar.id === editorCalendarId),
-			!(editorKind === 'task' && editorNoDate)
+			!editorUndated
 		);
 	}
 
@@ -1384,6 +1443,12 @@
 
 	function changeEditorAllDay(allDay: boolean): void {
 		if (editorAllDay === allDay) return;
+		if (editorUndated) {
+			editorAllDay = allDay;
+			editorPendingDuration = null;
+			updateEditorPreview();
+			return;
+		}
 		if (allDay) {
 			const start = Temporal.PlainDateTime.from(editorStart).toPlainDate();
 			const end = Temporal.PlainDateTime.from(editorEnd).toPlainDate();
@@ -1488,6 +1553,36 @@
 			: null;
 	}
 
+	/** Records the signed-in attendee's answer to a Google invitation. */
+	async function respondToInvitation(
+		response: InvitationResponse
+	): Promise<void> {
+		const original = selectedItem;
+		if (!original || scopeDialog) return;
+		editorError = null;
+		try {
+			let scope: 'series' | 'occurrence' = 'series';
+			if (isRecurring(original)) {
+				const chosen = await chooseRecurrenceScope(false);
+				if (!chosen || chosen === 'future') return;
+				scope = chosen;
+			}
+			const saved = await updateItem(original, {
+				scope,
+				etag: original.etag,
+				seriesEtag: original.seriesEtag,
+				responseStatus: response
+			});
+			if (selectedItem === original) {
+				selectedItem = saved;
+				editorParticipants = saved.participants ?? [];
+			}
+		} catch (error) {
+			editorError =
+				error instanceof Error ? error.message : 'Could not send the response';
+		}
+	}
+
 	async function saveEntry(): Promise<void> {
 		if (scopeDialog) return;
 		editorError = null;
@@ -1508,7 +1603,7 @@
 					`Choose a writable calendar that supports ${editorKind}s.`
 				);
 			}
-			const undated = editorKind === 'task' && editorNoDate;
+			const undated = editorUndated;
 			const start = undated
 				? null
 				: editorAllDay
@@ -2799,7 +2894,7 @@
 		editorKind = 'event';
 		editorCompleted = false;
 		editorAllDay = values.allDay;
-		editorNoDate = false;
+		editorPendingDuration = null;
 		applyRememberedDraftKind();
 		applyDraftReminderDefault();
 		editorStart = values.allDay
@@ -3639,7 +3734,6 @@
 		{editorKind}
 		{editorCalendarId}
 		{editorAllDay}
-		{editorNoDate}
 		{editorStart}
 		{editorEnd}
 		{editorCompleted}
@@ -3661,10 +3755,10 @@
 		onKindChange={changeEditorKind}
 		onCalendarChange={changeEditorCalendar}
 		onAllDayChange={changeEditorAllDay}
-		onNoDateChange={changeEditorNoDate}
 		onStartChange={changeEditorStart}
 		onEndChange={changeEditorEnd}
 		onCompletedChange={(value) => (editorCompleted = value)}
+		onRespond={respondToInvitation}
 	/>
 	{#if settingsOpen}
 		<SettingsPanel

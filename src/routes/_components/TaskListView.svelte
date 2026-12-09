@@ -648,11 +648,22 @@
 	.task-row {
 		display: flex;
 		min-width: 0;
-		align-items: center;
+		align-items: flex-start;
 		gap: 10px;
 		border-bottom: 1px solid var(--border);
 		padding: 0 8px;
 		--task-check-size: 16px;
+		--task-line-height: 21px;
+		--task-row-padding: 10px;
+	}
+
+	/* The checkbox sits on the title's first line (nudged 1px up so it centres on
+	   the glyphs rather than the line box) and stays there when the row wraps. */
+	.task-row .task-check {
+		margin-top: calc(
+			var(--task-row-padding) +
+				(var(--task-line-height) - var(--task-check-size)) / 2 - 1px
+		);
 	}
 
 	.task-row.editing {
@@ -663,14 +674,15 @@
 		display: flex;
 		min-width: 0;
 		flex: 1;
-		align-items: center;
+		align-items: flex-start;
 		gap: 8px;
 		border: 0;
-		padding: 10px 0;
+		padding: var(--task-row-padding) 0;
 		background: transparent;
 		color: var(--text);
 		font: inherit;
 		font-size: 14px;
+		line-height: var(--task-line-height);
 		text-align: left;
 		cursor: pointer;
 	}
@@ -683,6 +695,7 @@
 
 	.task-repeat {
 		display: flex;
+		min-height: var(--task-line-height);
 		flex: 0 0 auto;
 		align-items: center;
 		color: var(--text-muted);
@@ -692,7 +705,7 @@
 		display: flex;
 		flex: 0 1 auto;
 		max-width: 60%;
-		align-items: center;
+		align-items: flex-start;
 		gap: 8px;
 		color: var(--text-muted);
 		font-size: 12px;
@@ -716,6 +729,7 @@
 		flex: 0 0 auto;
 		width: 8px;
 		height: 8px;
+		margin-top: calc((var(--task-line-height) - 8px) / 2);
 		border-radius: 50%;
 		background: var(--calendar-color);
 	}

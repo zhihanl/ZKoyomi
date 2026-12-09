@@ -118,8 +118,11 @@
 				</svg>
 			</button>
 			<span class="view-select-wrap">
+				<!-- Every label is stacked in the sizer so the control keeps one width. -->
 				<span class="view-select-sizer" aria-hidden="true">
-					{viewLabels[viewMode]}
+					<span>{viewLabels.day}</span>
+					<span>{viewLabels['three-day']}</span>
+					<span>{viewLabels.week}</span>
 				</span>
 				<select
 					class="view-select"
@@ -264,21 +267,34 @@
 		flex: 0 0 auto;
 	}
 
-	/* Mirrors the select's font and padding so the wrapper is sized by the current label. */
-	.view-select-sizer {
+	/* The sizer and the select share one grid cell, so the cell is as wide as the
+	   longest label or the select's own rendering, whichever is larger: the label
+	   can never clip, and the select stays in flow when focused. */
+	.view-select-sizer,
+	.view-select {
+		grid-area: 1 / 1;
+		box-sizing: border-box;
 		padding: 0 26px 0 9px;
 		font-size: 13px;
+	}
+
+	.view-select-sizer {
+		display: grid;
 		visibility: hidden;
 		white-space: nowrap;
 	}
 
+	.view-select-sizer span {
+		grid-area: 1 / 1;
+	}
+
 	.view-select {
-		position: absolute;
-		inset: 0;
 		width: 100%;
+		min-width: max-content;
 		height: 28px;
-		padding: 0 26px 0 9px;
+		margin: 0;
 		appearance: none;
+		text-overflow: clip;
 	}
 
 	.view-select-chevron {

@@ -620,7 +620,8 @@ function mapEvent(
 				attendee.responseStatus === 'tentative' ||
 				attendee.responseStatus === 'accepted'
 					? attendee.responseStatus
-					: 'needsAction'
+					: 'needsAction',
+			...(attendee.self ? { self: true } : {})
 		}))
 	});
 }
@@ -1230,6 +1231,43 @@ export async function patchGoogleItem(
 				'Reload the series before confirming a recurrence change',
 				true
 			);
+		if (patch.responseStatus !== undefined) {
+			// An attendee may answer an invitation they cannot otherwise edit: the
+			// attendee list is sent back with only the signed-in entry changed, and
+			// Google notifies the organizer as its own interface does.
+			const attendees = current.attendees ?? [];
+			if (!attendees.some((attendee) => attendee.self))
+				throw new HttpError(400, 'You are not invited to this event');
+			const ifMatch =
+				patch.scope === 'series' && locator.recurrenceId
+					? patch.seriesEtag
+					: patch.etag;
+			const responded = (
+				await api.events.patch(
+					{
+						calendarId: reference.googleId,
+						eventId,
+						sendUpdates: 'all',
+						requestBody: {
+							attendees: attendees.map((attendee) =>
+								attendee.self
+									? { ...attendee, responseStatus: patch.responseStatus }
+									: attendee
+							)
+						}
+					},
+					ifMatch ? { headers: { 'If-Match': ifMatch } } : {}
+				)
+			).data;
+			forgetSyncStates(reference.calendar.id);
+			const mapped = mapEvent(
+				responded,
+				reference.calendar,
+				reference.readOnly
+			);
+			if (!mapped) throw new HttpError(502, 'Google returned an invalid event');
+			return mapped;
+		}
 		if (isReadOnly(current, reference.readOnly)) {
 			throw new HttpError(403, 'Calendar item is read-only');
 		}
