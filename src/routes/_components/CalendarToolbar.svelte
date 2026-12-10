@@ -260,8 +260,12 @@
 		border-radius: 0 var(--radius-small) var(--radius-small) 0;
 	}
 
+	/* Explicit centring: Windows browsers offset default button text within the flex row. */
 	.date-navigation .today-button {
+		display: grid;
 		min-width: 50px;
+		place-items: center;
+		line-height: 1;
 		font-size: 13px;
 	}
 

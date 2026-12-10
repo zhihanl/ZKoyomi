@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-add-keyboard-shortcut-settings -->
+
+### add-keyboard-shortcut-settings
+
+- Settings gains a **Shortcuts** section that lists every application shortcut with its current key, grouped by purpose, alongside the fixed keys (Escape, Delete, Enter, and arrow keys inside menus) that cannot change.
+- Each shortcut can be rebound by pressing a new key or key combination, cleared, or reset to its default; conflicts with another shortcut or a reserved key are refused with an explanation. Bindings are saved in this browser and apply immediately.
+- New shortcuts: **Q** opens quick add (the add sheet from the calendar, the quick-add field in a task view), **D** and **3** switch to the Day and 3-day views, and **S** toggles the sidebar.
+- All shortcut handling goes through one binding table, so documentation, the Shortcuts page, and behaviour cannot drift.
+- The Settings dialog grows to use the available window (up to 880×720px) so longer sections such as Shortcuts, Sources, and Sync are easier to work with.
+- `docs/user-guide.md` documents the Shortcuts section and the full default table.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-add-keyboard-shortcut-settings/proposal.md)
+
 <!-- openspec-archive: 2026-12-09-improve-mobile-layout-and-quick-entry -->
 
 ### improve-mobile-layout-and-quick-entry

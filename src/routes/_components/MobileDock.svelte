@@ -88,7 +88,7 @@
 
 <nav
 	class="dock"
-	class:hidden
+	class:tucked={hidden}
 	data-hidden={hidden ? 'true' : undefined}
 	aria-label="Quick access"
 	onfocusin={() => (focused = true)}
@@ -160,7 +160,7 @@
 		pointer-events: auto;
 	}
 
-	.dock.hidden {
+	.dock.tucked {
 		transform: translateY(calc(100% + 24px + env(safe-area-inset-bottom, 0px)));
 	}
 

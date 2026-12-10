@@ -44,7 +44,7 @@ async function expectSettingsLayout(dialog: Locator, width: number) {
 	expect(layout.centerX).toBeCloseTo(0, 0);
 	expect(layout.centerY).toBeCloseTo(0, 0);
 	expect(layout.height).toBeLessThanOrEqual(layout.viewportHeight - 24);
-	if (width === 480) expect(layout.height).toBeLessThanOrEqual(480);
+	if (width === 880) expect(layout.height).toBeLessThanOrEqual(720);
 	expect(layout.overflow).toBe(false);
 	expect(layout.descriptionGap).toBe(12);
 	for (const padding of layout.padding)
@@ -535,7 +535,7 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await cog.click();
 	const dialog = page.getByRole('dialog', { name: 'Settings' });
 	await expect(dialog).toBeVisible();
-	await expectSettingsLayout(dialog, 480);
+	await expectSettingsLayout(dialog, 880);
 	await page.getByLabel('First day of week').selectOption('7');
 	await page.getByLabel('Theme', { exact: true }).selectOption('light');
 	await page
@@ -1596,3 +1596,142 @@ for (const notice of [
 		).toBeVisible();
 	});
 }
+
+test('settings uses the available window and lists rebindable keyboard shortcuts', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+	await page.goto('/');
+	await expect(page.locator('.time-grid')).toBeVisible();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await dialog.getByRole('button', { name: 'Shortcuts' }).click();
+	const bounds = (await dialog.boundingBox())!;
+	expect(bounds.width).toBeGreaterThanOrEqual(800);
+	expect(bounds.height).toBeGreaterThanOrEqual(640);
+
+	const table = dialog.getByRole('region', {
+		name: 'Keyboard shortcut settings'
+	});
+	const rows = table.locator('tr[data-shortcut]');
+	await expect(rows).toHaveCount(11);
+	const expectKey = async (id: string, key: string) =>
+		expect(table.locator(`tr[data-shortcut="${id}"] kbd`)).toHaveText(key);
+	await expectKey('today', 'T');
+	await expectKey('previous', '←');
+	await expectKey('next', '→');
+	await expectKey('view-day', 'D');
+	await expectKey('view-three-day', '3');
+	await expectKey('view-week', 'W');
+	await expectKey('create-entry', 'C');
+	await expectKey('quick-add', 'Q');
+	await expectKey('search', '/');
+	await expectKey('toggle-time-zones', 'Z');
+	await expectKey('toggle-sidebar', 'S');
+	await expect(table.getByText('Fixed keys')).toBeVisible();
+	await expect(table.locator('kbd', { hasText: 'Escape' })).toBeVisible();
+	// The fixed-keys table flows after the groups instead of overlaying them.
+	const [lastGroup, fixed] = await Promise.all([
+		table.locator('table.shortcut-table').nth(3).boundingBox(),
+		table.locator('table.fixed-keys').boundingBox()
+	]);
+	expect(fixed!.y).toBeGreaterThanOrEqual(lastGroup!.y + lastGroup!.height);
+	await expect(table).toHaveCSS('position', 'static');
+
+	// Rebind Today to Shift+N; Escape during capture keeps Settings open.
+	const todayRow = table.locator('tr[data-shortcut="today"]');
+	await todayRow.getByRole('button', { name: 'Change' }).click();
+	await expect(
+		todayRow.getByRole('button', { name: 'Press a key…' })
+	).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeVisible();
+	await expectKey('today', 'T');
+	await todayRow.getByRole('button', { name: 'Change' }).click();
+	await page.keyboard.press('Shift+N');
+	await expectKey('today', 'Shift+N');
+	await expect(
+		todayRow.getByRole('button', { name: /^Reset Today/ })
+	).toBeVisible();
+
+	// A key another shortcut uses is refused.
+	await todayRow.getByRole('button', { name: 'Change' }).click();
+	await page.keyboard.press('/');
+	await expect(table.getByRole('alert')).toContainText(
+		'/ is already used by Search'
+	);
+	await expectKey('today', 'Shift+N');
+
+	await dialog.getByRole('button', { name: 'Close settings' }).click();
+	await page.getByRole('button', { name: 'Next range' }).click();
+	await page.getByRole('button', { name: 'Next range' }).click();
+	await expect(page.locator('.toolbar h1')).not.toContainText('December 7');
+	await page.keyboard.press('t');
+	await expect(page.locator('.toolbar h1')).not.toContainText('December 7');
+	await page.keyboard.press('Shift+N');
+	await expect(page.locator('.toolbar h1')).toContainText('December 7');
+
+	await page.reload();
+	await expect(page.locator('.time-grid')).toBeVisible();
+	await page.getByRole('button', { name: 'Next range' }).click();
+	await page.keyboard.press('Shift+N');
+	await expect(page.locator('.toolbar h1')).toContainText('December 7');
+
+	// Reset all restores T.
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Shortcuts' }).click();
+	await dialog.getByRole('button', { name: 'Reset all' }).click();
+	await expectKey('today', 'T');
+	await expect(
+		dialog.getByRole('button', { name: 'Reset all' })
+	).toBeDisabled();
+	await dialog.getByRole('button', { name: 'Close settings' }).click();
+	await page.getByRole('button', { name: 'Next range' }).click();
+	await page.keyboard.press('t');
+	await expect(page.locator('.toolbar h1')).toContainText('December 7');
+});
+
+test('keyboard shortcuts open quick add and switch views', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
+	await page.goto('/');
+	await expect(
+		page.getByRole('button', { name: 'Settings', exact: true })
+	).toBeEnabled();
+	await expect(page.locator('.day-column')).toHaveCount(7);
+	await page.keyboard.press('d');
+	await expect(page.locator('.day-column')).toHaveCount(1);
+	await page.keyboard.press('3');
+	await expect(page.locator('.day-column')).toHaveCount(3);
+	await page.keyboard.press('w');
+	await expect(page.locator('.day-column')).toHaveCount(7);
+
+	await page.keyboard.press('s');
+	await expect(
+		page.getByRole('complementary', { name: 'Calendars' })
+	).toBeHidden();
+	await page.keyboard.press('s');
+	await expect(
+		page.getByRole('complementary', { name: 'Calendars' })
+	).toBeVisible();
+
+	await page.keyboard.press('q');
+	const sheet = page.getByRole('dialog', { name: 'Add entry' });
+	await expect(sheet).toBeVisible();
+	await expect(sheet.locator('[data-quick-add]')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(sheet).toBeHidden();
+
+	await page.goto('/tasks/inbox');
+	await expect(
+		page.getByRole('button', { name: 'Settings', exact: true })
+	).toBeEnabled();
+	const field = page.locator('[data-quick-add]');
+	await expect(field).toBeVisible();
+	await page.keyboard.press('q');
+	await expect(field).toBeFocused();
+	await field.blur();
+	await page.keyboard.press('c');
+	await expect(field).toBeFocused();
+});

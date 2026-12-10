@@ -25,6 +25,8 @@
 	import SourcesSettings from './SourcesSettings.svelte';
 	import TaskSyncSettings from './TaskSyncSettings.svelte';
 	import TimeZoneSettings from './TimeZoneSettings.svelte';
+	import ShortcutSettings from './ShortcutSettings.svelte';
+	import type { ShortcutPreferences } from '#lib/calendar/shortcuts.js';
 
 	let {
 		preferences,
@@ -40,6 +42,7 @@
 		onToggleReminderNotifications,
 		onSendTestNotification,
 		timeAxisPreferences,
+		shortcutPreferences,
 		displayZone,
 		referenceTime,
 		calendars = [],
@@ -47,6 +50,7 @@
 		initialSection = 'general',
 		onChange,
 		onTimeAxisChange,
+		onShortcutsChange,
 		onClose,
 		onSourceError,
 		onSourcesChanged
@@ -64,19 +68,21 @@
 		onToggleReminderNotifications: (enable: boolean) => Promise<void>;
 		onSendTestNotification: () => Promise<void>;
 		timeAxisPreferences: TimeAxisPreferences;
+		shortcutPreferences: ShortcutPreferences;
 		displayZone: string;
 		referenceTime: number;
 		calendars?: Calendar[];
 		sources?: Source[];
-		initialSection?: 'general' | 'reminders' | 'sources' | 'sync';
+		initialSection?: 'general' | 'reminders' | 'shortcuts' | 'sources' | 'sync';
 		onChange: (value: GeneralPreferences) => boolean;
 		onTimeAxisChange: (value: TimeAxisPreferences) => boolean;
+		onShortcutsChange: (value: ShortcutPreferences) => boolean;
 		onClose: () => void;
 		onSourceError: (message: string | null) => void;
 		onSourcesChanged: (sourceId?: string) => Promise<void>;
 	} = $props();
 	let section = $state<
-		'general' | 'time-zones' | 'reminders' | 'sources' | 'sync'
+		'general' | 'time-zones' | 'reminders' | 'shortcuts' | 'sources' | 'sync'
 	>(untrack(() => initialSection));
 	let dialog: HTMLDialogElement;
 	const weekdays = [
@@ -192,6 +198,13 @@
 				Reminders
 			</button>
 			<button
+				class:active={section === 'shortcuts'}
+				aria-current={section === 'shortcuts' ? 'page' : undefined}
+				onclick={() => (section = 'shortcuts')}
+			>
+				Shortcuts
+			</button>
+			<button
 				class:active={section === 'sources'}
 				aria-current={section === 'sources' ? 'page' : undefined}
 				onclick={() => (section = 'sources')}
@@ -213,9 +226,11 @@
 					? 'Time zone settings'
 					: section === 'reminders'
 						? 'Reminder settings'
-						: section === 'sources'
-							? 'Source settings'
-							: 'Task sync settings'}
+						: section === 'shortcuts'
+							? 'Keyboard shortcut settings'
+							: section === 'sources'
+								? 'Source settings'
+								: 'Task sync settings'}
 		>
 			{#if preferenceError}<p role="alert">{preferenceError}</p>{/if}
 			{#if section === 'general'}
@@ -503,6 +518,11 @@
 					{referenceTime}
 					onChange={onTimeAxisChange}
 				/>
+			{:else if section === 'shortcuts'}
+				<ShortcutSettings
+					preferences={shortcutPreferences}
+					onChange={onShortcutsChange}
+				/>
 			{:else if section === 'sources'}
 				<SourcesSettings onChanged={onSourcesChanged} onError={onSourceError} />
 			{:else}
@@ -517,10 +537,10 @@
 		position: fixed;
 		inset: 0;
 		margin: auto;
-		width: min(480px, calc(100vw - 24px));
+		width: min(880px, calc(100vw - 24px));
 		max-width: calc(100vw - 24px);
 		height: fit-content;
-		max-height: min(480px, calc(100dvh - 24px));
+		max-height: min(720px, calc(100dvh - 24px));
 		overflow: auto;
 		overscroll-behavior: none;
 		padding: 0;
@@ -595,7 +615,7 @@
 	}
 	.settings-layout {
 		display: grid;
-		grid-template-columns: 112px minmax(0, 1fr);
+		grid-template-columns: 132px minmax(0, 1fr);
 	}
 	nav {
 		display: flex;

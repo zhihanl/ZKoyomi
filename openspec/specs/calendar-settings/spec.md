@@ -7,7 +7,7 @@ Provide an accessible settings dialog for configuring the calendar's appearance 
 ## Requirements
 
 ### Requirement: Settings entry point and navigation
-The system SHALL show a single settings cog button at the top-right of the calendar toolbar, to the right of the view dropdown and joined date navigation controls. It SHALL open a popup dialog named Settings. The dialog SHALL contain a sidebar with General, Time zones, Reminders, Sources, and Sync navigation items, initially showing General.
+The system SHALL show a single settings cog button at the top-right of the calendar toolbar, to the right of the view dropdown and joined date navigation controls. It SHALL open a popup dialog named Settings. The dialog SHALL contain a sidebar with General, Time zones, Reminders, Shortcuts, Sources, and Sync navigation items, initially showing General.
 
 #### Scenario: Open settings
 - **WHEN** the user activates the settings cog
@@ -29,6 +29,14 @@ The system SHALL show a single settings cog button at the top-right of the calen
 #### Scenario: Navigate to reminders
 - **WHEN** the user selects Reminders in the settings sidebar
 - **THEN** the dialog shows the default reminder, all-day reminder time, and reminder notification controls, and General no longer shows them
+
+#### Scenario: Navigate to shortcuts
+- **WHEN** the user selects Shortcuts in the settings sidebar
+- **THEN** the dialog shows the keyboard shortcut table with Change and Reset controls
+
+#### Scenario: Dialog uses the available space
+- **WHEN** Settings opens in a 1280×900 window
+- **THEN** the dialog is at least 800px wide and 640px tall, and in a 390px-wide window it still fits within the viewport
 
 ### Requirement: Accessible modal behavior
 The system SHALL contain keyboard focus within the settings dialog, suspend calendar shortcuts while it is open, and close it using its close button or Escape. Closing SHALL restore focus to the settings entry point without discarding successfully saved settings.

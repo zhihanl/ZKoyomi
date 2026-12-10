@@ -1680,6 +1680,8 @@ test('saves entries scheduled more than a day in the past', async ({
 });
 
 test('persists calendar visibility and zoom preferences', async ({ page }) => {
+	// A fixed midday clock keeps the current-time dot clear of the grid's end.
+	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
 	await page.goto('/');
 	const tasks = page.getByRole('button', { name: 'Calendar visibility' });
 	await expect(tasks).toBeVisible();
@@ -3362,4 +3364,22 @@ test('shows a width-fitted Day view on narrow screens and restores the saved vie
 			() => JSON.parse(localStorage.getItem('zkoyomi.general')!).defaultView
 		)
 	).toBe('week');
+});
+
+test('centres the Today label within its toolbar button', async ({ page }) => {
+	await page.goto('/');
+	const button = page.getByRole('button', { name: 'Today' });
+	await expect(button).toBeVisible();
+	const offsets = await button.evaluate((element) => {
+		const range = document.createRange();
+		range.selectNodeContents(element);
+		const text = range.getBoundingClientRect();
+		const box = element.getBoundingClientRect();
+		return {
+			horizontal: text.left - box.left - (box.right - text.right),
+			vertical: text.top - box.top - (box.bottom - text.bottom)
+		};
+	});
+	expect(Math.abs(offsets.horizontal)).toBeLessThanOrEqual(1);
+	expect(Math.abs(offsets.vertical)).toBeLessThanOrEqual(2);
 });

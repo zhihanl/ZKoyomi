@@ -52,8 +52,9 @@ suggestions appear first. Drag secondary zone headers to reorder them, or focus
 a header and press Alt+Left or Alt+Right. The primary display time zone stays on
 the right and is changed in **Settings > General**.
 
-Click the primary time-zone header or press **Z** in the calendar to hide or
-restore secondary columns. The shortcut is inactive while editing or using
+Click the primary time-zone header or press **Z** (see
+[Shortcuts](#shortcuts)) in the calendar to hide or restore secondary
+columns. The shortcut is inactive while editing or using
 Settings. The zone list, its order, and the collapsed state are remembered in
 this browser. Secondary labels are for comparing clock times only; the grid
 and its interactions continue to use the display time zone.
@@ -414,7 +415,8 @@ toolbar groups previous, Today, and next navigation, then the search button,
 beside the Calendar view dropdown, with Settings last. The controls remain
 available on narrow screens, where the view dropdown is omitted because only
 the Day view is shown.
-The popup has General, Time zones, Reminders, Sources, and Sync sections;
+The popup has General, Time zones, Reminders, Shortcuts, Sources, and Sync
+sections; it grows with the window (up to 880×720px) so longer sections fit.
 Escape closes it and calendar shortcuts are suspended while it is open.
 
 General preferences apply immediately and persist only in the current
@@ -441,6 +443,35 @@ creation/movement/resizing; the minimum resize length is one interval.
 Existing zoom and visibility preferences are retained. Invalid saved
 preferences or unavailable browser storage produce a visible warning; valid
 in-memory preferences remain usable.
+
+### Shortcuts
+
+Keyboard shortcuts work when no text field, menu, or dialog has focus. The
+**Shortcuts** section of Settings lists them all with their current keys:
+
+| Action            | Default | Where                                                               |
+| ----------------- | ------- | ------------------------------------------------------------------- |
+| Today             | T       | Calendar                                                            |
+| Previous range    | ←       | Calendar                                                            |
+| Next range        | →       | Calendar                                                            |
+| Day view          | D       | Calendar                                                            |
+| 3-day view        | 3       | Calendar                                                            |
+| Week view         | W       | Calendar                                                            |
+| Create entry      | C       | Calendar opens a new entry; task views focus quick add              |
+| Quick add         | Q       | Opens the quick add sheet, or focuses a task view's quick add field |
+| Search            | /       | Calendar                                                            |
+| Toggle time zones | Z       | Calendar                                                            |
+| Toggle sidebar    | S       | Everywhere                                                          |
+
+Choose **Change** beside a shortcut and press the new key or key combination
+(for example Shift+N or Ctrl+K). A key another shortcut already uses, or a
+fixed key such as Escape, is refused with an explanation. Backspace while
+changing clears the shortcut so no key triggers it, Escape keeps the current
+key, **Reset** returns one shortcut to its default, and **Reset all** restores
+every default. Changes apply immediately and are remembered in this browser.
+Escape, Delete, Enter, and the arrow keys inside menus have fixed meanings
+and are listed below the table for reference. View shortcuts are inactive on
+phones, where only the Day view is shown.
 
 ## Reminders and notifications
 

@@ -54,6 +54,15 @@
 		type TimeAxisPreferences
 	} from '#lib/calendar/time-axis-preferences.js';
 	import {
+		actionForEvent,
+		defaultShortcutPreferences,
+		readShortcutPreferences,
+		resolveBindings,
+		saveShortcutPreferences,
+		validateShortcutPreferences,
+		type ShortcutPreferences
+	} from '#lib/calendar/shortcuts.js';
+	import {
 		ApiResponseError,
 		RecurrenceChangeError,
 		applyItemPatch,
@@ -134,6 +143,10 @@
 	let timeAxisPreferences = $state<TimeAxisPreferences>({
 		...defaultTimeAxisPreferences
 	});
+	let shortcutPreferences = $state<ShortcutPreferences>({
+		...defaultShortcutPreferences
+	});
+	const shortcutBindings = $derived(resolveBindings(shortcutPreferences));
 	const displayZone = $derived(
 		preferences.timeZone === 'auto'
 			? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -817,6 +830,22 @@
 					? error.message
 					: 'Could not save General preferences';
 			preferences = { ...preferences };
+			return false;
+		}
+	}
+
+	function changeShortcuts(value: ShortcutPreferences): boolean {
+		try {
+			const valid = validateShortcutPreferences(value);
+			saveShortcutPreferences(localStorage, valid);
+			shortcutPreferences = valid;
+			preferenceError = null;
+			return true;
+		} catch (error) {
+			preferenceError =
+				error instanceof Error
+					? error.message
+					: 'Could not save keyboard shortcuts';
 			return false;
 		}
 	}
@@ -2037,6 +2066,7 @@
 		if (scopeDialog) return;
 		if (settingsOpen) return;
 		if (searchOpen) return;
+		if (addSheetOpen) return;
 		if (event.key === 'Escape' && pointerState.phase !== 'idle') {
 			event.preventDefault();
 			dispatchPointer({ type: 'escape' });
@@ -2076,47 +2106,80 @@
 			void deleteSelectedItem();
 			return;
 		}
+		const action = actionForEvent(
+			event,
+			shortcutBindings,
+			showGrid ? 'calendar' : 'tasks'
+		);
+		if (!action) return;
 		if (!showGrid) {
-			const quickAdd =
-				document.querySelector<HTMLInputElement>('[data-quick-add]');
-			if (event.key.toLowerCase() === 'c' && quickAdd) {
+			if (action === 'create-entry' || action === 'quick-add') {
 				event.preventDefault();
-				quickAdd.focus();
+				focusQuickAdd();
+			} else if (action === 'toggle-sidebar') {
+				event.preventDefault();
+				sidebarOpen = !sidebarOpen;
 			}
 			return;
 		}
-		if (
-			event.key.toLowerCase() === 'z' &&
-			!event.ctrlKey &&
-			!event.metaKey &&
-			!event.altKey &&
-			!event.shiftKey &&
-			!event.repeat &&
-			!editorOpen &&
-			pointerState.phase === 'idle'
-		) {
-			event.preventDefault();
-			toggleTimeAxis();
-		} else if (
-			event.key === '/' &&
-			!event.ctrlKey &&
-			!event.metaKey &&
-			!event.altKey
-		) {
-			event.preventDefault();
-			openSearch();
-		} else if (event.key.toLowerCase() === 't') goToday();
-		else if (event.key === 'ArrowLeft') navigate(-1);
-		else if (event.key === 'ArrowRight') navigate(1);
-		else if (event.key.toLowerCase() === 'w') {
-			if (!narrowScreen) wideViewMode = 'week';
-		} else if (event.key.toLowerCase() === 'c') {
-			event.preventDefault();
-			const date =
-				dayDates.find((candidate) => candidate.toString() === today) ??
-				dayDates[0];
-			openDraft(date, nextFreeSlot(date));
+		switch (action) {
+			case 'toggle-time-zones':
+				if (event.repeat || editorOpen || pointerState.phase !== 'idle') return;
+				event.preventDefault();
+				toggleTimeAxis();
+				return;
+			case 'search':
+				event.preventDefault();
+				openSearch();
+				return;
+			case 'today':
+				event.preventDefault();
+				goToday();
+				return;
+			case 'previous':
+				event.preventDefault();
+				navigate(-1);
+				return;
+			case 'next':
+				event.preventDefault();
+				navigate(1);
+				return;
+			case 'view-day':
+			case 'view-three-day':
+			case 'view-week':
+				event.preventDefault();
+				if (!narrowScreen)
+					wideViewMode =
+						action === 'view-day'
+							? 'day'
+							: action === 'view-three-day'
+								? 'three-day'
+								: 'week';
+				return;
+			case 'create-entry': {
+				event.preventDefault();
+				const date =
+					dayDates.find((candidate) => candidate.toString() === today) ??
+					dayDates[0];
+				openDraft(date, nextFreeSlot(date));
+				return;
+			}
+			case 'quick-add':
+				event.preventDefault();
+				openAddSheet();
+				return;
+			case 'toggle-sidebar':
+				event.preventDefault();
+				sidebarOpen = !sidebarOpen;
+				return;
 		}
+	}
+
+	/** Focuses a task view's quick-add field, or opens the sheet when none is offered. */
+	function focusQuickAdd(): void {
+		const field = document.querySelector<HTMLElement>('[data-quick-add]');
+		if (field) field.focus();
+		else openAddSheet();
 	}
 
 	function nextFreeSlot(date: PlainDate): number {
@@ -2312,17 +2375,26 @@
 		};
 	});
 
+	let addSheetReturnFocus: HTMLElement | null = null;
+
 	function openAddSheet(): void {
+		if (addSheetOpen) return;
+		addSheetReturnFocus =
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null;
 		addSheetOpen = true;
 	}
 
 	function closeAddSheet(): void {
 		addSheetOpen = false;
-		void tick().then(() =>
-			document
-				.querySelector<HTMLButtonElement>('.dock [aria-label="Add entry"]')
-				?.focus()
-		);
+		void tick().then(() => {
+			const dockButton = document.querySelector<HTMLButtonElement>(
+				'.dock [aria-label="Add entry"]'
+			);
+			(dockButton ?? addSheetReturnFocus)?.focus();
+			addSheetReturnFocus = null;
+		});
 	}
 
 	function handleAddSheetCreated(created: CalendarItem): void {
@@ -3186,6 +3258,15 @@
 					: 'Could not restore time-axis preferences';
 			timeAxisPreferences = { ...defaultTimeAxisPreferences };
 		}
+		try {
+			shortcutPreferences = readShortcutPreferences(localStorage);
+		} catch (error) {
+			preferenceError =
+				error instanceof Error
+					? error.message
+					: 'Could not restore keyboard shortcuts';
+			shortcutPreferences = { ...defaultShortcutPreferences };
+		}
 		now = Temporal.Now.zonedDateTimeISO(displayZone);
 		focusDate = now.toPlainDate();
 		mounted = true;
@@ -3905,9 +3986,11 @@
 			onToggleReminderNotifications={toggleReminderNotifications}
 			onSendTestNotification={sendTestNotification}
 			{timeAxisPreferences}
+			{shortcutPreferences}
 			{displayZone}
 			referenceTime={axisReferenceTime}
 			onTimeAxisChange={changeTimeAxisPreferences}
+			onShortcutsChange={changeShortcuts}
 			{calendars}
 			{sources}
 			initialSection={settingsSection}
