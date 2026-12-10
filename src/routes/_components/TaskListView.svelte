@@ -500,6 +500,7 @@
 	.task-view {
 		min-width: 0;
 		min-height: calc(100dvh - 64px);
+		flex-shrink: 0;
 		box-sizing: border-box;
 		padding: 18px 24px 48px;
 		background: var(--surface);

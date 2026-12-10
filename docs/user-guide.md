@@ -20,9 +20,10 @@ On screens up to 760px wide ZKoyomi uses a phone layout. The calendar shows
 one day at a time, fitted to the screen width, so nothing scrolls sideways;
 the view dropdown and the W shortcut are unavailable, and the saved default
 view is used again as soon as the window is wider. The toolbar keeps the
-sidebar toggle, the date, previous/Today/next, search, and Settings with
-larger touch targets. The date and sidebar toggle sit above the calendar
-controls so the heading stays readable even on small phones.
+sidebar toggle, previous/Today/next, search, and Settings on one row with
+larger touch targets. The date remains in the grid's day heading and is
+available as a full heading to assistive technology, without repeating it
+visually in the toolbar. Task-view titles remain visible.
 
 A floating pill at the bottom switches between **Calendar** and **Tasks**
 (with the overdue count), and the round **+** beside it opens an add sheet
@@ -31,7 +32,8 @@ the shown date, from a task view it adds a task where that view's own quick
 add would. The pill slides away while you scroll down through entries or
 tasks and returns when you scroll up, stays out of the way while the editor,
 a sheet, or the sidebar drawer is open, and always appears when it has
-keyboard focus. The last hour and the last task can be scrolled clear of it.
+keyboard focus. Both controls float 32px above the browser's bottom safe area,
+and the last hour and the last task can be scrolled clear of them.
 
 Touch scrolling stops exactly at the ends of the grid, the drawer, task lists,
 sheets, and menus; the page itself never bounces. In Safari and when opened

@@ -359,14 +359,17 @@
 
 	@media (max-width: 760px) {
 		.toolbar {
-			display: grid;
-			grid-template-columns: minmax(0, 1fr);
-			gap: 6px;
+			gap: 8px;
 			padding: calc(8px + var(--safe-area-top)) 10px 8px;
 		}
 
-		.toolbar.tasks {
-			grid-template-columns: minmax(0, 1fr) auto;
+		.toolbar:not(.tasks) h1 {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
 		}
 
 		h1 {

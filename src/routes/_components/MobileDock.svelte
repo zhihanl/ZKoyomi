@@ -146,7 +146,7 @@
 		position: fixed;
 		z-index: 7;
 		right: calc(12px + var(--safe-area-right));
-		bottom: calc(12px + var(--safe-area-bottom));
+		bottom: var(--dock-bottom);
 		left: calc(12px + var(--safe-area-left));
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
@@ -161,7 +161,7 @@
 	}
 
 	.dock.tucked {
-		transform: translateY(calc(100% + 24px + var(--safe-area-bottom)));
+		transform: translateY(calc(100% + var(--dock-bottom) + 12px));
 	}
 
 	.switch {

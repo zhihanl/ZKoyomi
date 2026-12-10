@@ -91,7 +91,7 @@ async function setup(page: Page): Promise<Backend> {
 const dock = (page: Page) =>
 	page.getByRole('navigation', { name: 'Quick access' });
 
-test('mobile layout fills the viewport and keeps the safe-area header readable', async ({
+test('mobile layout keeps one toolbar row and raises the dock above the safe area', async ({
 	page
 }) => {
 	await setup(page);
@@ -129,10 +129,11 @@ test('mobile layout fills the viewport and keeps the safe-area header readable',
 				toolbar: rect('.toolbar'),
 				heading: rect('.toolbar-heading'),
 				controls: rect('.toolbar-controls'),
+				date: rect('.toolbar h1'),
 				buttons: Array.from(document.querySelectorAll('.toolbar button')).map(
 					(button) => button.getBoundingClientRect().toJSON()
 				),
-				headingClipped: heading.scrollHeight > heading.clientHeight,
+				dateClip: getComputedStyle(heading).clipPath,
 				pageOverflow:
 					document.documentElement.scrollWidth > innerWidth ||
 					document.documentElement.scrollHeight > innerHeight,
@@ -145,10 +146,13 @@ test('mobile layout fills the viewport and keeps the safe-area header readable',
 		expect(layout.app.bottom).toBe(height);
 		expect(layout.app.width).toBe(width);
 		expect(layout.heading.top).toBeGreaterThanOrEqual(top + 8);
-		expect(layout.controls.top).toBeGreaterThanOrEqual(
-			layout.heading.bottom + 6
-		);
-		expect(layout.headingClipped).toBe(false);
+		expect(layout.toolbar.height).toBe(64 + top);
+		expect(
+			Math.abs(layout.heading.top - layout.controls.top)
+		).toBeLessThanOrEqual(1);
+		expect(layout.date.width).toBeLessThanOrEqual(1);
+		expect(layout.date.height).toBeLessThanOrEqual(1);
+		expect(layout.dateClip).toBe('inset(50%)');
 		expect(layout.pageOverflow).toBe(false);
 		expect(layout.rootBackground).toBe(layout.bodyBackground);
 		for (const [index, button] of layout.buttons.entries()) {
@@ -168,9 +172,16 @@ test('mobile layout fills the viewport and keeps the safe-area header readable',
 		await expect
 			.poll(async () => {
 				const dockBox = (await dock(page).boundingBox())!;
-				return dockBox.y + dockBox.height;
+				return Math.abs(height - bottom - (dockBox.y + dockBox.height) - 32);
 			})
-			.toBeLessThanOrEqual(height - bottom - 12);
+			.toBeLessThan(0.1);
+		for (const control of [
+			dock(page).getByRole('group', { name: 'Application views' }),
+			dock(page).getByRole('button', { name: 'Add entry' })
+		]) {
+			const box = (await control.boundingBox())!;
+			expect(height - bottom - (box.y + box.height)).toBeCloseTo(32, 0);
+		}
 		await page.getByRole('button', { name: 'Open sidebar' }).click();
 		await expect
 			.poll(async () => {
@@ -181,6 +192,21 @@ test('mobile layout fills the viewport and keeps the safe-area header readable',
 			.toBeLessThanOrEqual(1);
 		await page.getByRole('button', { name: 'Close sidebar' }).click();
 	}
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+		'Monday, December 7, 2026'
+	);
+	await page.getByRole('button', { name: 'Next range' }).click();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+		'Tuesday, December 8, 2026'
+	);
+	await expect(page.locator('.day-heading')).toContainText('8');
+	await dock(page)
+		.getByRole('link', { name: /^Tasks/ })
+		.click();
+	await expect(page.locator('.toolbar h1')).toHaveText('Today');
+	expect(
+		(await page.locator('.toolbar h1').boundingBox())!.width
+	).toBeGreaterThan(1);
 });
 
 test.describe('touchscreen calendar zoom', () => {
@@ -456,6 +482,9 @@ test('the dock switches views, hides while scrolling down, and keeps the last ho
 	await scroll.hover({ position: { x: 200, y: 300 } });
 	await page.mouse.wheel(0, 300);
 	await expect(dock(page)).toHaveAttribute('data-hidden', 'true');
+	await expect
+		.poll(async () => (await dock(page).boundingBox())!.y)
+		.toBeGreaterThanOrEqual(page.viewportSize()!.height);
 	await page.mouse.wheel(0, -150);
 	await expect(dock(page)).not.toHaveAttribute('data-hidden', 'true');
 
@@ -489,6 +518,45 @@ test('the dock switches views, hides while scrolling down, and keeps the last ho
 		dock(page).boundingBox()
 	]);
 	expect(label!.y + label!.height).toBeLessThanOrEqual(dockBox!.y);
+});
+
+test('the last task remains reachable above the raised dock', async ({
+	page
+}) => {
+	const backend = await setup(page);
+	backend.items = Array.from({ length: 30 }, (_, index) => ({
+		id: `task-${index}`,
+		calendarId: CALENDARS[0].id,
+		kind: 'task',
+		title: `Task ${String(index).padStart(2, '0')}`,
+		allDay: true,
+		start: '2026-12-07',
+		end: '2026-12-08',
+		readOnly: false,
+		etag: null,
+		recurrence: null,
+		recurrenceRule: null,
+		task: {
+			status: 'NEEDS-ACTION',
+			completedAt: null,
+			timing: 'date',
+			start: '2026-12-07',
+			due: null
+		}
+	}));
+	await page.goto('/tasks/today');
+	await expect(page.locator('.task-row')).toHaveCount(30);
+	await dock(page).getByRole('button', { name: 'Add entry' }).focus();
+	await page.locator('.workspace').evaluate((element) => {
+		element.scrollTop = element.scrollHeight;
+	});
+	await expect
+		.poll(async () => {
+			const taskBox = (await page.locator('.task-row').last().boundingBox())!;
+			const dockBox = (await dock(page).boundingBox())!;
+			return taskBox.y + taskBox.height - dockBox.y;
+		})
+		.toBeLessThanOrEqual(0);
 });
 
 test('the add sheet creates an event from the calendar and a task from Today', async ({

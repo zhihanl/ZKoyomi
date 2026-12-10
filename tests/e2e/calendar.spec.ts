@@ -492,9 +492,11 @@ test('opens the mobile sidebar as a dismissible drawer', async ({ page }) => {
 	const toggleBox = (await page
 		.getByRole('button', { name: 'Close sidebar' })
 		.boundingBox())!;
-	const dateBox = (await page.locator('.toolbar h1').boundingBox())!;
+	const settingsBox = (await page
+		.getByRole('button', { name: 'Settings', exact: true })
+		.boundingBox())!;
 	expect(toggleBox.x - toolbarBox.x).toBeCloseTo(
-		dateBox.x - toggleBox.x - toggleBox.width,
+		toolbarBox.x + toolbarBox.width - settingsBox.x - settingsBox.width,
 		0
 	);
 	expect(drawerBox.y).toBeGreaterThanOrEqual(toolbarBox.y + toolbarBox.height);
@@ -536,7 +538,7 @@ test('opens the mobile sidebar as a dismissible drawer', async ({ page }) => {
 		page.getByRole('button', { name: 'Settings', exact: true })
 	).toBeFocused();
 	await page.getByRole('button', { name: 'Open sidebar' }).click();
-	await page.locator('.toolbar h1').click();
+	await page.locator('.toolbar').click({ position: { x: 60, y: 10 } });
 	await expect(sidebar).toBeHidden();
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await expect(sidebar).toBeVisible();
@@ -3349,16 +3351,13 @@ test('shows a width-fitted Day view on narrow screens and restores the saved vie
 	))
 		expect(height).toBeGreaterThanOrEqual(40);
 	const heading = page.locator('.toolbar h1');
-	await expect(heading).toHaveCSS('white-space', 'normal');
-	expect(
-		await heading.evaluate(
-			(element) => element.scrollWidth <= element.clientWidth
-		)
-	).toBe(true);
+	await expect(heading).toHaveCSS('clip-path', 'inset(50%)');
 
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await expect(page.locator('.day-column')).toHaveCount(7);
 	await expect(page.locator('.toolbar select')).toHaveValue('week');
+	await expect(heading).toHaveCSS('clip-path', 'none');
+	expect((await heading.boundingBox())!.width).toBeGreaterThan(1);
 	expect(
 		await page.evaluate(
 			() => JSON.parse(localStorage.getItem('zkoyomi.general')!).defaultView

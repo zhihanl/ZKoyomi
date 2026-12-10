@@ -4602,7 +4602,8 @@
 
 	@media (max-width: 760px) {
 		.calendar-app {
-			--dock-clearance: calc(76px + var(--safe-area-bottom));
+			--dock-bottom: calc(32px + var(--safe-area-bottom));
+			--dock-clearance: calc(var(--dock-bottom) + 64px);
 		}
 
 		.calendar-app.sidebar-open {

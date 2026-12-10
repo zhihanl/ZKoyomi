@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-compact-mobile-calendar-controls -->
+
+### compact-mobile-calendar-controls
+
+- Use one mobile calendar toolbar row with the sidebar toggle, date navigation, Search, and Settings; keep the full date available to assistive technology without displaying it in the toolbar.
+- Raise the Calendar/Tasks pill and Add button to 32px above the browser-reported bottom safe area, updating scroll clearance and hide animation together.
+- Keep task-view titles and desktop date headings visible.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-compact-mobile-calendar-controls/proposal.md)
+
 ## [0.9.2] - 2026-12-10
 
 <!-- openspec-archive: 2026-12-09-restore-ios-viewport -->
