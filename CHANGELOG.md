@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-restore-ios-viewport -->
+
+### restore-ios-viewport
+
+- Restore Safari's system-managed safe areas and the default Home Screen status bar to avoid the iOS viewport gap.
+- Keep the readable two-row mobile toolbar, calendar pinch zoom, live document theme colour, and standalone installation.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-restore-ios-viewport/proposal.md)
+
 ## [0.9.1] - 2026-12-10
 
 <!-- openspec-archive: 2026-12-09-fix-touch-calendar-zoom -->

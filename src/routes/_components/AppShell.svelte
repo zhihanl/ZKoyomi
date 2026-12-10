@@ -265,7 +265,6 @@
 	$effect(() => {
 		if (!mounted) return;
 		document.documentElement.dataset.theme = resolvedTheme;
-		// Browser chrome and the installed app's status bar follow the canvas colour.
 		const canvas = getComputedStyle(document.documentElement)
 			.getPropertyValue('--surface-canvas')
 			.trim();

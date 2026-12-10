@@ -34,10 +34,10 @@ a sheet, or the sidebar drawer is open, and always appears when it has
 keyboard focus. The last hour and the last task can be scrolled clear of it.
 
 Touch scrolling stops exactly at the ends of the grid, the drawer, task lists,
-sheets, and menus; the page itself never bounces. When added to the Home
-Screen, the app fills the viewport through the bottom edge and under the
-status bar, keeps its controls inside the device's safe areas, and colours
-the status bar to match the active theme.
+sheets, and menus; the page itself never bounces. In Safari and when opened
+from the iOS Home Screen, the app fills the available viewport and keeps
+its controls within the device's safe areas. iOS manages the status bar;
+the app still supplies the active theme colour for supported browser chrome.
 
 ## Calendar grid
 

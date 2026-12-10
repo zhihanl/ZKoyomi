@@ -193,15 +193,19 @@ test('keeps browser chrome and the Home Screen manifest in step with the theme',
 	await expect(themeColor).toHaveAttribute('content', '#e6e9ef');
 
 	const viewport = page.locator('meta[name="viewport"]');
-	await expect(viewport).toHaveAttribute('content', /viewport-fit=cover/);
+	await expect(viewport).toHaveAttribute(
+		'content',
+		'width=device-width, initial-scale=1'
+	);
 	await expect(
 		page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')
-	).toHaveAttribute('content', 'black-translucent');
+	).toHaveCount(0);
 
 	const manifestURL = await page
 		.locator('link[rel="manifest"]')
 		.evaluate((link: HTMLLinkElement) => link.href);
 	const manifest = await (await page.request.get(manifestURL)).json();
+	expect(manifest.display).toBe('standalone');
 	expect(manifest.theme_color).toBe('#f7f7f5');
 	expect(manifest.background_color).toBe('#f7f7f5');
 	const maskable = manifest.icons.filter((icon: { purpose?: string }) =>

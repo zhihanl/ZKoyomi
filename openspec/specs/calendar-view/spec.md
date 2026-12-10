@@ -1212,9 +1212,9 @@ The calendar screen SHALL fill the viewport height without page scrolling: the t
 
 #### Scenario: Safari and Home Screen safe areas
 
-- **WHEN** the app is opened in mobile Safari or from the Home Screen, or the available viewport height changes
-- **THEN** the application background reaches every viewport edge without a blank bottom band
-- **AND** header controls remain below the top safe area and the dock stays above the bottom safe area
+- **WHEN** the app opens in mobile Safari or from the iOS Home Screen, or the available viewport height changes
+- **THEN** the calendar fills the available viewport without adding a blank bottom band or laying out beneath system chrome
+- **AND** the toolbar and dock respect the browser's safe areas
 
 ### Requirement: Google instances without a master series
 

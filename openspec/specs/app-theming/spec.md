@@ -60,12 +60,12 @@ Calendar colours chosen from the shared palette SHALL render using the active th
 
 ### Requirement: Browser and Home Screen chrome follow the theme
 
-The system SHALL publish the active theme's canvas colour as the document theme colour, updated live when the theme changes, and SHALL declare manifest theme and background colours and maskable icons at 192 and 512 pixels. When installed to an iOS Home Screen the interface SHALL extend under the status bar and SHALL pad its toolbar and floating dock by the device's safe-area insets.
+The system SHALL publish the active theme's canvas colour as the document theme colour, updated live when the theme changes, and SHALL declare manifest theme and background colours and maskable icons at 192 and 512 pixels. The iOS Home Screen app SHALL use the system-managed status bar instead of drawing beneath it, and the interface SHALL respect safe-area insets reported by the browser.
 
 #### Scenario: Status bar matches a dark flavour
 
-- **WHEN** Catppuccin Mocha is active in the Home Screen app
-- **THEN** the status bar area shows Mocha's base colour behind legible status text and the toolbar sits below the status bar
+- **WHEN** Catppuccin Mocha is active in the iOS Home Screen app
+- **THEN** the app declares Mocha's base as its theme colour without overriding the system status bar, and the toolbar remains below the status bar
 
 #### Scenario: Theme change updates chrome
 
