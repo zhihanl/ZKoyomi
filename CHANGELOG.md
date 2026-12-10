@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-10
+
 <!-- openspec-archive: 2026-12-09-compact-mobile-calendar-controls -->
 
 ### compact-mobile-calendar-controls
