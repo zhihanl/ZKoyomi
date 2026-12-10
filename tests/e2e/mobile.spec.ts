@@ -91,6 +91,343 @@ async function setup(page: Page): Promise<Backend> {
 const dock = (page: Page) =>
 	page.getByRole('navigation', { name: 'Quick access' });
 
+test('mobile layout fills the viewport and keeps the safe-area header readable', async ({
+	page
+}) => {
+	await setup(page);
+	await page.goto('/');
+	await expect(dock(page)).toBeVisible();
+	for (const { width, height, top, bottom, side } of [
+		{ width: 320, height: 568, top: 0, bottom: 0, side: 0 },
+		{ width: 390, height: 844, top: 47, bottom: 34, side: 0 },
+		{ width: 390, height: 650, top: 47, bottom: 34, side: 20 }
+	]) {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(
+			({ top, bottom, side }) => {
+				const style = document.documentElement.style;
+				style.setProperty('--safe-area-top', `${top}px`);
+				style.setProperty('--safe-area-bottom', `${bottom}px`);
+				style.setProperty('--safe-area-left', `${side}px`);
+				style.setProperty('--safe-area-right', `${side}px`);
+			},
+			{ top, bottom, side }
+		);
+		await expect
+			.poll(() =>
+				page
+					.locator('.time-scroll')
+					.evaluate((element) => element.getBoundingClientRect().bottom)
+			)
+			.toBe(height);
+		const layout = await page.evaluate(() => {
+			const rect = (selector: string) =>
+				document.querySelector(selector)!.getBoundingClientRect().toJSON();
+			const heading = document.querySelector<HTMLElement>('.toolbar h1')!;
+			return {
+				app: rect('.calendar-app'),
+				toolbar: rect('.toolbar'),
+				heading: rect('.toolbar-heading'),
+				controls: rect('.toolbar-controls'),
+				buttons: Array.from(document.querySelectorAll('.toolbar button')).map(
+					(button) => button.getBoundingClientRect().toJSON()
+				),
+				headingClipped: heading.scrollHeight > heading.clientHeight,
+				pageOverflow:
+					document.documentElement.scrollWidth > innerWidth ||
+					document.documentElement.scrollHeight > innerHeight,
+				rootBackground: getComputedStyle(document.documentElement)
+					.backgroundColor,
+				bodyBackground: getComputedStyle(document.body).backgroundColor
+			};
+		});
+		expect(layout.app.top).toBe(0);
+		expect(layout.app.bottom).toBe(height);
+		expect(layout.app.width).toBe(width);
+		expect(layout.heading.top).toBeGreaterThanOrEqual(top + 8);
+		expect(layout.controls.top).toBeGreaterThanOrEqual(
+			layout.heading.bottom + 6
+		);
+		expect(layout.headingClipped).toBe(false);
+		expect(layout.pageOverflow).toBe(false);
+		expect(layout.rootBackground).toBe(layout.bodyBackground);
+		for (const [index, button] of layout.buttons.entries()) {
+			expect(button.height).toBeGreaterThanOrEqual(40);
+			expect(button.left).toBeGreaterThanOrEqual(side);
+			expect(button.right).toBeLessThanOrEqual(width - side);
+			expect(button.bottom).toBeLessThanOrEqual(layout.toolbar.bottom);
+			for (const other of layout.buttons.slice(index + 1)) {
+				expect(
+					button.right <= other.left ||
+						other.right <= button.left ||
+						button.bottom <= other.top ||
+						other.bottom <= button.top
+				).toBe(true);
+			}
+		}
+		await expect
+			.poll(async () => {
+				const dockBox = (await dock(page).boundingBox())!;
+				return dockBox.y + dockBox.height;
+			})
+			.toBeLessThanOrEqual(height - bottom - 12);
+		await page.getByRole('button', { name: 'Open sidebar' }).click();
+		await expect
+			.poll(async () => {
+				const drawer = (await page.locator('.sidebar-shell').boundingBox())!;
+				const toolbar = (await page.locator('.toolbar').boundingBox())!;
+				return Math.abs(drawer.y - (toolbar.y + toolbar.height));
+			})
+			.toBeLessThanOrEqual(1);
+		await page.getByRole('button', { name: 'Close sidebar' }).click();
+	}
+});
+
+test.describe('touchscreen calendar zoom', () => {
+	test.use({ hasTouch: true, isMobile: true });
+
+	async function touch(
+		page: Page,
+		type: string,
+		points: { id: number; x: number; y: number }[]
+	) {
+		return page
+			.locator('.day-column')
+			.first()
+			.evaluate(
+				(element, { type, points }) => {
+					const scroll = element.closest('.time-scroll')!;
+					const bounds = scroll.getBoundingClientRect();
+					const touches = points.map((point) => ({
+						identifier: point.id,
+						target: element,
+						clientX: bounds.left + point.x,
+						clientY: bounds.top + point.y
+					}));
+					// WebKit does not expose a constructible Touch on all platforms.
+					const event = new Event(type, {
+						bubbles: true,
+						cancelable: true
+					});
+					Object.defineProperties(event, {
+						touches: { value: touches },
+						targetTouches: { value: touches },
+						changedTouches: { value: touches }
+					});
+					element.dispatchEvent(event);
+					return event.defaultPrevented;
+				},
+				{ type, points }
+			);
+	}
+
+	async function geometry(page: Page) {
+		return page.locator('.time-scroll').evaluate((scroll) => {
+			const labels = scroll.querySelectorAll<HTMLElement>('.hour-label');
+			const first = labels[0];
+			const second = labels[1];
+			const rowHeight =
+				(second.getBoundingClientRect().top -
+					first.getBoundingClientRect().top) /
+				(Number(second.dataset.hour) - Number(first.dataset.hour));
+			return {
+				rowHeight,
+				scrollTop: scroll.scrollTop,
+				height: scroll.clientHeight,
+				zoom: Number(localStorage.getItem('zkoyomi.pxPerMin')),
+				pageScale: window.visualViewport!.scale
+			};
+		});
+	}
+
+	test('pinch resizes hour rows around its moving midpoint and persists within limits', async ({
+		page
+	}) => {
+		await setup(page);
+		await page.goto('/');
+		await expect(dock(page)).toBeVisible();
+		const grid = page.locator('.time-grid');
+		await expect(grid).toHaveCSS('--px-per-min', '1');
+		const scroll = page.locator('.time-scroll');
+		await scroll.evaluate((element) => (element.scrollTop = 300));
+		const start = await geometry(page);
+		expect(
+			await touch(page, 'touchstart', [
+				{ id: 1, x: 150, y: 150 },
+				{ id: 2, x: 150, y: 250 }
+			])
+		).toBe(true);
+		await touch(page, 'touchmove', [
+			{ id: 1, x: 150, y: 125 },
+			{ id: 2, x: 150, y: 275 }
+		]);
+		await touch(page, 'touchmove', [
+			{ id: 1, x: 150, y: 130 },
+			{ id: 2, x: 150, y: 330 }
+		]);
+		await expect(grid).toHaveCSS('--px-per-min', '2');
+		const enlarged = await geometry(page);
+		expect(enlarged.rowHeight).toBeCloseTo(start.rowHeight * 2);
+		expect((enlarged.scrollTop + 230) / 2).toBeCloseTo(
+			start.scrollTop + 200,
+			0
+		);
+		expect(enlarged.pageScale).toBe(start.pageScale);
+		await expect(page.locator('.day-column').first()).toHaveCSS(
+			'background-image',
+			/120px\)$/
+		);
+		await touch(page, 'touchend', []);
+		await page.reload();
+		await expect(dock(page)).toBeVisible();
+		await expect(grid).toHaveCSS('--px-per-min', '2');
+		expect((await geometry(page)).rowHeight).toBeCloseTo(120);
+
+		await touch(page, 'touchstart', [
+			{ id: 3, x: 150, y: 200 },
+			{ id: 4, x: 150, y: 201 }
+		]);
+		await touch(page, 'touchmove', [
+			{ id: 3, x: 150, y: 100 },
+			{ id: 4, x: 150, y: 400 }
+		]);
+		await expect(grid).toHaveCSS('--px-per-min', '4');
+		await touch(page, 'touchmove', [
+			{ id: 3, x: 150, y: 249 },
+			{ id: 4, x: 150, y: 251 }
+		]);
+		await expect
+			.poll(async () => {
+				const value = await geometry(page);
+				return Math.abs(value.rowHeight * 24 - value.height);
+			})
+			.toBeLessThan(1);
+		await touch(page, 'touchend', []);
+	});
+
+	test('pinch cancels long-press editing and rebaselines replaced or cancelled fingers', async ({
+		page
+	}) => {
+		const backend = await setup(page);
+		await page.goto('/');
+		await expect(dock(page)).toBeVisible();
+		const grid = page.locator('.time-grid');
+		await expect(grid).toHaveCSS('--px-per-min', '1');
+		const column = page.locator('.day-column').first();
+		const scroll = page.locator('.time-scroll');
+		const bounds = (await scroll.boundingBox())!;
+		const pointer = {
+			pointerId: 1,
+			pointerType: 'touch',
+			button: 0,
+			clientX: bounds.x + 150,
+			clientY: bounds.y + 200
+		};
+		await column.dispatchEvent('pointerdown', pointer);
+		expect(await touch(page, 'touchstart', [{ id: 1, x: 150, y: 200 }])).toBe(
+			false
+		);
+		await column.dispatchEvent('pointerdown', { ...pointer, pointerId: 2 });
+		await touch(page, 'touchstart', [
+			{ id: 1, x: 150, y: 200 },
+			{ id: 2, x: 250, y: 200 }
+		]);
+		await page.clock.runFor(350);
+		await touch(page, 'touchmove', [
+			{ id: 1, x: 100, y: 200 },
+			{ id: 2, x: 300, y: 200 }
+		]);
+		await expect(grid).toHaveCSS('--px-per-min', '2');
+		await touch(page, 'touchend', [{ id: 1, x: 100, y: 200 }]);
+		await touch(page, 'touchmove', [{ id: 1, x: 100, y: 300 }]);
+		await expect(grid).toHaveCSS('--px-per-min', '2');
+		await touch(page, 'touchstart', [
+			{ id: 1, x: 100, y: 300 },
+			{ id: 3, x: 200, y: 300 }
+		]);
+		await touch(page, 'touchmove', [
+			{ id: 1, x: 100, y: 300 },
+			{ id: 3, x: 150, y: 300 }
+		]);
+		await expect(grid).toHaveCSS('--px-per-min', '1');
+		await touch(page, 'touchcancel', []);
+		for (const pointerId of [1, 2, 3])
+			await column.dispatchEvent('pointerup', { ...pointer, pointerId });
+		await page.clock.runFor(350);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.locator('.timed-ghost')).toHaveCount(0);
+		expect(backend.requests).toEqual([]);
+		expect(await touch(page, 'touchstart', [{ id: 4, x: 150, y: 200 }])).toBe(
+			false
+		);
+		expect(await touch(page, 'touchmove', [{ id: 4, x: 150, y: 100 }])).toBe(
+			false
+		);
+		await expect(grid).toHaveCSS('--px-per-min', '1');
+		await expect(scroll).toHaveCSS('touch-action', 'pan-x pan-y');
+		await touch(page, 'touchend', []);
+	});
+
+	test('native touch input scrolls and switches an active long press to pinch without editing', async ({
+		page,
+		context,
+		browserName
+	}) => {
+		test.skip(
+			browserName !== 'chromium',
+			'Native multi-touch injection requires CDP'
+		);
+		const backend = await setup(page);
+		await page.goto('/');
+		await expect(dock(page)).toBeVisible();
+		const scroll = page.locator('.time-scroll');
+		await scroll.evaluate((element) => (element.scrollTop = 100));
+		const bounds = (await scroll.boundingBox())!;
+		const session = await context.newCDPSession(page);
+		const dispatch = (
+			type: 'touchStart' | 'touchMove' | 'touchEnd',
+			points: { id: number; x: number; y: number }[]
+		) =>
+			session.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: points.map((point) => ({
+					...point,
+					x: bounds.x + point.x,
+					y: bounds.y + point.y
+				}))
+			});
+		await dispatch('touchStart', [{ id: 1, x: 150, y: 300 }]);
+		for (const y of [280, 250, 220, 180])
+			await dispatch('touchMove', [{ id: 1, x: 150, y }]);
+		await dispatch('touchEnd', []);
+		await expect
+			.poll(() => scroll.evaluate((element) => element.scrollTop))
+			.toBeGreaterThan(100);
+		const grid = page.locator('.time-grid');
+		await expect(grid).toHaveCSS('--px-per-min', '1');
+
+		await dispatch('touchStart', [{ id: 2, x: 150, y: 200 }]);
+		await page.clock.runFor(350);
+		await dispatch('touchMove', [{ id: 2, x: 150, y: 210 }]);
+		await expect(page.locator('.timed-ghost')).toBeVisible();
+		await dispatch('touchStart', [
+			{ id: 2, x: 150, y: 210 },
+			{ id: 3, x: 250, y: 210 }
+		]);
+		await expect(page.locator('.timed-ghost')).toHaveCount(0);
+		await dispatch('touchMove', [
+			{ id: 2, x: 100, y: 210 },
+			{ id: 3, x: 300, y: 210 }
+		]);
+		await expect(grid).toHaveCSS('--px-per-min', '2');
+		await dispatch('touchEnd', []);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		expect(backend.requests).toEqual([]);
+		expect((await geometry(page)).pageScale).toBe(1);
+		await session.detach();
+	});
+});
+
 test('the dock switches views, hides while scrolling down, and keeps the last hour reachable', async ({
 	page
 }) => {

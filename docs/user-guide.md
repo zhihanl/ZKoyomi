@@ -21,7 +21,8 @@ one day at a time, fitted to the screen width, so nothing scrolls sideways;
 the view dropdown and the W shortcut are unavailable, and the saved default
 view is used again as soon as the window is wider. The toolbar keeps the
 sidebar toggle, the date, previous/Today/next, search, and Settings with
-larger touch targets.
+larger touch targets. The date and sidebar toggle sit above the calendar
+controls so the heading stays readable even on small phones.
 
 A floating pill at the bottom switches between **Calendar** and **Tasks**
 (with the overdue count), and the round **+** beside it opens an add sheet
@@ -34,8 +35,9 @@ keyboard focus. The last hour and the last task can be scrolled clear of it.
 
 Touch scrolling stops exactly at the ends of the grid, the drawer, task lists,
 sheets, and menus; the page itself never bounces. When added to the Home
-Screen, the app extends under the status bar, pads its toolbar and pill by the
-device's safe areas, and colours the status bar to match the active theme.
+Screen, the app fills the viewport through the bottom edge and under the
+status bar, keeps its controls inside the device's safe areas, and colours
+the status bar to match the active theme.
 
 ## Calendar grid
 
@@ -176,7 +178,9 @@ entry. Entries touching only two dates, such as one ending at 2am, keep their
 overnight segments in the day columns.
 
 Hold Ctrl (Cmd on macOS) and scroll, or pinch on a trackpad, to zoom the time
-grid around the pointer. Zooming out stops once the full day fits the grid's
+grid around the pointer. On touchscreens, pinch with two fingers on the time
+grid to resize its hour rows around the midpoint between your fingers; use
+one finger to scroll. Zooming out stops once the full day fits the grid's
 visible height, and the zoom is raised automatically if the window grows past
 that point. The grid, toolbar, and all-day row fill the window without page
 scrolling, and a long calendar list scrolls within the sidebar on its own.

@@ -11,6 +11,7 @@
 		settingsEnabled,
 		onViewModeChange,
 		taskTitle = null,
+		height = $bindable(64),
 		narrowScreen = false
 	}: {
 		viewMode: 'week' | 'three-day' | 'day';
@@ -24,6 +25,7 @@
 		settingsEnabled: boolean;
 		onViewModeChange: (mode: 'week' | 'three-day' | 'day') => void;
 		taskTitle?: string | null;
+		height?: number;
 		/** Narrow screens show Day only, so the view dropdown is omitted. */
 		narrowScreen?: boolean;
 	} = $props();
@@ -57,7 +59,12 @@
 	</svg>
 {/snippet}
 
-<header class="toolbar" class:narrow={narrowScreen}>
+<header
+	class="toolbar"
+	class:narrow={narrowScreen}
+	class:tasks={taskTitle !== null}
+	bind:offsetHeight={height}
+>
 	<div class="toolbar-heading">
 		<button
 			class="sidebar-toggle"
@@ -176,11 +183,13 @@
 		z-index: 5;
 		top: 0;
 		display: flex;
-		min-height: 64px;
+		min-height: calc(64px + var(--safe-area-top));
+		flex-shrink: 0;
 		align-items: center;
 		gap: 16px;
 		border-bottom: 1px solid var(--border);
 		padding: 0 10px;
+		padding-top: var(--safe-area-top);
 		background: var(--surface);
 	}
 
@@ -350,8 +359,14 @@
 
 	@media (max-width: 760px) {
 		.toolbar {
-			gap: 8px;
-			padding-top: env(safe-area-inset-top, 0px);
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+			gap: 6px;
+			padding: calc(8px + var(--safe-area-top)) 10px 8px;
+		}
+
+		.toolbar.tasks {
+			grid-template-columns: minmax(0, 1fr) auto;
 		}
 
 		h1 {
@@ -359,13 +374,10 @@
 			line-height: 1.25;
 			white-space: normal;
 			overflow-wrap: anywhere;
-			display: -webkit-box;
-			-webkit-box-orient: vertical;
-			-webkit-line-clamp: 2;
-			line-clamp: 2;
 		}
 
 		.toolbar-controls {
+			justify-content: flex-end;
 			gap: 6px;
 		}
 

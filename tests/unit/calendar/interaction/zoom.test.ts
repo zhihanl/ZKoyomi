@@ -34,6 +34,58 @@ describe('fit-to-height zoom limits', () => {
 });
 
 describe('cursor-anchored zoom', () => {
+	it('scales rows proportionally and follows a moving touch midpoint', () => {
+		const start = { pxPerMin: 1, scrollTop: 500 };
+		const enlarged = applyZoomBatch(
+			start,
+			[{ scale: 2, previousPointerY: 200, pointerY: 230 }],
+			limits
+		);
+		expect(enlarged.pxPerMin).toBe(2);
+		expect((enlarged.scrollTop + 230) / enlarged.pxPerMin).toBe(700);
+		expect(
+			applyZoomBatch(
+				enlarged,
+				[{ scale: 0.5, previousPointerY: 230, pointerY: 200 }],
+				limits
+			)
+		).toEqual(start);
+	});
+
+	it('clamps pinch zoom and reverses immediately after reaching a limit', () => {
+		const result = applyZoomBatch(
+			{ pxPerMin: 1, scrollTop: 500 },
+			[
+				{ scale: 10, previousPointerY: 200, pointerY: 200 },
+				{ scale: 0.5, previousPointerY: 200, pointerY: 200 }
+			],
+			limits
+		);
+		expect(result.pxPerMin).toBe(2);
+		expect((result.scrollTop + 200) / result.pxPerMin).toBe(700);
+		expect(
+			applyZoomBatch(
+				result,
+				[{ scale: 0.01, previousPointerY: 200, pointerY: 200 }],
+				limits
+			).pxPerMin
+		).toBe(limits.min);
+	});
+
+	it('rejects invalid pinch scales and midpoint coordinates', () => {
+		for (const input of [
+			{ scale: 0, previousPointerY: 200, pointerY: 200 },
+			{ scale: -1, previousPointerY: 200, pointerY: 200 },
+			{ scale: Infinity, previousPointerY: 200, pointerY: 200 },
+			{ scale: 2, previousPointerY: NaN, pointerY: 200 },
+			{ scale: 2, previousPointerY: 200, pointerY: NaN }
+		]) {
+			expect(() =>
+				applyZoomBatch({ pxPerMin: 1, scrollTop: 500 }, [input], limits)
+			).toThrow(RangeError);
+		}
+	});
+
 	it('anchors the time under the pointer for Ctrl and Meta wheel input', () => {
 		for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
 			const start = { pxPerMin: 1, scrollTop: 500 };

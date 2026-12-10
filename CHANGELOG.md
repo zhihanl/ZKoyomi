@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-fix-touch-calendar-zoom -->
+
+### fix-touch-calendar-zoom
+
+- Support two-finger touchscreen pinch to resize calendar hour rows around the moving finger midpoint.
+- Preserve single-finger scrolling and desktop zoom, cancel conflicting long-press edits, and remember the bounded zoom level.
+- Keep the Safari and Home Screen app surface filled to the viewport edges, with safe-area spacing and an uncluttered mobile toolbar.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-fix-touch-calendar-zoom/proposal.md)
+
 ## [0.9.0] - 2026-12-10
 
 <!-- openspec-archive: 2026-12-09-add-keyboard-shortcut-settings -->

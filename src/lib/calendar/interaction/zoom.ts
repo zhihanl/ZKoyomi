@@ -1,6 +1,6 @@
 export type ZoomLimits = { min: number; max: number };
 export type ZoomState = { pxPerMin: number; scrollTop: number };
-export type ZoomInput = {
+type WheelZoomInput = {
 	/** Wheel delta normalized to pixels. */
 	deltaY: number;
 	/** Pointer Y relative to the scroll container's viewport. */
@@ -8,6 +8,13 @@ export type ZoomInput = {
 	ctrlKey?: boolean;
 	metaKey?: boolean;
 };
+export type ZoomInput =
+	| WheelZoomInput
+	| {
+			scale: number;
+			pointerY: number;
+			previousPointerY: number;
+	  };
 
 export const MAX_PX_PER_MIN = 4;
 /** Guards against a hidden (zero-height) grid producing a non-positive limit. */
@@ -34,7 +41,7 @@ export function clampZoom(pxPerMin: number, limits: ZoomLimits): number {
 }
 
 /**
- * Apply queued wheel samples in order once per animation frame. The caller
+ * Apply queued wheel or pinch samples in order once per animation frame. The caller
  * handles event cancellation, delta-mode normalization, DOM scroll clamping,
  * scheduling and persistence.
  */
@@ -57,15 +64,21 @@ export function applyZoomBatch(
 
 	let result = state;
 	for (const input of inputs) {
-		if (!input.ctrlKey && !input.metaKey) continue;
-		if (!Number.isFinite(input.deltaY) || !Number.isFinite(input.pointerY)) {
+		const pinch = 'scale' in input;
+		if (!pinch && !input.ctrlKey && !input.metaKey) continue;
+		const scale = pinch ? input.scale : 1.1 ** (-input.deltaY / 100);
+		const previousPointerY = pinch ? input.previousPointerY : input.pointerY;
+		if (
+			!Number.isFinite(input.pointerY) ||
+			!Number.isFinite(previousPointerY) ||
+			(pinch
+				? !Number.isFinite(scale) || scale <= 0
+				: !Number.isFinite(input.deltaY))
+		) {
 			throw new RangeError('Invalid zoom input');
 		}
-		const pxPerMin = Math.min(
-			limits.max,
-			Math.max(limits.min, result.pxPerMin * 1.1 ** (-input.deltaY / 100))
-		);
-		const anchorMin = (result.scrollTop + input.pointerY) / result.pxPerMin;
+		const pxPerMin = clampZoom(result.pxPerMin * scale, limits);
+		const anchorMin = (result.scrollTop + previousPointerY) / result.pxPerMin;
 		result = { pxPerMin, scrollTop: anchorMin * pxPerMin - input.pointerY };
 	}
 	return result;

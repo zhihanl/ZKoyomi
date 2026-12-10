@@ -277,9 +277,16 @@
 	let scrollElement: HTMLDivElement;
 	let gridRoot: HTMLDivElement;
 	let calendarPanel: HTMLElement;
+	let toolbarHeight = $state(64);
 	let initialScrollApplied = false;
 	let zoomQueue: ZoomInput[] = [];
 	let zoomFrame: number | null = null;
+	let pinchActive = false;
+	let pinchSample: {
+		ids: [number, number];
+		distance: number;
+		pointerY: number;
+	} | null = null;
 	let pointerState: PointerState = initialPointerState;
 	let pointerPreview = $state<{
 		itemId: string | null;
@@ -2479,7 +2486,7 @@
 				: event.deltaMode === WheelEvent.DOM_DELTA_PAGE
 					? scrollElement.clientHeight
 					: 1;
-		zoomQueue.push({
+		queueZoom({
 			deltaY: event.deltaY * unit,
 			pointerY:
 				event.clientY -
@@ -2488,6 +2495,67 @@
 			ctrlKey: event.ctrlKey,
 			metaKey: event.metaKey
 		});
+	}
+
+	function handleZoomTouchChange(event: TouchEvent): void {
+		if (event.touches.length >= 2) {
+			pinchActive = true;
+			cancelInteraction();
+			lastEmptyClick = null;
+		}
+		if (!pinchActive) return;
+		if (event.cancelable) event.preventDefault();
+		pinchSample = null;
+		if (event.touches.length === 2 && event.type !== 'touchcancel') {
+			const [first, second] = Array.from(event.touches);
+			const distance = Math.hypot(
+				second.clientX - first.clientX,
+				second.clientY - first.clientY
+			);
+			if (distance > 0) {
+				pinchSample = {
+					ids: [first.identifier, second.identifier],
+					distance,
+					pointerY:
+						(first.clientY + second.clientY) / 2 -
+						scrollElement.getBoundingClientRect().top -
+						scrollElement.clientTop
+				};
+			}
+		}
+		pinchActive = event.touches.length > 0;
+	}
+
+	function handleZoomTouchMove(event: TouchEvent): void {
+		if (!pinchActive) return;
+		if (event.cancelable) event.preventDefault();
+		const previous = pinchSample;
+		if (!previous || !event.cancelable) return;
+		const touches = Array.from(event.touches);
+		const first = touches.find((touch) => touch.identifier === previous.ids[0]);
+		const second = touches.find(
+			(touch) => touch.identifier === previous.ids[1]
+		);
+		if (!first || !second) return;
+		const distance = Math.hypot(
+			second.clientX - first.clientX,
+			second.clientY - first.clientY
+		);
+		if (distance === 0) return;
+		const pointerY =
+			(first.clientY + second.clientY) / 2 -
+			scrollElement.getBoundingClientRect().top -
+			scrollElement.clientTop;
+		queueZoom({
+			scale: distance / previous.distance,
+			previousPointerY: previous.pointerY,
+			pointerY
+		});
+		pinchSample = { ...previous, distance, pointerY };
+	}
+
+	function queueZoom(input: ZoomInput): void {
+		zoomQueue.push(input);
 		if (zoomFrame !== null) return;
 		zoomFrame = requestAnimationFrame(() => {
 			zoomFrame = null;
@@ -3094,6 +3162,11 @@
 	}
 
 	function handlePointerDown(event: PointerEvent): void {
+		if (pinchActive) return;
+		if (event.pointerType === 'touch' && touchOrigin) {
+			cancelInteraction();
+			return;
+		}
 		if (
 			event.target instanceof Element &&
 			event.target.closest('.time-axis-header')
@@ -3341,6 +3414,15 @@
 		}
 		const zoomFitObserver = new ResizeObserver(enforceZoomFit);
 		zoomFitObserver.observe(scrollElement);
+		// Non-passive touch listeners let iOS resize rows instead of zooming the page.
+		const touchChanges = ['touchstart', 'touchend', 'touchcancel'] as const;
+		for (const type of touchChanges)
+			scrollElement.addEventListener(type, handleZoomTouchChange, {
+				passive: false
+			});
+		scrollElement.addEventListener('touchmove', handleZoomTouchMove, {
+			passive: false
+		});
 		const minuteTimer = window.setInterval(() => {
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
 		}, 60_000);
@@ -3370,6 +3452,9 @@
 			window.clearInterval(minuteTimer);
 			window.clearInterval(pollTimer);
 			zoomFitObserver.disconnect();
+			for (const type of touchChanges)
+				scrollElement.removeEventListener(type, handleZoomTouchChange);
+			scrollElement.removeEventListener('touchmove', handleZoomTouchMove);
 			if (zoomFrame !== null) cancelAnimationFrame(zoomFrame);
 			stopEdgeAutoScroll();
 			window.removeEventListener('focus', refreshOnFocus);
@@ -3462,7 +3547,11 @@
 	{/if}
 {/snippet}
 
-<main class="calendar-app" class:sidebar-open={sidebarOpen}>
+<main
+	class="calendar-app"
+	class:sidebar-open={sidebarOpen}
+	style:--toolbar-height={`${toolbarHeight}px`}
+>
 	<div id="calendar-sidebar" class="sidebar-shell" hidden={!sidebarOpen}>
 		<CalendarSidebar
 			mode={tasksMode ? 'tasks' : 'calendar'}
@@ -3517,6 +3606,7 @@
 			</div>
 		{/if}
 		<CalendarToolbar
+			bind:height={toolbarHeight}
 			{viewMode}
 			{rangeTitle}
 			{sidebarOpen}
@@ -4017,9 +4107,11 @@
 	.calendar-app {
 		--sidebar-width: 220px;
 		--px-per-min: 1;
+		position: fixed;
+		inset: 0;
 		display: grid;
-		height: 100vh;
-		height: 100dvh;
+		padding-left: var(--safe-area-left);
+		padding-right: var(--safe-area-right);
 		grid-template-columns: minmax(0, 1fr);
 		overflow: hidden;
 		color: var(--text);
@@ -4308,6 +4400,7 @@
 		min-height: 0;
 		flex: 1;
 		overflow: auto;
+		touch-action: pan-x pan-y;
 		overscroll-behavior: none;
 		overscroll-behavior-y: none;
 		/* No visible scrollbar: a classic one would narrow the grid and misalign its columns from the fixed day headings. */
@@ -4510,7 +4603,7 @@
 
 	@media (max-width: 760px) {
 		.calendar-app {
-			--dock-clearance: calc(76px + env(safe-area-inset-bottom, 0px));
+			--dock-clearance: calc(76px + var(--safe-area-bottom));
 		}
 
 		.calendar-app.sidebar-open {
@@ -4524,10 +4617,11 @@
 		.sidebar-shell {
 			position: fixed;
 			z-index: 6;
-			top: calc(64px + env(safe-area-inset-top, 0px));
+			top: var(--toolbar-height);
 			bottom: 0;
-			left: 0;
+			left: var(--safe-area-left);
 			width: min(var(--sidebar-width), 100vw);
+			padding-bottom: var(--safe-area-bottom);
 			overflow-y: auto;
 			overscroll-behavior: none;
 			box-shadow: 4px 0 16px #0003;
