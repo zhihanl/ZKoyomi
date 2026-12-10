@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
 <!-- openspec-archive: 2026-12-09-add-keyboard-shortcut-settings -->
 
 ### add-keyboard-shortcut-settings
