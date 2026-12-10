@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-10
+
 <!-- openspec-archive: 2026-12-09-fix-touch-calendar-zoom -->
 
 ### fix-touch-calendar-zoom
