@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
 <!-- openspec-archive: 2026-12-09-mute-calendar-notifications -->
 
 ### mute-calendar-notifications
