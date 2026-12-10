@@ -39,8 +39,10 @@
 		reminderNotificationsPending,
 		reminderNotificationsError,
 		reminderNotificationsNotice,
+		reminderCalendarSyncFailed,
 		onToggleReminderNotifications,
 		onSendTestNotification,
+		onReminderCalendarsChange,
 		timeAxisPreferences,
 		shortcutPreferences,
 		displayZone,
@@ -65,8 +67,10 @@
 		reminderNotificationsPending: boolean;
 		reminderNotificationsError: string | null;
 		reminderNotificationsNotice: string | null;
+		reminderCalendarSyncFailed: boolean;
 		onToggleReminderNotifications: (enable: boolean) => Promise<void>;
 		onSendTestNotification: () => Promise<void>;
+		onReminderCalendarsChange: (mutedCalendarIds: string[]) => Promise<void>;
 		timeAxisPreferences: TimeAxisPreferences;
 		shortcutPreferences: ShortcutPreferences;
 		displayZone: string;
@@ -462,7 +466,7 @@
 				{#if reminderNotifications === 'enabled'}
 					<p>
 						This device receives reminder notifications, including when ZKoyomi
-						is closed. Every registered device receives every reminder.
+						is closed, from the calendars selected below.
 					</p>
 					<div class="button-row">
 						<button
@@ -508,9 +512,52 @@
 						Enable reminder notifications
 					</button>
 				{/if}
+				<details class="notification-calendars">
+					<summary>Choose calendars</summary>
+					<p>
+						Push notifications on this device. All calendars are enabled by
+						default.
+					</p>
+					<div role="group" aria-label="Calendars with push notifications">
+						{#each calendars as calendar (calendar.id)}
+							<label class="calendar-option">
+								<input
+									type="checkbox"
+									checked={!preferences.mutedCalendarIds?.includes(calendar.id)}
+									disabled={reminderNotificationsPending}
+									onchange={async (event) => {
+										const input = event.currentTarget;
+										const muted = preferences.mutedCalendarIds ?? [];
+										await onReminderCalendarsChange(
+											input.checked
+												? muted.filter((id) => id !== calendar.id)
+												: [...muted, calendar.id]
+										);
+										input.checked = !preferences.mutedCalendarIds?.includes(
+											calendar.id
+										);
+									}}
+								/>
+								{calendarLabel(calendar)}
+							</label>
+						{:else}
+							<p>No enabled calendars. Choose calendars in Sources first.</p>
+						{/each}
+					</div>
+				</details>
 				{#if reminderNotificationsError}<p role="alert">
 						{reminderNotificationsError}
 					</p>{/if}
+				{#if reminderCalendarSyncFailed}
+					<button
+						type="button"
+						disabled={reminderNotificationsPending}
+						onclick={() =>
+							onReminderCalendarsChange(preferences.mutedCalendarIds ?? [])}
+					>
+						Retry calendar notification settings
+					</button>
+				{/if}
 			{:else if section === 'time-zones'}
 				<TimeZoneSettings
 					preferences={timeAxisPreferences}
@@ -653,6 +700,31 @@
 		width: 100%;
 		min-width: 0;
 		color: var(--text);
+	}
+	.notification-calendars {
+		margin-top: 12px;
+		padding: 10px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-small);
+	}
+	summary {
+		cursor: pointer;
+	}
+	.notification-calendars [role='group'] {
+		max-height: 220px;
+		overflow-y: auto;
+	}
+	.calendar-option {
+		flex-direction: row;
+		align-items: center;
+		gap: 8px;
+		color: var(--text);
+	}
+	.calendar-option input {
+		flex: 0 0 auto;
+		width: 16px;
+		height: 16px;
+		accent-color: var(--accent);
 	}
 	@media (max-width: 480px) {
 		.settings-layout {

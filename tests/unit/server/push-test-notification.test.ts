@@ -46,6 +46,15 @@ afterEach(() => {
 });
 
 describe('sendTestNotification', () => {
+	it('delivers sample notifications even when calendars are muted', async () => {
+		const { sendTestNotification } = await import('#lib/server/push/index.js');
+		mocks.list.mockResolvedValue([{ ...device, mutedCalendarIds: ['cal'] }]);
+		mocks.send.mockResolvedValue(undefined);
+		await sendTestNotification(device.endpoint);
+		expect(mocks.send).toHaveBeenCalledOnce();
+		expect(mocks.send.mock.calls[0][0].mutedCalendarIds).toEqual(['cal']);
+	});
+
 	it("relays the push service's status and reason without the endpoint", async () => {
 		const { sendTestNotification } = await import('#lib/server/push/index.js');
 		mocks.send.mockRejectedValue(

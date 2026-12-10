@@ -1,4 +1,5 @@
 import { Temporal } from 'temporal-polyfill';
+import { isMutedCalendarIds } from './notifications.js';
 import type { CalendarViewMode } from './types.js';
 import {
 	MAX_REMINDER_MINUTES,
@@ -48,6 +49,8 @@ export interface GeneralPreferences {
 	defaultTaskReminderMinutes?: number | null;
 	/** `HH:MM` time of day when all-day reminders are sent on this device. */
 	allDayReminderTime?: string;
+	/** Calendars excluded from push reminders on this device. */
+	mutedCalendarIds?: string[];
 }
 export const defaultPreferences: GeneralPreferences = {
 	version: 1,
@@ -61,7 +64,8 @@ export const defaultPreferences: GeneralPreferences = {
 	defaultView: 'week',
 	defaultEventReminderMinutes: null,
 	defaultTaskReminderMinutes: null,
-	allDayReminderTime: defaultAllDayReminderTime
+	allDayReminderTime: defaultAllDayReminderTime,
+	mutedCalendarIds: []
 };
 
 function isTheme(value: unknown): value is Theme {
@@ -137,6 +141,12 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 	) {
 		throw new TypeError('General preferences are invalid');
 	}
+	const mutedCalendarIds =
+		'mutedCalendarIds' in value && value.mutedCalendarIds !== undefined
+			? value.mutedCalendarIds
+			: [];
+	if (!isMutedCalendarIds(mutedCalendarIds))
+		throw new TypeError('Muted calendar IDs are invalid');
 	if (value.timeZone !== 'auto') {
 		try {
 			Temporal.Now.zonedDateTimeISO(value.timeZone);
@@ -168,7 +178,8 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 			value,
 			'defaultTaskReminderMinutes'
 		),
-		allDayReminderTime: allDayTime(value)
+		allDayReminderTime: allDayTime(value),
+		mutedCalendarIds: [...new Set(mutedCalendarIds)]
 	};
 }
 

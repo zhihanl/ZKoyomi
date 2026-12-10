@@ -139,6 +139,60 @@ function harness(options: {
 }
 
 describe('reminder worker', () => {
+	it('applies current device exclusions to cached events and tasks and resumes only future triggers', async () => {
+		const first = device('https://push.test/a', 'UTC', '20:31');
+		const second = device('https://push.test/b', 'UTC', '20:31');
+		const { worker, send, load, advance } = harness({
+			items: [
+				event('muted-event', '2026-12-11T20:31[UTC]', 0),
+				allDayTask('muted-task', '2026-12-11', 0),
+				event('other-calendar', '2026-12-11T20:31[UTC]', 0, {
+					calendarId: 'other'
+				}),
+				event('future', '2026-12-11T20:32[UTC]', 0)
+			],
+			devices: [first, second]
+		});
+		await worker.tick();
+		expect(send).not.toHaveBeenCalled();
+		first.mutedCalendarIds = ['cal'];
+		advance(60_000);
+		expect((await worker.tick()).sent).toBe(4);
+		expect(load).toHaveBeenCalledTimes(2);
+		expect(
+			send.mock.calls.map(([registration, notification]) => [
+				registration.endpoint,
+				notification.title
+			])
+		).toEqual([
+			[first.endpoint, 'other-calendar'],
+			[second.endpoint, 'muted-event'],
+			[second.endpoint, 'muted-task'],
+			[second.endpoint, 'other-calendar']
+		]);
+		first.mutedCalendarIds = [];
+		advance(60_000);
+		expect((await worker.tick()).sent).toBe(2);
+		expect(send.mock.calls.slice(4).map(([, value]) => value.title)).toEqual([
+			'future',
+			'future'
+		]);
+		expect(load).toHaveBeenCalledTimes(2);
+	});
+
+	it('honors stored exclusions on the first scan after restart', async () => {
+		const registration = {
+			...device('https://push.test/a'),
+			mutedCalendarIds: ['cal']
+		};
+		const { worker, send } = harness({
+			items: [event('due', '2026-12-11T14:00[America/Denver]', 30)],
+			devices: [registration]
+		});
+		expect((await worker.tick()).sent).toBe(0);
+		expect(send).not.toHaveBeenCalled();
+	});
+
 	it('sends due triggers once per device and skips excluded entries', async () => {
 		const items = [
 			event('due', '2026-12-11T14:00[America/Denver]', 30),

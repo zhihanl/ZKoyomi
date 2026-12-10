@@ -106,8 +106,12 @@ is not configured as an HTTPS origin in production.
 
 `POST /api/notifications/subscriptions` requires the configured same-origin
 `Origin` and a JSON body `{ endpoint, keys: { p256dh, auth }, timeZone,
-allDayReminderTime }`, where `endpoint` is the HTTPS push endpoint,
-`timeZone` an IANA zone, and `allDayReminderTime` an `HH:MM` time. It creates
+allDayReminderTime, mutedCalendarIds? }`, where `endpoint` is the HTTPS push endpoint,
+`timeZone` an IANA zone, and `allDayReminderTime` an `HH:MM` time.
+`mutedCalendarIds` is an optional array of nonempty calendar ID strings, deduplicated
+and stored per device; omission means an empty list (all calendars enabled).
+It is included in the response. Sending an empty list unmutes every calendar.
+It creates
 or refreshes the device registration keyed by `endpoint` and returns 201 with
 the stored registration without its keys. `DELETE
 /api/notifications/subscriptions` with `{ endpoint }` removes a registration
@@ -121,6 +125,9 @@ The server scans items every minute and sends each reminder trigger at most
 once per registered device, recording deliveries in
 `data/push-deliveries.json`. Registrations the push service reports as gone
 (404 or 410) are removed automatically.
+Each scan skips a device's muted calendars without changing provider reminders
+or delivery to other devices. Unmuting resumes future triggers without replaying
+reminders skipped by earlier scans. Test notifications ignore calendar muting.
 
 ## Shared calendar presentation
 

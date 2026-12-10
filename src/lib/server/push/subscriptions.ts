@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { Temporal } from 'temporal-polyfill';
 import { parseAllDayReminderTime } from '../../calendar/reminders.js';
+import { isMutedCalendarIds } from '../../calendar/notifications.js';
 import { HttpError } from '../errors.js';
 import { createLogger } from '../log.js';
 import { createJsonStore } from './json-store.js';
@@ -10,6 +11,7 @@ export interface PushSubscriptionRecord {
 	keys: { p256dh: string; auth: string };
 	timeZone: string;
 	allDayReminderTime: string;
+	mutedCalendarIds?: string[];
 	createdAt: string;
 	lastSeenAt: string;
 }
@@ -19,6 +21,7 @@ export interface PushSubscriptionInput {
 	keys: { p256dh: string; auth: string };
 	timeZone: string;
 	allDayReminderTime: string;
+	mutedCalendarIds?: string[];
 }
 
 interface SubscriptionFile {
@@ -62,14 +65,17 @@ export function validateSubscriptionInput(
 		typeof value.keys.auth !== 'string' ||
 		!/^[A-Za-z0-9_-]{16,32}$/.test(value.keys.auth) ||
 		!validTimeZone(value.timeZone) ||
-		!parseAllDayReminderTime(value.allDayReminderTime)
+		!parseAllDayReminderTime(value.allDayReminderTime) ||
+		(value.mutedCalendarIds !== undefined &&
+			!isMutedCalendarIds(value.mutedCalendarIds))
 	)
 		throw new HttpError(400, 'Notification registration is invalid');
 	return {
 		endpoint: value.endpoint,
 		keys: { p256dh: value.keys.p256dh, auth: value.keys.auth },
 		timeZone: value.timeZone,
-		allDayReminderTime: value.allDayReminderTime as string
+		allDayReminderTime: value.allDayReminderTime as string,
+		mutedCalendarIds: [...new Set(value.mutedCalendarIds ?? [])]
 	};
 }
 

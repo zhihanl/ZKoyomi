@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-09-mute-calendar-notifications -->
+
+### mute-calendar-notifications
+
+- Add a Choose calendars dropdown to Settings > Reminders with push notifications checked on by default for each calendar, scoped to this device.
+- Persist muted calendar choices in browser preferences and device registrations so filtering works while the app is closed and survives restarts.
+- Keep other calendars, devices, stored reminders, calendar visibility, and test notifications unchanged; surface synchronization failures with a retry action.
+
+[Archived proposal](openspec/changes/archive/2026-12-09-mute-calendar-notifications/proposal.md)
+
 ## [0.9.3] - 2026-12-10
 
 <!-- openspec-archive: 2026-12-09-compact-mobile-calendar-controls -->

@@ -13,6 +13,32 @@ import {
 } from '#lib/calendar/preferences.js';
 
 describe('General preferences', () => {
+	it('defaults calendar notifications to enabled and persists validated exclusions', () => {
+		expect(
+			validatePreferences({
+				...defaultPreferences,
+				mutedCalendarIds: undefined
+			}).mutedCalendarIds
+		).toEqual([]);
+		let saved = '';
+		savePreferences(
+			{ setItem: (_key, value) => (saved = value) },
+			{
+				...defaultPreferences,
+				mutedCalendarIds: ['work', 'work', 'unavailable']
+			}
+		);
+		expect(readPreferences({ getItem: () => saved }).mutedCalendarIds).toEqual([
+			'work',
+			'unavailable'
+		]);
+		for (const mutedCalendarIds of [null, 'work', [1], [''], ['  ']]) {
+			expect(() =>
+				validatePreferences({ ...defaultPreferences, mutedCalendarIds })
+			).toThrow(/invalid/);
+		}
+	});
+
 	it('round-trips browser preferences in a separate storage key', () => {
 		let saved = '';
 		const setItem = vi.fn((_key: string, value: string) => {

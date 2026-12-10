@@ -14,6 +14,7 @@ function safe(record: {
 	endpoint: string;
 	timeZone: string;
 	allDayReminderTime: string;
+	mutedCalendarIds?: string[];
 	createdAt: string;
 	lastSeenAt: string;
 }) {
@@ -21,6 +22,7 @@ function safe(record: {
 		endpoint: record.endpoint,
 		timeZone: record.timeZone,
 		allDayReminderTime: record.allDayReminderTime,
+		mutedCalendarIds: record.mutedCalendarIds ?? [],
 		createdAt: record.createdAt,
 		lastSeenAt: record.lastSeenAt
 	};

@@ -444,7 +444,9 @@ async function mockPushSupport(page: Page, permission: NotificationPermission) {
 	});
 	await page.addInitScript(
 		(state) => {
-			let subscribed = state.subscribed;
+			let subscribed =
+				sessionStorage.getItem('mock-push-subscribed') === 'true' ||
+				state.subscribed;
 			const subscription = {
 				endpoint: 'https://push.example.test/send/browser',
 				toJSON: () => ({
@@ -453,6 +455,7 @@ async function mockPushSupport(page: Page, permission: NotificationPermission) {
 				}),
 				unsubscribe: async () => {
 					subscribed = false;
+					sessionStorage.removeItem('mock-push-subscribed');
 					return true;
 				}
 			};
@@ -461,6 +464,7 @@ async function mockPushSupport(page: Page, permission: NotificationPermission) {
 					getSubscription: async () => (subscribed ? subscription : null),
 					subscribe: async () => {
 						subscribed = true;
+						sessionStorage.setItem('mock-push-subscribed', 'true');
 						return subscription;
 					}
 				}
@@ -491,6 +495,143 @@ async function mockPushSupport(page: Page, permission: NotificationPermission) {
 	);
 	return registrations;
 }
+
+test('chooses push calendars per device with enabled defaults and persistent selections', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await fixedClock(page);
+	const registrations = await mockPushSupport(page, 'default');
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await dialog.getByRole('button', { name: 'Reminders', exact: true }).click();
+	await dialog.getByText('Choose calendars', { exact: true }).click();
+	const choices = dialog.getByRole('group', {
+		name: 'Calendars with push notifications'
+	});
+	const checkboxes = choices.getByRole('checkbox');
+	await expect(checkboxes.first()).toBeVisible();
+	for (const checkbox of await checkboxes.all())
+		await expect(checkbox).toBeChecked();
+	await checkboxes.first().uncheck();
+	const muted = await page.evaluate(
+		() =>
+			JSON.parse(localStorage.getItem('zkoyomi.general') ?? '{}')
+				.mutedCalendarIds
+	);
+	expect(muted).toHaveLength(1);
+	expect(registrations).toHaveLength(0);
+	await dialog
+		.getByRole('button', { name: 'Enable reminder notifications' })
+		.click();
+	await expect
+		.poll(() => registrations.at(-1))
+		.toMatchObject({ mutedCalendarIds: muted });
+	await dialog
+		.getByRole('button', { name: 'Disable reminder notifications' })
+		.click();
+	await expect(checkboxes.first()).not.toBeChecked();
+	await dialog
+		.getByRole('button', { name: 'Enable reminder notifications' })
+		.click();
+	await expect
+		.poll(() => registrations.at(-1))
+		.toMatchObject({ mutedCalendarIds: muted });
+	const beforeReload = registrations.length;
+	await page.reload();
+	await expect.poll(() => registrations.length).toBeGreaterThan(beforeReload);
+	expect(registrations.at(-1)).toMatchObject({ mutedCalendarIds: muted });
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Reminders', exact: true }).click();
+	await dialog.getByText('Choose calendars', { exact: true }).click();
+	await expect(checkboxes.first()).not.toBeChecked();
+	await checkboxes.first().check();
+	await expect
+		.poll(() => registrations.at(-1))
+		.toMatchObject({ mutedCalendarIds: [] });
+	await expect(checkboxes.first()).toBeEnabled();
+	expect(
+		await page.evaluate(
+			() => document.documentElement.scrollWidth <= window.innerWidth
+		)
+	).toBe(true);
+	await dialog.getByRole('button', { name: 'Close settings' }).click();
+	await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+	await expect(
+		page.getByRole('button', { name: 'Calendar visibility', exact: true })
+	).toBeVisible();
+});
+
+test('reports and retries failed calendar notification updates without overlapping edits', async ({
+	page
+}) => {
+	await fixedClock(page);
+	const registrations = await mockPushSupport(page, 'default');
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await dialog.getByRole('button', { name: 'Reminders', exact: true }).click();
+	await dialog
+		.getByRole('button', { name: 'Enable reminder notifications' })
+		.click();
+	await expect(
+		dialog.getByRole('button', { name: 'Disable reminder notifications' })
+	).toBeVisible();
+	await dialog.getByText('Choose calendars', { exact: true }).click();
+	let finish: (() => void) | undefined;
+	await page.route(
+		'**/api/notifications/subscriptions',
+		async (route) => {
+			await new Promise<void>((resolve) => (finish = resolve));
+			await route.fulfill({
+				status: 503,
+				json: { error: 'Registration storage unavailable' }
+			});
+		},
+		{ times: 1 }
+	);
+	const checkbox = dialog
+		.getByRole('group', { name: 'Calendars with push notifications' })
+		.getByRole('checkbox')
+		.first();
+	await checkbox.uncheck();
+	await expect(checkbox).toBeDisabled();
+	await expect.poll(() => Boolean(finish)).toBe(true);
+	finish?.();
+	await expect(dialog.getByRole('alert')).toContainText(
+		'could not be applied on the server'
+	);
+	await expect(dialog.getByRole('alert')).toContainText(
+		'Registration storage unavailable'
+	);
+	await expect(checkbox).not.toBeChecked();
+	await dialog
+		.getByRole('button', { name: 'Retry calendar notification settings' })
+		.click();
+	await expect(dialog.getByRole('alert')).toHaveCount(0);
+	await expect(checkbox).toBeEnabled();
+	expect(registrations.at(-1)?.mutedCalendarIds).toHaveLength(1);
+	await dialog.getByRole('button', { name: 'Send test notification' }).click();
+	await expect(dialog.getByRole('status')).toContainText(
+		'Test notification sent'
+	);
+	const count = registrations.length;
+	await page.evaluate(() => {
+		const original = Storage.prototype.setItem;
+		Storage.prototype.setItem = function (key, value) {
+			if (key === 'zkoyomi.general')
+				throw new Error('Preference storage denied');
+			original.call(this, key, value);
+		};
+	});
+	await checkbox.click();
+	await expect(dialog.getByRole('alert')).toContainText(
+		'Preference storage denied'
+	);
+	await expect(checkbox).not.toBeChecked();
+	expect(registrations).toHaveLength(count);
+});
 
 test('enables, refreshes, and disables reminder notifications on this device', async ({
 	page

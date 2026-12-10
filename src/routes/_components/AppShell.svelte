@@ -168,6 +168,7 @@
 	let reminderNotificationsPending = $state(false);
 	let reminderNotificationsError = $state<string | null>(null);
 	let reminderNotificationsNotice = $state<string | null>(null);
+	let reminderCalendarSyncFailed = $state(false);
 	let settingsOpen = $state(false);
 	let sidebarOpen = $state(true);
 	let narrowScreen = $state(false);
@@ -750,7 +751,8 @@
 	function deviceRegistration() {
 		return {
 			timeZone: displayZone,
-			allDayReminderTime: preferences.allDayReminderTime ?? '08:00'
+			allDayReminderTime: preferences.allDayReminderTime ?? '08:00',
+			mutedCalendarIds: preferences.mutedCalendarIds ?? []
 		};
 	}
 
@@ -765,6 +767,7 @@
 				: await disableReminderNotifications();
 			if (enable && reminderNotifications === 'enabled' && badgePermission)
 				badgePermission = Notification.permission;
+			reminderCalendarSyncFailed = false;
 		} catch (error) {
 			reminderNotificationsError =
 				error instanceof Error
@@ -773,6 +776,30 @@
 			reminderNotifications = await notificationStatus().catch(
 				() => reminderNotifications
 			);
+		} finally {
+			reminderNotificationsPending = false;
+		}
+	}
+
+	async function changeReminderCalendars(
+		mutedCalendarIds: string[]
+	): Promise<void> {
+		if (reminderNotificationsPending) return;
+		if (!changePreferences({ ...preferences, mutedCalendarIds })) return;
+		reminderNotificationsError = null;
+		reminderNotificationsNotice = null;
+		reminderCalendarSyncFailed = false;
+		if (reminderNotifications !== 'enabled') return;
+		reminderNotificationsPending = true;
+		try {
+			const refreshed = await refreshReminderRegistration(deviceRegistration());
+			if (!refreshed)
+				throw new Error('Enable reminder notifications on this device first');
+		} catch (error) {
+			reminderCalendarSyncFailed = true;
+			reminderNotificationsError =
+				'Calendar choices are saved in this browser but could not be applied on the server. ' +
+				(error instanceof Error ? error.message : 'Could not update reminders');
 		} finally {
 			reminderNotificationsPending = false;
 		}
@@ -4072,8 +4099,10 @@
 			{reminderNotificationsPending}
 			{reminderNotificationsError}
 			{reminderNotificationsNotice}
+			{reminderCalendarSyncFailed}
 			onToggleReminderNotifications={toggleReminderNotifications}
 			onSendTestNotification={sendTestNotification}
+			onReminderCalendarsChange={changeReminderCalendars}
 			{timeAxisPreferences}
 			{shortcutPreferences}
 			{displayZone}

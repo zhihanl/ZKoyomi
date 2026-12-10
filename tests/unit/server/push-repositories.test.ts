@@ -34,6 +34,38 @@ const input = {
 };
 
 describe('push subscription repository', () => {
+	it('persists device exclusions independently and defaults legacy records to none', async () => {
+		const file = join(directory, 'subscriptions.json');
+		const stamp = '2026-12-08T12:00:00.000Z';
+		await fs.writeFile(
+			file,
+			JSON.stringify({
+				version: 1,
+				subscriptions: [{ ...input, createdAt: stamp, lastSeenAt: stamp }]
+			})
+		);
+		const repository = createPushSubscriptionRepository(file);
+		expect((await repository.list())[0].mutedCalendarIds).toEqual([]);
+		await repository.upsert(
+			validateSubscriptionInput({
+				...input,
+				mutedCalendarIds: ['work', 'work', 'temporarily-unavailable']
+			})
+		);
+		await repository.upsert({
+			...input,
+			endpoint: 'https://push.example.test/send/other'
+		});
+		const records = await createPushSubscriptionRepository(file).list();
+		expect(records[0].mutedCalendarIds).toEqual([
+			'work',
+			'temporarily-unavailable'
+		]);
+		expect(records[1].mutedCalendarIds).toEqual([]);
+		await repository.upsert({ ...input, mutedCalendarIds: [] });
+		expect((await repository.list())[1].mutedCalendarIds).toEqual([]);
+	});
+
 	it('upserts by endpoint, survives a new instance, and removes registrations', async () => {
 		const file = join(directory, 'subscriptions.json');
 		let clock = new Date('2026-12-08T12:00:00Z');
@@ -75,6 +107,11 @@ describe('push subscription repository', () => {
 
 	it('rejects malformed registrations', () => {
 		expect(() => validateSubscriptionInput(input)).not.toThrow();
+		for (const mutedCalendarIds of [null, 'work', [1], [''], ['  ']]) {
+			expect(() =>
+				validateSubscriptionInput({ ...input, mutedCalendarIds })
+			).toThrow(/invalid/);
+		}
 		expect(() =>
 			validateSubscriptionInput({
 				...input,

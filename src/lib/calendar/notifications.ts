@@ -7,6 +7,14 @@ export type NotificationStatus =
 export interface DeviceRegistration {
 	timeZone: string;
 	allDayReminderTime: string;
+	mutedCalendarIds?: string[];
+}
+
+export function isMutedCalendarIds(value: unknown): value is string[] {
+	return (
+		Array.isArray(value) &&
+		value.every((id) => typeof id === 'string' && id.trim().length > 0)
+	);
 }
 
 type FetchLike = typeof fetch;
@@ -49,8 +57,15 @@ async function readError(
 	fallback: string
 ): Promise<string> {
 	try {
-		const body = (await response.json()) as { message?: unknown };
-		return typeof body.message === 'string' ? body.message : fallback;
+		const body = (await response.json()) as {
+			message?: unknown;
+			error?: unknown;
+		};
+		return typeof body.message === 'string'
+			? body.message
+			: typeof body.error === 'string'
+				? body.error
+				: fallback;
 	} catch {
 		return fallback;
 	}
@@ -84,7 +99,8 @@ async function registerOnServer(
 			endpoint: json.endpoint,
 			keys: json.keys,
 			timeZone: device.timeZone,
-			allDayReminderTime: device.allDayReminderTime
+			allDayReminderTime: device.allDayReminderTime,
+			mutedCalendarIds: device.mutedCalendarIds ?? []
 		})
 	});
 	if (!response.ok)
@@ -150,7 +166,7 @@ export async function disableReminderNotifications(
 	return 'disabled';
 }
 
-/** Re-sends the device's zone and all-day time when already registered. */
+/** Re-sends device reminder preferences when already registered. */
 export async function refreshReminderRegistration(
 	device: DeviceRegistration,
 	fetcher: FetchLike = fetch

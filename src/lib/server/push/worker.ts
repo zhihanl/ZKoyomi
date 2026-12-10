@@ -213,7 +213,8 @@ export function createReminderWorker(deps: ReminderWorkerDependencies) {
 		const expired = new Set<string>();
 		for (const device of devices) {
 			for (const item of items) {
-				if (!isOpen(item)) continue;
+				if (!isOpen(item) || device.mutedCalendarIds?.includes(item.calendarId))
+					continue;
 				for (const reminder of item.reminders ?? []) {
 					if (reminder.method !== 'popup') continue;
 					const trigger = reminderTrigger(item, reminder.minutes, device);

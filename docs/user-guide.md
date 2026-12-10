@@ -501,8 +501,17 @@ the entry's date. **Send test notification** pushes a sample reminder to this
 device only, so you can confirm delivery. **Disable reminder notifications**
 unregisters the device.
 
-ZKoyomi has no accounts, so every registered device receives every reminder
-from enabled calendars; opt in only on the devices that should be notified.
+Under **Reminder notifications > Choose calendars**, check the calendars whose
+push reminders this device should receive. All calendars are checked by default,
+including newly added calendars. Uncheck a calendar to mute it on this device
+only; its entries stay visible and its saved reminders and other devices are
+unchanged. Choices survive reloads and disabling/re-enabling notifications, and
+apply while the app is closed. Rechecking resumes future reminders without
+replaying reminders already skipped. Test notifications are not muted.
+If server synchronization fails, the saved choices remain in this browser and
+an error offers **Retry calendar notification settings**.
+
+ZKoyomi has no accounts; opt in only on devices that should be notified.
 Reminders are computed from the latest provider data on the server, so
 moving, changing, or deleting an entry updates its notification within a few
 minutes. Each reminder is delivered at most once per device, and reminders

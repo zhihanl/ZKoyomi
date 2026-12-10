@@ -77,11 +77,38 @@ describe('notification API', () => {
 		});
 		const response = await POST(request('POST', registration));
 		expect(response.status).toBe(201);
-		expect(mocks.upsert).toHaveBeenCalledWith(registration);
+		expect(mocks.upsert).toHaveBeenCalledWith({
+			...registration,
+			mutedCalendarIds: []
+		});
 		expect(mocks.rescan).toHaveBeenCalled();
 		const body = await response.json();
 		expect(body).toMatchObject({ endpoint: registration.endpoint });
 		expect(body).not.toHaveProperty('keys');
+	});
+
+	it('updates and returns muted calendars without exposing keys', async () => {
+		const input = { ...registration, mutedCalendarIds: ['work', 'work'] };
+		mocks.upsert.mockImplementation(async (value) => ({
+			...value,
+			createdAt: '2026-12-08T12:00:00.000Z',
+			lastSeenAt: '2026-12-08T12:00:00.000Z'
+		}));
+		const response = await POST(request('POST', input));
+		expect(response.status).toBe(201);
+		expect(mocks.upsert).toHaveBeenCalledWith({
+			...registration,
+			mutedCalendarIds: ['work']
+		});
+		const body = await response.json();
+		expect(body.mutedCalendarIds).toEqual(['work']);
+		expect(body).not.toHaveProperty('keys');
+		for (const mutedCalendarIds of [null, [''], [false]]) {
+			expect(
+				(await POST(request('POST', { ...registration, mutedCalendarIds })))
+					.status
+			).toBe(400);
+		}
 	});
 
 	it('rejects malformed and cross-origin registrations', async () => {
