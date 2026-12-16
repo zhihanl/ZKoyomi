@@ -59,7 +59,11 @@
 			date: PlainDate
 		) => { top: number; height: number } | null;
 		pointerPreviewItem: () => CalendarItem | null;
-		pointerPreviewTimes: () => { start: string; range: string } | null;
+		pointerPreviewTimes: () => {
+			start: string;
+			end: string;
+			range: string;
+		} | null;
 		calendarColor: (calendarId: string) => string;
 		taskCheck: Snippet<[CalendarItem]>;
 		ghostCheck: Snippet<[CalendarItem | null]>;
