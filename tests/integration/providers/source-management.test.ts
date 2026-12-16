@@ -9,7 +9,7 @@ import {
 	getItems,
 	getSourceCalendars
 } from '#lib/server/calendar-service.js';
-import { listCaldavCalendars } from '#lib/server/providers/caldav.js';
+import { listCaldavCalendars } from '#lib/server/providers/caldav/index.js';
 import { publishSources } from '#lib/server/sources.js';
 
 describe.skipIf(!process.env.CALDAV_URL)('live source reconciliation', () => {

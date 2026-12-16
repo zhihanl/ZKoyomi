@@ -15,7 +15,7 @@ import {
 	listCaldavCalendars,
 	patchCaldavItem,
 	searchCaldavItems
-} from './providers/caldav.js';
+} from './providers/caldav/index.js';
 import { HttpError } from './errors.js';
 import {
 	createGoogleItem,

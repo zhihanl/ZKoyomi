@@ -14,7 +14,7 @@ import {
 	patchCaldavItem,
 	searchCaldavItems,
 	testCaldavConnection
-} from '#lib/server/providers/caldav.js';
+} from '#lib/server/providers/caldav/index.js';
 import type { Calendar, CalendarItem } from '#lib/calendar/types.js';
 import type { ServerSource } from '#lib/server/sources.js';
 import { patchCalendarObject } from '#lib/server/ical/write.js';

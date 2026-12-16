@@ -9,7 +9,7 @@ import {
 	listCaldavCalendars,
 	testCaldavConnection,
 	patchCaldavItem
-} from '#lib/server/providers/caldav.js';
+} from '#lib/server/providers/caldav/index.js';
 import type { ServerSource } from '#lib/server/sources.js';
 import { encodeItemId } from '#lib/calendar/identity.js';
 

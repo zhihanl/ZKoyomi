@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { calendarId as validCalendarId } from '../../calendar/presentation.js';
 import type { Calendar } from '../../calendar/types.js';
 import { HttpError } from '../errors.js';
-import { listCaldavCalendars } from '../providers/caldav.js';
+import { listCaldavCalendars } from '../providers/caldav/index.js';
 import {
 	googleSyncCalendarIdentity,
 	listGoogleCalendars

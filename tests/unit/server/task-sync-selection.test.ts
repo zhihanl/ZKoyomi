@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	googleSyncCalendarIdentity: vi.fn()
 }));
 vi.mock('#lib/server/sources.js', () => mocks);
-vi.mock('#lib/server/providers/caldav.js', () => mocks);
+vi.mock('#lib/server/providers/caldav/index.js', () => mocks);
 vi.mock('#lib/server/providers/google.js', () => mocks);
 
 const taskSource: ServerSource = {

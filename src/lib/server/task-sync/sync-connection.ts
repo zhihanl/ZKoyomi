@@ -3,7 +3,7 @@ import type { calendar_v3 } from 'googleapis';
 import { providerCache } from '../cache.js';
 import { HttpError } from '../errors.js';
 import { createLogger, describeError } from '../log.js';
-import { fetchCaldavSyncSnapshot } from '../providers/caldav.js';
+import { fetchCaldavSyncSnapshot } from '../providers/caldav/index.js';
 import {
 	GOOGLE_SYNC_MARKERS,
 	listGoogleSyncEvents,

@@ -39,7 +39,7 @@ vi.mock('#lib/server/sources.js', () => ({
 vi.mock('#lib/server/cache.js', () => ({
 	providerCache: { invalidate: mocks.invalidate }
 }));
-vi.mock('#lib/server/providers/caldav.js', () => ({
+vi.mock('#lib/server/providers/caldav/index.js', () => ({
 	fetchCaldavSyncSnapshot: mocks.fetchCaldavSyncSnapshot
 }));
 vi.mock('#lib/server/providers/google.js', () => ({

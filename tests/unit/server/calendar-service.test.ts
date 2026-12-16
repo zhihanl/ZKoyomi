@@ -17,7 +17,7 @@ import {
 	patchItem,
 	searchItems
 } from '#lib/server/calendar-service.js';
-import { invalidateCaldav } from '#lib/server/providers/caldav.js';
+import { invalidateCaldav } from '#lib/server/providers/caldav/index.js';
 import {
 	resetGoogleForTests,
 	setGoogleClientFactoryForTests

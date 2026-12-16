@@ -8,7 +8,7 @@ import {
 	mergeSourceDraft,
 	parseSourceDraft
 } from '#lib/server/source-repository.js';
-import { testCaldavConnection } from '#lib/server/providers/caldav.js';
+import { testCaldavConnection } from '#lib/server/providers/caldav/index.js';
 import { HttpError, errorResponse } from '#lib/server/errors.js';
 
 export const POST: RequestHandler = async ({ request }) => {
