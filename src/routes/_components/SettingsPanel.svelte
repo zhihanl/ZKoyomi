@@ -15,7 +15,6 @@
 		reminderPresetLabel,
 		reminderPresets
 	} from '#lib/calendar/reminders.js';
-	import type { NotificationStatus } from '#lib/calendar/notifications.js';
 	import { supportedTimeZones } from '#lib/calendar/time-zones.js';
 	import type { TimeAxisPreferences } from '#lib/calendar/time-axis-preferences.js';
 	import type {
@@ -28,22 +27,12 @@
 	import TimeZoneSettings from './TimeZoneSettings.svelte';
 	import ShortcutSettings from './ShortcutSettings.svelte';
 	import type { ShortcutPreferences } from '#lib/calendar/shortcuts.js';
+	import type { createReminderSettings } from '#lib/calendar/reminder-settings.svelte.js';
 
 	let {
 		preferences,
 		preferenceError,
-		badgePermission,
-		badgePermissionPending,
-		badgePermissionError,
-		onEnableBadge,
-		reminderNotifications,
-		reminderNotificationsPending,
-		reminderNotificationsError,
-		reminderNotificationsNotice,
-		reminderCalendarSyncFailed,
-		onToggleReminderNotifications,
-		onSendTestNotification,
-		onReminderCalendarsChange,
+		reminders,
 		timeAxisPreferences,
 		shortcutPreferences,
 		displayZone,
@@ -60,18 +49,8 @@
 	}: {
 		preferences: GeneralPreferences;
 		preferenceError: string | null;
-		badgePermission: typeof Notification.permission | null;
-		badgePermissionPending: boolean;
-		badgePermissionError: string | null;
-		onEnableBadge: () => Promise<void>;
-		reminderNotifications: NotificationStatus;
-		reminderNotificationsPending: boolean;
-		reminderNotificationsError: string | null;
-		reminderNotificationsNotice: string | null;
-		reminderCalendarSyncFailed: boolean;
-		onToggleReminderNotifications: (enable: boolean) => Promise<void>;
-		onSendTestNotification: () => Promise<void>;
-		onReminderCalendarsChange: (mutedCalendarIds: string[]) => Promise<void>;
+		/** Reminder and badge state owned by the shell. */
+		reminders: ReturnType<typeof createReminderSettings>;
 		timeAxisPreferences: TimeAxisPreferences;
 		shortcutPreferences: ShortcutPreferences;
 		displayZone: string;
@@ -393,14 +372,14 @@
 						</select>
 					</label>
 				{/if}
-				{#if badgePermission !== null}
+				{#if reminders.badgePermission !== null}
 					<h3>Home Screen badge</h3>
-					{#if badgePermission === 'granted'}
+					{#if reminders.badgePermission === 'granted'}
 						<p>
 							Shows the overdue task count. Manage badge visibility in your
 							device settings.
 						</p>
-					{:else if badgePermission === 'denied'}
+					{:else if reminders.badgePermission === 'denied'}
 						<p>
 							Allow notifications and badges for ZKoyomi in your device settings
 							to show the overdue task count.
@@ -413,14 +392,14 @@
 						</p>
 						<button
 							type="button"
-							disabled={badgePermissionPending}
-							onclick={onEnableBadge}
+							disabled={reminders.badgePermissionPending}
+							onclick={reminders.enableHomeScreenBadge}
 						>
 							Enable Home Screen badge
 						</button>
 					{/if}
-					{#if badgePermissionError}<p role="alert">
-							{badgePermissionError}
+					{#if reminders.badgePermissionError}<p role="alert">
+							{reminders.badgePermissionError}
 						</p>{/if}
 				{/if}
 				<h3>Debugging</h3>
@@ -499,7 +478,7 @@
 					</select>
 				</label>
 				<h3>Reminder notifications</h3>
-				{#if reminderNotifications === 'enabled'}
+				{#if reminders.reminderNotifications === 'enabled'}
 					<p>
 						This device receives reminder notifications, including when ZKoyomi
 						is closed, from the calendars selected below.
@@ -507,33 +486,33 @@
 					<div class="button-row">
 						<button
 							type="button"
-							disabled={reminderNotificationsPending}
-							onclick={onSendTestNotification}
+							disabled={reminders.reminderNotificationsPending}
+							onclick={reminders.sendTestNotification}
 						>
 							Send test notification
 						</button>
 						<button
 							type="button"
-							disabled={reminderNotificationsPending}
-							onclick={() => onToggleReminderNotifications(false)}
+							disabled={reminders.reminderNotificationsPending}
+							onclick={() => reminders.toggleReminderNotifications(false)}
 						>
 							Disable reminder notifications
 						</button>
 					</div>
-					{#if reminderNotificationsNotice}<p role="status">
-							{reminderNotificationsNotice}
+					{#if reminders.reminderNotificationsNotice}<p role="status">
+							{reminders.reminderNotificationsNotice}
 						</p>{/if}
-				{:else if reminderNotifications === 'blocked'}
+				{:else if reminders.reminderNotifications === 'blocked'}
 					<p>
 						Notifications are blocked for ZKoyomi. Allow them in your browser or
 						device settings, then enable reminders here.
 					</p>
-				{:else if reminderNotifications === 'install-required'}
+				{:else if reminders.reminderNotifications === 'install-required'}
 					<p>
 						Add ZKoyomi to your Home Screen and open it from there to receive
 						reminder notifications on this device.
 					</p>
-				{:else if reminderNotifications === 'unsupported'}
+				{:else if reminders.reminderNotifications === 'unsupported'}
 					<p>This browser cannot receive push notifications.</p>
 				{:else}
 					<p>
@@ -542,8 +521,8 @@
 					</p>
 					<button
 						type="button"
-						disabled={reminderNotificationsPending}
-						onclick={() => onToggleReminderNotifications(true)}
+						disabled={reminders.reminderNotificationsPending}
+						onclick={() => reminders.toggleReminderNotifications(true)}
 					>
 						Enable reminder notifications
 					</button>
@@ -560,11 +539,11 @@
 								<input
 									type="checkbox"
 									checked={!preferences.mutedCalendarIds?.includes(calendar.id)}
-									disabled={reminderNotificationsPending}
+									disabled={reminders.reminderNotificationsPending}
 									onchange={async (event) => {
 										const input = event.currentTarget;
 										const muted = preferences.mutedCalendarIds ?? [];
-										await onReminderCalendarsChange(
+										await reminders.changeReminderCalendars(
 											input.checked
 												? muted.filter((id) => id !== calendar.id)
 												: [...muted, calendar.id]
@@ -581,15 +560,17 @@
 						{/each}
 					</div>
 				</details>
-				{#if reminderNotificationsError}<p role="alert">
-						{reminderNotificationsError}
+				{#if reminders.reminderNotificationsError}<p role="alert">
+						{reminders.reminderNotificationsError}
 					</p>{/if}
-				{#if reminderCalendarSyncFailed}
+				{#if reminders.reminderCalendarSyncFailed}
 					<button
 						type="button"
-						disabled={reminderNotificationsPending}
+						disabled={reminders.reminderNotificationsPending}
 						onclick={() =>
-							onReminderCalendarsChange(preferences.mutedCalendarIds ?? [])}
+							reminders.changeReminderCalendars(
+								preferences.mutedCalendarIds ?? []
+							)}
 					>
 						Retry calendar notification settings
 					</button>

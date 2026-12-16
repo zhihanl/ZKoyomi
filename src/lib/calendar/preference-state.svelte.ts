@@ -43,6 +43,22 @@ export function createPreferenceState(host: PreferenceHost) {
 	});
 	let preferenceError = $state<string | null>(null);
 
+	/** The zone the grid is drawn in: the browser's when preferences say "auto". */
+	const displayZone = $derived(
+		preferences.timeZone === 'auto'
+			? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+			: preferences.timeZone
+	);
+	/** Extra time-axis zones, never duplicating the display zone. */
+	const secondaryAxisZones = $derived(
+		timeAxisPreferences.timeZones.filter((zone) => zone !== displayZone)
+	);
+	/** Zones with an axis column, display zone last. */
+	const axisZoneIds = $derived([
+		...(timeAxisPreferences.collapsed ? [] : secondaryAxisZones),
+		displayZone
+	]);
+
 	/** Reads every stored preference set once the browser is available. */
 	function restore(): void {
 		try {
@@ -143,6 +159,15 @@ export function createPreferenceState(host: PreferenceHost) {
 		},
 		get preferenceError() {
 			return preferenceError;
+		},
+		get displayZone() {
+			return displayZone;
+		},
+		get secondaryAxisZones() {
+			return secondaryAxisZones;
+		},
+		get axisZoneIds() {
+			return axisZoneIds;
 		},
 		restore,
 		changePreferences,

@@ -5,32 +5,22 @@
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
 	import { presentCalendars } from '#lib/calendar/presentation.js';
-	import {
-		allDayPreviewGeometry as previewAllDayGeometry,
-		nextFreeSlot as freeSlotOn,
-		pointerPreviewTimes as previewTimes,
-		timedPreviewForDay as timedPreviewFor
-	} from '#lib/calendar/grid/previews.js';
+	import { nextFreeSlot as freeSlotOn } from '#lib/calendar/grid/previews.js';
 	import { createItemActions } from '#lib/calendar/item-actions.svelte.js';
 	import { createSearchNavigation } from '#lib/calendar/search-navigation.svelte.js';
 	import { createAddSheet } from '#lib/calendar/add-sheet.svelte.js';
+	import { createTaskShell } from '#lib/calendar/task-shell.svelte.js';
 	import {
 		applyStartupLocation,
 		watchLayout
 	} from '#lib/calendar/shell-lifecycle.js';
 	import {
-		formatDayLabel,
-		formatDayNumber,
 		formatRangeTitle,
-		multiDayBarLabel,
-		timedItemLabel,
 		zonedStartOfDay
 	} from '#lib/calendar/grid/labels.js';
 	import { createCalendarState } from '#lib/calendar/calendar-state.svelte.js';
 	import CalendarToolbar from './CalendarToolbar.svelte';
-	import TimeGrid from './TimeGrid.svelte';
-	import AllDayRow from './AllDayRow.svelte';
-	import DayHeadings from './DayHeadings.svelte';
+	import CalendarPanel from './CalendarPanel.svelte';
 	import EntryEditor from './EntryEditor.svelte';
 	import SearchDialog from './SearchDialog.svelte';
 	import MobileDock from './MobileDock.svelte';
@@ -41,8 +31,6 @@
 	import { createPreferenceState } from '#lib/calendar/preference-state.svelte.js';
 	import {
 		defaultPreferences,
-		defaultReminders,
-		resolveDefaultTaskCalendar,
 		resolveTheme
 	} from '#lib/calendar/preferences.js';
 	import { resolveBindings } from '#lib/calendar/shortcuts.js';
@@ -52,17 +40,9 @@
 		getPrefetchRange
 	} from '#lib/calendar/client-store.js';
 	import { createClock } from '#lib/calendar/tasks/clock.js';
-	import { taskCounts } from '#lib/calendar/tasks/derive.js';
 	import { createTaskStore } from '#lib/calendar/tasks/store.js';
-	import {
-		setTaskContext,
-		type TaskContext
-	} from '#lib/calendar/tasks/context.js';
-	import {
-		allDaySpan,
-		layoutAllDayItems,
-		layoutTimedItems
-	} from '#lib/calendar/grid/index.js';
+	import { setTaskContext } from '#lib/calendar/tasks/context.js';
+	import { allDaySpan } from '#lib/calendar/grid/index.js';
 	import { createGridGestures } from '#lib/calendar/interaction/grid-gestures.svelte.js';
 	import { createEditorState } from '#lib/calendar/editor-state.svelte.js';
 	import {
@@ -123,18 +103,9 @@
 	});
 	const badgePermission = $derived(reminders.badgePermission);
 	const shortcutBindings = $derived(resolveBindings(shortcutPreferences));
-	const displayZone = $derived(
-		preferences.timeZone === 'auto'
-			? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-			: preferences.timeZone
-	);
-	const secondaryAxisZones = $derived(
-		timeAxisPreferences.timeZones.filter((zone) => zone !== displayZone)
-	);
-	const visibleAxisZones = $derived(
-		timeAxisPreferences.collapsed ? [] : secondaryAxisZones
-	);
-	const axisZoneIds = $derived([...visibleAxisZones, displayZone]);
+	const displayZone = $derived(prefs.displayZone);
+	const secondaryAxisZones = $derived(prefs.secondaryAxisZones);
+	const axisZoneIds = $derived(prefs.axisZoneIds);
 	const snapMinutes = $derived(preferences.snapMinutes);
 	let settingsOpen = $state(false);
 	let sidebarOpen = $state(true);
@@ -222,7 +193,7 @@
 	});
 	let scrollElement = $state<HTMLDivElement>();
 	let gridRoot = $state<HTMLDivElement>();
-	let calendarPanel: HTMLElement;
+	let calendarPanel = $state<HTMLElement>();
 	let toolbarHeight = $state(64);
 	let initialScrollApplied = false;
 
@@ -379,7 +350,7 @@
 			return gridRoot!;
 		},
 		get calendarPanel() {
-			return calendarPanel;
+			return calendarPanel!;
 		},
 		get snapMinutes() {
 			return snapMinutes;
@@ -410,105 +381,53 @@
 		notify: (message) => (itemState.notice = message)
 	});
 
-	const taskClock = $derived({ now: clockNow, zone: displayZone });
-	const taskCalendars = $derived(
-		calendars.filter((calendar) => calendar.supports.tasks)
-	);
-	const defaultTaskCalendar = $derived(
-		resolveDefaultTaskCalendar(calendars, preferences.defaultTaskCalendarId)
-	);
-	const sidebarTaskCounts = $derived(
-		taskState.loaded ? taskCounts(taskState.tasks, taskClock) : null
-	);
-	const overdueTaskCount = $derived(sidebarTaskCounts?.overdue);
-	const currentTaskView = $derived(
-		page.route.id === '/tasks/[view=taskView]'
-			? (page.params.view ?? null)
-			: page.route.id === '/tasks/calendar/[id]'
-				? `calendar:${page.params.id}`
-				: null
-	);
-	const taskTitle = $derived.by(() => {
-		if (!tasksMode) return null;
-		if (page.route.id === '/tasks/[view=taskView]') {
-			const view = page.params.view;
-			return view === 'inbox'
-				? 'Inbox'
-				: view === 'tomorrow'
-					? 'Tomorrow'
-					: 'Today';
-		}
-		if (page.route.id === '/tasks/calendar/[id]') {
-			const calendar = taskCalendars.find(
-				(candidate) => candidate.id === page.params.id
-			);
-			return calendar?.name ?? (calendarsLoaded ? 'Task list not found' : '');
-		}
-		return 'Tasks';
-	});
-
-	const taskContext: TaskContext = {
-		get tasks() {
-			return taskState.tasks;
+	const taskShell = createTaskShell({
+		get clockNow() {
+			return clockNow;
 		},
-		get loading() {
-			return taskState.loading;
-		},
-		get loaded() {
-			return taskState.loaded;
-		},
-		get error() {
-			return taskState.error;
-		},
-		get calendarsLoaded() {
-			return calendarsLoaded;
+		get displayZone() {
+			return displayZone;
 		},
 		get calendars() {
-			return taskCalendars;
+			return calendars;
+		},
+		get preferences() {
+			return preferences;
+		},
+		taskState,
+		get calendarsLoaded() {
+			return calendarsLoaded;
 		},
 		get sources() {
 			return sources;
 		},
-		get clock() {
-			return taskClock;
+		get tasksMode() {
+			return tasksMode;
 		},
-		timeFormat: taskTimeFormat,
-		get defaultCalendar() {
-			return defaultTaskCalendar;
+		get routeId() {
+			return page.route.id;
 		},
+		get params() {
+			return page.params;
+		},
+		taskTimeFormat,
 		get editingItemId() {
 			return editor.editorOpen ? (editor.selectedItem?.id ?? null) : null;
 		},
 		get historyVersion() {
 			return historyVersion;
 		},
-		quickEntry: {
-			get calendars() {
-				return calendars;
-			},
-			get timeZone() {
-				return displayZone;
-			},
-			get now() {
-				return clockNow.toZonedDateTimeISO(displayZone);
-			},
-			get snapMinutes() {
-				return preferences.snapMinutes;
-			},
-			get allDayReminderTime() {
-				return preferences.allDayReminderTime ?? '08:00';
-			},
-			defaultReminders: (kind, calendar, dated) =>
-				defaultReminders(preferences, kind, calendar, dated)
-		},
-		reload: () => taskStore.load(),
+		taskStore,
 		openTask: (item, anchor) => editor.openTask(item, anchor),
 		toggleCompletion: (item) => toggleTaskCompletion(item),
-		quickAdd,
-		loadCompleted: (calendarId, cursor) =>
-			taskStore.loadCompleted(calendarId, cursor)
-	};
-	setTaskContext(taskContext);
+		quickAdd: (request) => quickAdd(request)
+	});
+	setTaskContext(taskShell.context);
+	const defaultTaskCalendar = $derived(taskShell.defaultTaskCalendar);
+	const sidebarTaskCounts = $derived(taskShell.sidebarTaskCounts);
+	const overdueTaskCount = $derived(taskShell.overdueTaskCount);
+	const currentTaskView = $derived(taskShell.currentTaskView);
+	const taskTitle = $derived(taskShell.taskTitle);
 
 	const visibleRange = $derived.by(() => {
 		const focus = zonedStartOfDay(focusDate, displayZone);
@@ -542,28 +461,6 @@
 	const visibleItems = $derived(
 		itemState.items.filter((item) => visibleCalendars.has(item.calendarId))
 	);
-	const timedLayout = $derived(
-		layoutTimedItems(
-			visibleItems.filter((item) => !item.allDay),
-			dayDates,
-			displayZone,
-			1
-		)
-	);
-	const allDayLayout = $derived(
-		layoutAllDayItems(
-			visibleItems,
-			visibleRange.start.toPlainDate(),
-			visibleRange.end.toPlainDate(),
-			3,
-			displayZone
-		)
-	);
-	const visibleAllDayBars = $derived(
-		allDayLayout.items.filter((item) => !item.hidden)
-	);
-	const previewBar = $derived(allDayPreviewGeometry());
-	const editorPreviewBar = $derived(editor.draftAllDayGeometry());
 
 	function loadVisibleItems(replace = false): Promise<void> {
 		return itemStore.load(
@@ -605,12 +502,6 @@
 		initialScrollApplied = false;
 	}
 
-	function timedBlocksForDay(dayIndex: number) {
-		return timedLayout
-			.filter((item) => item.dayIndex === dayIndex)
-			.map((layout) => ({ ...layout, item: itemById(layout.itemId) }));
-	}
-
 	function itemById(itemId: string): CalendarItem {
 		const item = itemState.items.find((candidate) => candidate.id === itemId);
 		if (!item)
@@ -621,44 +512,6 @@
 	/** True for all-day items and timed items long enough to live in the all-day row. */
 	function inAllDayRow(item: Pick<CalendarItem, 'allDay' | 'start' | 'end'>) {
 		return allDaySpan(item, displayZone) !== null;
-	}
-
-	function hiddenAllDayItemsForDay(dayIndex: number): CalendarItem[] {
-		return allDayLayout.items
-			.filter(
-				(item) =>
-					item.hidden &&
-					item.startDayIndex <= dayIndex &&
-					dayIndex < item.endDayIndex
-			)
-			.map((item) => itemById(item.itemId));
-	}
-
-	const timedPreviewForDay = (date: PlainDate) =>
-		timedPreviewFor(gestures.pointerPreview, date, displayZone, snapMinutes);
-	/** The existing item behind a pointer preview, if the drag moves one. */
-	function pointerPreviewItem(): CalendarItem | null {
-		const itemId = gestures.pointerPreview?.itemId;
-		return itemId
-			? (itemState.items.find((item) => item.id === itemId) ?? null)
-			: null;
-	}
-	const pointerPreviewTimes = () =>
-		previewTimes(gestures.pointerPreview, displayZone, preferences.timeFormat);
-	function allDayPreviewGeometry() {
-		return previewAllDayGeometry(
-			gestures.pointerPreview,
-			displayZone,
-			visibleRange.start.toPlainDate(),
-			dayDates.length
-		);
-	}
-
-	function calendarColor(calendarId: string): string {
-		return (
-			calendars.find((calendar) => calendar.id === calendarId)?.color ??
-			'var(--accent)'
-		);
 	}
 
 	function scrollToInitialPosition(): void {
@@ -960,90 +813,44 @@
 			{/if}
 			{@render children?.()}
 		{/if}
-		<section
-			class="calendar-panel"
-			aria-label="Calendar"
-			style:--axis-zone-count={axisZoneIds.length}
+		<CalendarPanel
+			bind:calendarPanel
+			bind:scrollElement
+			bind:gridRoot
 			hidden={!showGrid}
-			bind:this={calendarPanel}
-			onpointerdown={gestures.handlePointerDown}
-			onpointermove={gestures.handlePointerMove}
-			onpointerup={gestures.handlePointerUp}
-			onpointercancel={gestures.handlePointerCancel}
-			onlostpointercapture={gestures.handlePointerCancel}
+			items={visibleItems}
+			loading={itemState.loading}
+			error={itemState.error}
+			notice={itemState.notice}
+			{preferenceError}
+			{calendars}
+			{dayDates}
+			rangeStart={visibleRange.start.toPlainDate()}
+			rangeEnd={visibleRange.end.toPlainDate()}
+			{axisZoneIds}
+			{displayZone}
+			{focusDate}
+			timeFormat={preferences.timeFormat}
+			{snapMinutes}
+			{today}
+			{currentMinute}
+			{editor}
+			{gestures}
+			{taskCheck}
+			{ghostCheck}
 		>
-			{#if preferenceError}<div class="notice" role="alert">
-					{preferenceError}
-				</div>{/if}
-			{#if itemState.error || itemState.notice}
-				<div class="notice" role="status">
-					{itemState.notice ?? itemState.error}
-				</div>
-			{/if}
-			{#if itemState.loading && itemState.items.length === 0}
-				<div class="loading" role="status">Loading calendars…</div>
-			{/if}
-			<DayHeadings
-				{dayDates}
-				{today}
-				formatDayLabel={(date) => formatDayLabel(date, displayZone)}
-				formatDayNumber={(date) => formatDayNumber(date, displayZone)}
-			>
-				{#snippet axisHeader()}
-					<TimeAxisHeader
-						timeZones={secondaryAxisZones}
-						{displayZone}
-						collapsed={timeAxisPreferences.collapsed}
-						referenceTime={axisReferenceTime}
-						onTimeZonesChange={(timeZones) =>
-							changeTimeAxisPreferences({ ...timeAxisPreferences, timeZones })}
-						onToggleCollapsed={toggleTimeAxis}
-					/>
-				{/snippet}
-			</DayHeadings>
-
-			<AllDayRow
-				{dayDates}
-				{allDayLayout}
-				{visibleAllDayBars}
-				{previewBar}
-				{editorPreviewBar}
-				{editor}
-				{gestures}
-				{calendarColor}
-				multiDayBarLabel={(item) =>
-					multiDayBarLabel(item, displayZone, preferences.timeFormat)}
-				{hiddenAllDayItemsForDay}
-				{pointerPreviewItem}
-				{pointerPreviewTimes}
-				{itemById}
-				{taskCheck}
-				{ghostCheck}
-			/>
-
-			<TimeGrid
-				bind:scrollElement
-				bind:gridRoot
-				{dayDates}
-				{axisZoneIds}
-				{displayZone}
-				{focusDate}
-				timeFormat={preferences.timeFormat}
-				{today}
-				{currentMinute}
-				{editor}
-				{gestures}
-				{timedBlocksForDay}
-				timedItemLabel={(item) =>
-					timedItemLabel(item, displayZone, preferences.timeFormat)}
-				{timedPreviewForDay}
-				{pointerPreviewItem}
-				{pointerPreviewTimes}
-				{calendarColor}
-				{taskCheck}
-				{ghostCheck}
-			/>
-		</section>
+			{#snippet axisHeader()}
+				<TimeAxisHeader
+					timeZones={secondaryAxisZones}
+					{displayZone}
+					collapsed={timeAxisPreferences.collapsed}
+					referenceTime={axisReferenceTime}
+					onTimeZonesChange={(timeZones) =>
+						changeTimeAxisPreferences({ ...timeAxisPreferences, timeZones })}
+					onToggleCollapsed={toggleTimeAxis}
+				/>
+			{/snippet}
+		</CalendarPanel>
 	</div>
 
 	{#if narrowScreen && mounted}
@@ -1063,7 +870,7 @@
 
 	{#if addSheetOpen}
 		<AddSheet
-			environment={taskContext.quickEntry}
+			environment={taskShell.context.quickEntry}
 			defaults={addSheetDefaults}
 			timeFormat={preferences.timeFormat}
 			onSubmit={quickAdd}
@@ -1093,18 +900,7 @@
 		<SettingsPanel
 			{preferences}
 			{preferenceError}
-			{badgePermission}
-			badgePermissionPending={reminders.badgePermissionPending}
-			badgePermissionError={reminders.badgePermissionError}
-			onEnableBadge={reminders.enableHomeScreenBadge}
-			reminderNotifications={reminders.reminderNotifications}
-			reminderNotificationsPending={reminders.reminderNotificationsPending}
-			reminderNotificationsError={reminders.reminderNotificationsError}
-			reminderNotificationsNotice={reminders.reminderNotificationsNotice}
-			reminderCalendarSyncFailed={reminders.reminderCalendarSyncFailed}
-			onToggleReminderNotifications={reminders.toggleReminderNotifications}
-			onSendTestNotification={reminders.sendTestNotification}
-			onReminderCalendarsChange={reminders.changeReminderCalendars}
+			{reminders}
 			{timeAxisPreferences}
 			{shortcutPreferences}
 			{displayZone}
@@ -1165,27 +961,7 @@
 		overscroll-behavior: none;
 	}
 
-	.calendar-panel {
-		--axis-zone-width: 44px;
-		--axis-label-padding: 6px;
-		--axis-zone-tracks: repeat(var(--axis-zone-count), minmax(0, 1fr));
-		--axis-width: calc(var(--axis-zone-count) * var(--axis-zone-width));
-		position: relative;
-		display: flex;
-		min-width: 0;
-		min-height: 0;
-		flex: 1;
-		flex-direction: column;
-		overflow: hidden;
-		background: var(--surface);
-	}
-
-	.calendar-panel[hidden] {
-		display: none;
-	}
-
-	.notice,
-	.loading {
+	.notice {
 		padding: 9px 14px;
 		color: var(--text-muted);
 		font-size: 12px;
@@ -1217,12 +993,6 @@
 			overflow-y: auto;
 			overscroll-behavior: none;
 			box-shadow: 4px 0 16px #0003;
-		}
-
-		.calendar-panel {
-			--axis-zone-width: 40px;
-			--axis-label-padding: 3px;
-			overflow-x: hidden;
 		}
 	}
 </style>
