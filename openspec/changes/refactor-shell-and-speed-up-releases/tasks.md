@@ -16,8 +16,8 @@
 
 ## 3. Provider split
 
-- [ ] 3.1 Introduce the `CalendarProvider` interface and resolve providers once in `calendar-service.ts`; verify service unit tests pass.
-- [ ] 3.2 Split `providers/google.ts` and `providers/caldav.ts` into folders (`discovery`, `read`, `write`, `sync`, `shared`, `index`) preserving exports; verify provider unit tests, Radicale integration tests, and task-sync tests pass unchanged.
+- [x] 3.1 Introduce the `CalendarProvider` interface and resolve providers once in `calendar-service.ts`; verify service unit tests pass.
+- [x] 3.2 Split `providers/google.ts` and `providers/caldav.ts` into folders (`discovery`, `read`, `write`, `sync`, `shared`, `index`) preserving exports; verify provider unit tests, Radicale integration tests, and task-sync tests pass unchanged.
 
 ## 4. Remaining component splits
 

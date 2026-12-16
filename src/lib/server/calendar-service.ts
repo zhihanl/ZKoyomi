@@ -6,26 +6,8 @@ import type {
 	ItemDelete,
 	ItemSource
 } from '../calendar/types.js';
-import {
-	createCaldavItem,
-	deleteCaldavItem,
-	fetchCaldavItems,
-	fetchCaldavItemSource,
-	fetchCaldavTasks,
-	listCaldavCalendars,
-	patchCaldavItem,
-	searchCaldavItems
-} from './providers/caldav/index.js';
+import { providerFor } from './providers/index.js';
 import { HttpError } from './errors.js';
-import {
-	createGoogleItem,
-	deleteGoogleItem,
-	fetchGoogleItems,
-	fetchGoogleItemSource,
-	listGoogleCalendars,
-	patchGoogleItem,
-	searchGoogleItems
-} from './providers/google.js';
 import { providerCache } from './cache.js';
 import {
 	COMPLETED_PAGE_SIZE,
@@ -65,9 +47,7 @@ function providerKey(source: ServerSource, range: string): string {
 }
 
 async function discoverCalendars(source: ServerSource): Promise<Calendar[]> {
-	return source.provider === 'caldav'
-		? listCaldavCalendars(source)
-		: listGoogleCalendars(source);
+	return providerFor(source).listCalendars(source);
 }
 
 export async function getSourceCalendars(
@@ -191,9 +171,12 @@ export async function getItems(
 			);
 			try {
 				return await providerCache.get(cacheKey, () =>
-					source.provider === 'caldav'
-						? fetchCaldavItems(source, calendar, normalizedFrom, normalizedTo)
-						: fetchGoogleItems(source, calendar, normalizedFrom, normalizedTo)
+					providerFor(source).fetchItems(
+						source,
+						calendar,
+						normalizedFrom,
+						normalizedTo
+					)
 				);
 			} catch (error) {
 				log.error('Loading items failed', {
@@ -296,9 +279,12 @@ export async function searchItems(
 			const source = sources.find((entry) => entry.id === calendar.sourceId);
 			if (!source) return [];
 			try {
-				return source.provider === 'caldav'
-					? await searchCaldavItems(source, calendar, query, nowValue)
-					: await searchGoogleItems(source, calendar, query, nowValue);
+				return await providerFor(source).searchItems(
+					source,
+					calendar,
+					query,
+					nowValue
+				);
 			} catch (error) {
 				log.warn('Search failed for a calendar; continuing without it', {
 					source: source.id,
@@ -360,13 +346,13 @@ async function loadCalendarTasks(
 	calendar: Calendar,
 	window: TaskWindow
 ): Promise<CalendarItem[]> {
-	if (source.provider !== 'caldav' || !calendar.supports.tasks) return [];
+	if (!calendar.supports.tasks) return [];
 	return providerCache.get(
 		providerKey(
 			source,
 			`${getSourceGeneration()}:tasks:${calendar.id}:${window.from}:${window.to}`
 		),
-		() => fetchCaldavTasks(source, calendar, window)
+		() => providerFor(source).fetchTasks(source, calendar, window)
 	);
 }
 
@@ -512,9 +498,7 @@ export async function getItemSource(id: string): Promise<ItemSource> {
 		provider: source.provider,
 		item: id
 	});
-	return source.provider === 'caldav'
-		? fetchCaldavItemSource(source, id)
-		: fetchGoogleItemSource(source, id);
+	return providerFor(source).fetchItemSource(source, id);
 }
 
 /** Runs `listener` after any item is created, changed, or deleted here. */
@@ -567,10 +551,12 @@ export async function patchItem(
 		targetCalendar: targetCalendar?.id
 	});
 	try {
-		const item =
-			source.provider === 'caldav'
-				? await patchCaldavItem(source, id, patch, targetCalendar)
-				: await patchGoogleItem(source, id, patch, targetCalendar);
+		const item = await providerFor(source).patchItem(
+			source,
+			id,
+			patch,
+			targetCalendar
+		);
 		log.info('Patched item', {
 			source: source.id,
 			item: id,
@@ -605,9 +591,7 @@ export async function deleteItem(
 		scope: options.scope
 	});
 	try {
-		if (source.provider === 'caldav')
-			await deleteCaldavItem(source, id, etag, options);
-		else await deleteGoogleItem(source, id, etag, options);
+		await providerFor(source).deleteItem(source, id, etag, options);
 		log.info('Deleted item', {
 			source: source.id,
 			item: id,
@@ -641,10 +625,11 @@ export async function createItem(
 		recurring: Boolean(draft.recurrenceRule)
 	});
 	try {
-		const item =
-			source.provider === 'caldav'
-				? await createCaldavItem(source, calendarId, draft)
-				: await createGoogleItem(source, calendarId, draft);
+		const item = await providerFor(source).createItem(
+			source,
+			calendarId,
+			draft
+		);
 		log.info('Created item', {
 			source: source.id,
 			calendar: calendarId,

@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('#lib/server/sources.js', () => mocks);
 vi.mock('#lib/server/providers/caldav/index.js', () => mocks);
-vi.mock('#lib/server/providers/google.js', () => mocks);
+vi.mock('#lib/server/providers/google/index.js', () => mocks);
 
 const taskSource: ServerSource = {
 	id: 'tasks',

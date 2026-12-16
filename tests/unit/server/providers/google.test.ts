@@ -16,7 +16,7 @@ import {
 	deleteGoogleItem,
 	fetchGoogleItemSource,
 	searchGoogleItems
-} from '#lib/server/providers/google.js';
+} from '#lib/server/providers/google/index.js';
 import type { ServerSource } from '#lib/server/sources.js';
 
 const source: ServerSource = {

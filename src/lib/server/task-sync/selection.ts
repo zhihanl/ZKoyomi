@@ -6,7 +6,7 @@ import { listCaldavCalendars } from '../providers/caldav/index.js';
 import {
 	googleSyncCalendarIdentity,
 	listGoogleCalendars
-} from '../providers/google.js';
+} from '../providers/google/index.js';
 import {
 	getSourceGeneration,
 	getSources,

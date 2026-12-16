@@ -21,7 +21,7 @@ import { invalidateCaldav } from '#lib/server/providers/caldav/index.js';
 import {
 	resetGoogleForTests,
 	setGoogleClientFactoryForTests
-} from '#lib/server/providers/google.js';
+} from '#lib/server/providers/google/index.js';
 import {
 	resetSourcesForTests,
 	setSourcesForTests,

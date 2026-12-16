@@ -9,7 +9,7 @@ import {
 	listGoogleSyncEvents,
 	writeGoogleSyncEvent,
 	type GoogleSyncEventFields
-} from '../providers/google.js';
+} from '../providers/google/index.js';
 import { getSourceGeneration, getSources } from '../sources.js';
 import { googleTaskEventPatch, sameGoogleReminders } from './fields.js';
 import {

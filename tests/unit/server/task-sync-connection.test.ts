@@ -42,7 +42,7 @@ vi.mock('#lib/server/cache.js', () => ({
 vi.mock('#lib/server/providers/caldav/index.js', () => ({
 	fetchCaldavSyncSnapshot: mocks.fetchCaldavSyncSnapshot
 }));
-vi.mock('#lib/server/providers/google.js', () => ({
+vi.mock('#lib/server/providers/google/index.js', () => ({
 	GOOGLE_SYNC_MARKERS: {
 		calendar: 'zkoyomiTaskCalendar',
 		uid: 'zkoyomiTaskUid',
