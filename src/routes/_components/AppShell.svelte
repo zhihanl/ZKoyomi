@@ -85,25 +85,9 @@
 		layoutTimedItems
 	} from '#lib/calendar/grid/index.js';
 	import {
-		initialPointerState,
-		transitionPointer,
-		type PointerEffect,
-		type PointerInput,
-		type PointerState,
-		type PointerTarget
-	} from '#lib/calendar/interaction/pointer.js';
-	import {
-		applyZoomBatch,
-		clampZoom,
-		zoomLimits,
-		MAX_PX_PER_MIN,
-		type ZoomInput
-	} from '#lib/calendar/interaction/zoom.js';
-	import {
-		startSwipe,
-		trackSwipe,
-		type SwipeTracker
-	} from '#lib/calendar/interaction/swipe.js';
+		createGridGestures,
+		type PointerPreview
+	} from '#lib/calendar/interaction/grid-gestures.svelte.js';
 	import {
 		minutesFromLocalMidnight,
 		calendarViewRange,
@@ -223,7 +207,6 @@
 		}).epochMilliseconds
 	);
 	let now = $state(Temporal.Now.zonedDateTimeISO());
-	let pxPerMin = $state(1);
 	let selectedItem = $state<CalendarItem | null>(null);
 	let editorAnchor = $state<HTMLElement | null>(null);
 	let editorOpen = $state(false);
@@ -285,40 +268,6 @@
 	let calendarPanel: HTMLElement;
 	let toolbarHeight = $state(64);
 	let initialScrollApplied = false;
-	let zoomQueue: ZoomInput[] = [];
-	let zoomFrame: number | null = null;
-	let pinchActive = false;
-	let pinchSample: {
-		ids: [number, number];
-		distance: number;
-		pointerY: number;
-	} | null = null;
-	let swipe: SwipeTracker | null = null;
-	let pointerState: PointerState = initialPointerState;
-	let pointerPreview = $state<{
-		itemId: string | null;
-		allDay: boolean;
-		start: string;
-		end: string;
-		dayIndex: number;
-		title: string;
-		calendarId: string;
-	} | null>(null);
-	let touchLongPress: number | null = null;
-	let autoScrollFrame: number | null = null;
-	let pointerClientY: number | null = null;
-	let touchOrigin: {
-		pointerId: number;
-		x: number;
-		y: number;
-		target: PointerTarget;
-	} | null = null;
-	let suppressClick = false;
-	// Creating from empty grid space requires a double click to avoid accidental drafts.
-	const DOUBLE_CLICK_MS = 500;
-	const DOUBLE_CLICK_DISTANCE_PX = 8;
-	let lastEmptyClick: { time: number; x: number; y: number } | null = null;
-	let miniDropDate = $state<string | null>(null);
 
 	const taskState = $state({
 		tasks: [] as CalendarItem[],
@@ -348,6 +297,44 @@
 				state.items.find((item) => item.id === selectedItem?.id) ??
 				selectedItem;
 		}
+	});
+
+	const gestures = createGridGestures({
+		get scrollElement() {
+			return scrollElement;
+		},
+		get gridRoot() {
+			return gridRoot;
+		},
+		get calendarPanel() {
+			return calendarPanel;
+		},
+		get snapMinutes() {
+			return snapMinutes;
+		},
+		get displayZone() {
+			return displayZone;
+		},
+		get visibleStart() {
+			return visibleRange.start.toPlainDate();
+		},
+		get items() {
+			return itemState.items;
+		},
+		get settingsOpen() {
+			return settingsOpen;
+		},
+		itemById,
+		inAllDayRow,
+		writableCalendarId,
+		navigate,
+		openItem,
+		setEditorAnchor: (anchor) => (editorAnchor = anchor),
+		openDraft,
+		openPointerDraft: createPointerDraft,
+		updateItem,
+		chooseRecurrenceScope,
+		notify: (message) => (itemState.notice = message)
 	});
 
 	const taskClock = $derived({ now: clockNow, zone: displayZone });
@@ -709,22 +696,9 @@
 		}
 	}
 
-	function cancelInteraction(): void {
-		if (touchLongPress !== null) window.clearTimeout(touchLongPress);
-		touchLongPress = null;
-		touchOrigin = null;
-		if (pointerState.phase !== 'idle') {
-			const pointerId = pointerState.pointerId;
-			dispatchPointer({ type: 'escape' });
-			if (calendarPanel?.hasPointerCapture(pointerId))
-				calendarPanel.releasePointerCapture(pointerId);
-		}
-		stopEdgeAutoScroll();
-	}
-
 	function openSettings(event: MouseEvent): void {
 		if (narrowScreen) sidebarOpen = false;
-		cancelInteraction();
+		gestures.cancelInteraction();
 		editorOpen = false;
 		selectedItem = null;
 		editorAnchor = null;
@@ -851,7 +825,7 @@
 		try {
 			const valid = validatePreferences(value);
 			savePreferences(localStorage, valid);
-			cancelInteraction();
+			gestures.cancelInteraction();
 			if (valid.defaultView && valid.defaultView !== preferences.defaultView)
 				wideViewMode = valid.defaultView;
 			const registrationChanged =
@@ -917,7 +891,7 @@
 		if (!affected.size) return;
 		calendarStateVersion += 1;
 		for (const id of affected) calendarInvalidatedAt[id] = calendarStateVersion;
-		cancelInteraction();
+		gestures.cancelInteraction();
 		itemStore.pruneCalendars(affected);
 		taskStore.pruneCalendars(affected);
 		rawCalendars = rawCalendars.filter(
@@ -1100,8 +1074,7 @@
 	}
 
 	function openItem(item: CalendarItem, event?: Event): void {
-		if (suppressClick) {
-			suppressClick = false;
+		if (gestures.consumeSuppressedClick()) {
 			event?.preventDefault();
 			event?.stopPropagation();
 			return;
@@ -2002,15 +1975,19 @@
 	}
 
 	function timedPreviewForDay(date: PlainDate) {
-		if (!pointerPreview || pointerPreview.allDay || pointerPreviewSpan())
+		if (
+			!gestures.pointerPreview ||
+			gestures.pointerPreview.allDay ||
+			pointerPreviewSpan()
+		)
 			return null;
 		const start = Temporal.ZonedDateTime.from(
-			pointerPreview.start
+			gestures.pointerPreview.start
 		).withTimeZone(displayZone);
 		if (start.toPlainDate().toString() !== date.toString()) return null;
-		const end = Temporal.ZonedDateTime.from(pointerPreview.end).withTimeZone(
-			displayZone
-		);
+		const end = Temporal.ZonedDateTime.from(
+			gestures.pointerPreview.end
+		).withTimeZone(displayZone);
 		const top = minutesFromLocalMidnight(start);
 		const endMinute =
 			Temporal.PlainDate.compare(end.toPlainDate(), date) > 0
@@ -2021,9 +1998,11 @@
 
 	/** The existing item behind a pointer preview, if the drag moves one. */
 	function pointerPreviewItem(): CalendarItem | null {
-		if (!pointerPreview?.itemId) return null;
+		if (!gestures.pointerPreview?.itemId) return null;
 		return (
-			itemState.items.find((item) => item.id === pointerPreview?.itemId) ?? null
+			itemState.items.find(
+				(item) => item.id === gestures.pointerPreview?.itemId
+			) ?? null
 		);
 	}
 
@@ -2033,9 +2012,9 @@
 		end: string;
 		range: string;
 	} | null {
-		if (!pointerPreview || pointerPreview.allDay) return null;
-		const start = Temporal.ZonedDateTime.from(pointerPreview.start);
-		const end = Temporal.ZonedDateTime.from(pointerPreview.end);
+		if (!gestures.pointerPreview || gestures.pointerPreview.allDay) return null;
+		const start = Temporal.ZonedDateTime.from(gestures.pointerPreview.start);
+		const end = Temporal.ZonedDateTime.from(gestures.pointerPreview.end);
 		return {
 			start: formatClockTime(start, displayZone, preferences.timeFormat),
 			end: formatClockTime(end, displayZone, preferences.timeFormat),
@@ -2045,18 +2024,18 @@
 
 	/** Dates a pointer preview occupies in the all-day row, if any. */
 	function pointerPreviewSpan(): { start: PlainDate; end: PlainDate } | null {
-		if (!pointerPreview) return null;
-		if (pointerPreview.allDay) {
+		if (!gestures.pointerPreview) return null;
+		if (gestures.pointerPreview.allDay) {
 			return {
-				start: Temporal.PlainDate.from(pointerPreview.start),
-				end: Temporal.PlainDate.from(pointerPreview.end)
+				start: Temporal.PlainDate.from(gestures.pointerPreview.start),
+				end: Temporal.PlainDate.from(gestures.pointerPreview.end)
 			};
 		}
 		return allDaySpan(
 			{
 				allDay: false,
-				start: Temporal.ZonedDateTime.from(pointerPreview.start),
-				end: Temporal.ZonedDateTime.from(pointerPreview.end)
+				start: Temporal.ZonedDateTime.from(gestures.pointerPreview.start),
+				end: Temporal.ZonedDateTime.from(gestures.pointerPreview.end)
 			},
 			displayZone
 		);
@@ -2096,7 +2075,7 @@
 		const minute = nowIsVisible ? currentMinute : 8 * 60;
 		scrollElement.scrollTop = Math.max(
 			0,
-			minute * pxPerMin - scrollElement.clientHeight / 3
+			minute * gestures.pxPerMin - scrollElement.clientHeight / 3
 		);
 		initialScrollApplied = true;
 	}
@@ -2107,9 +2086,9 @@
 		if (settingsOpen) return;
 		if (searchOpen) return;
 		if (addSheetOpen) return;
-		if (event.key === 'Escape' && pointerState.phase !== 'idle') {
+		if (event.key === 'Escape' && gestures.active) {
 			event.preventDefault();
-			dispatchPointer({ type: 'escape' });
+			gestures.cancelActiveGesture();
 			return;
 		}
 		if (event.key === 'Escape' && editorOpen) {
@@ -2164,7 +2143,7 @@
 		}
 		switch (action) {
 			case 'toggle-time-zones':
-				if (event.repeat || editorOpen || pointerState.phase !== 'idle') return;
+				if (event.repeat || editorOpen || gestures.active) return;
 				event.preventDefault();
 				toggleTimeAxis();
 				return;
@@ -2505,685 +2484,7 @@
 			: Temporal.ZonedDateTime.from(value);
 	}
 
-	function handleZoomWheel(event: WheelEvent): void {
-		if (
-			(!event.ctrlKey && !event.metaKey) ||
-			!event.cancelable ||
-			!scrollElement
-		)
-			return;
-		event.preventDefault();
-		const unit =
-			event.deltaMode === WheelEvent.DOM_DELTA_LINE
-				? 16
-				: event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-					? scrollElement.clientHeight
-					: 1;
-		queueZoom({
-			deltaY: event.deltaY * unit,
-			pointerY:
-				event.clientY -
-				scrollElement.getBoundingClientRect().top -
-				scrollElement.clientTop,
-			ctrlKey: event.ctrlKey,
-			metaKey: event.metaKey
-		});
-	}
-
-	function handleZoomTouchChange(event: TouchEvent): void {
-		if (event.touches.length >= 2) {
-			pinchActive = true;
-			swipe = null;
-			cancelInteraction();
-			lastEmptyClick = null;
-		}
-		if (!pinchActive) {
-			if (event.type === 'touchstart' && event.touches.length === 1) {
-				const [touch] = Array.from(event.touches);
-				swipe = startSwipe(touch.identifier, touch.clientX, touch.clientY);
-			} else if (event.touches.length === 0) {
-				swipe = null;
-			}
-			return;
-		}
-		if (event.cancelable) event.preventDefault();
-		pinchSample = null;
-		if (event.touches.length === 2 && event.type !== 'touchcancel') {
-			const [first, second] = Array.from(event.touches);
-			const distance = Math.hypot(
-				second.clientX - first.clientX,
-				second.clientY - first.clientY
-			);
-			if (distance > 0) {
-				pinchSample = {
-					ids: [first.identifier, second.identifier],
-					distance,
-					pointerY:
-						(first.clientY + second.clientY) / 2 -
-						scrollElement.getBoundingClientRect().top -
-						scrollElement.clientTop
-				};
-			}
-		}
-		pinchActive = event.touches.length > 0;
-	}
-
-	function handleZoomTouchMove(event: TouchEvent): void {
-		if (!pinchActive) {
-			handleSwipeTouchMove(event);
-			return;
-		}
-		if (event.cancelable) event.preventDefault();
-		const previous = pinchSample;
-		if (!previous || !event.cancelable) return;
-		const touches = Array.from(event.touches);
-		const first = touches.find((touch) => touch.identifier === previous.ids[0]);
-		const second = touches.find(
-			(touch) => touch.identifier === previous.ids[1]
-		);
-		if (!first || !second) return;
-		const distance = Math.hypot(
-			second.clientX - first.clientX,
-			second.clientY - first.clientY
-		);
-		if (distance === 0) return;
-		const pointerY =
-			(first.clientY + second.clientY) / 2 -
-			scrollElement.getBoundingClientRect().top -
-			scrollElement.clientTop;
-		queueZoom({
-			scale: distance / previous.distance,
-			previousPointerY: previous.pointerY,
-			pointerY
-		});
-		pinchSample = { ...previous, distance, pointerY };
-	}
-
-	function handleSwipeTouchMove(event: TouchEvent): void {
-		if (!swipe || event.touches.length !== 1) return;
-		const [touch] = Array.from(event.touches);
-		if (touch.identifier !== swipe.id) return;
-		// A long press that has armed an edit, or an active drag, owns the finger.
-		if (pointerState.phase !== 'idle') {
-			swipe = null;
-			return;
-		}
-		const decision = trackSwipe(swipe, touch.clientX, touch.clientY);
-		swipe = decision.tracker;
-		if (decision.claim && event.cancelable) event.preventDefault();
-		if (decision.navigate !== null) navigate(decision.navigate);
-	}
-
-	function queueZoom(input: ZoomInput): void {
-		zoomQueue.push(input);
-		if (zoomFrame !== null) return;
-		zoomFrame = requestAnimationFrame(() => {
-			zoomFrame = null;
-			const inputs = zoomQueue;
-			zoomQueue = [];
-			const next = applyZoomBatch(
-				{ pxPerMin, scrollTop: scrollElement.scrollTop },
-				inputs,
-				zoomLimits(scrollElement.clientHeight)
-			);
-			pxPerMin = next.pxPerMin;
-			gridRoot.style.setProperty('--px-per-min', String(next.pxPerMin));
-			scrollElement.scrollTop = next.scrollTop;
-			persistZoom(next.pxPerMin);
-		});
-	}
-
-	function persistZoom(value: number): void {
-		try {
-			localStorage.setItem('zkoyomi.pxPerMin', String(value));
-		} catch (error) {
-			itemState.notice =
-				error instanceof Error ? error.message : 'Could not save calendar zoom';
-		}
-	}
-
-	/** Raises the zoom when the grid's visible height outgrows the full day. */
-	function enforceZoomFit(): void {
-		if (!scrollElement || !gridRoot || scrollElement.clientHeight === 0) return;
-		const next = clampZoom(pxPerMin, zoomLimits(scrollElement.clientHeight));
-		if (next === pxPerMin) return;
-		const topMinute = scrollElement.scrollTop / pxPerMin;
-		pxPerMin = next;
-		gridRoot.style.setProperty('--px-per-min', String(next));
-		scrollElement.scrollTop = topMinute * next;
-		persistZoom(next);
-	}
-
-	function createAtPointer(date: PlainDate, event: MouseEvent): void {
-		if (suppressClick) {
-			suppressClick = false;
-			event.preventDefault();
-			return;
-		}
-		// Single taps are ignored; double taps (detail 2+) and keyboard activation (detail 0) create.
-		if (event.detail === 1) return;
-		const target = event.currentTarget;
-		if (!(target instanceof HTMLElement)) return;
-		const bounds = target.getBoundingClientRect();
-		const minute = snapToStep(
-			(event.clientY - bounds.top + (scrollElement?.scrollTop ?? 0)) / pxPerMin,
-			snapMinutes
-		);
-		openDraft(date, Math.max(0, Math.min(1440, minute)), false, target);
-	}
-
-	function pointerPositionAt(point: { x: number; y: number }) {
-		if (!calendarPanel || !scrollElement) return null;
-		const dayCells = Array.from(
-			calendarPanel.querySelectorAll<HTMLElement>('.all-day-cell')
-		);
-		for (const cell of dayCells) {
-			const bounds = cell.getBoundingClientRect();
-			if (
-				point.x >= bounds.left &&
-				point.x < bounds.right &&
-				point.y >= bounds.top &&
-				point.y < bounds.bottom
-			) {
-				return {
-					dayIndex: Number(cell.dataset.dayIndex),
-					minute: 0,
-					allDay: true
-				};
-			}
-		}
-		const scrollBounds = scrollElement.getBoundingClientRect();
-		if (point.y < scrollBounds.top || point.y >= scrollBounds.bottom)
-			return null;
-		const columns = Array.from(
-			calendarPanel.querySelectorAll<HTMLElement>('.day-column')
-		);
-		for (const column of columns) {
-			const bounds = column.getBoundingClientRect();
-			if (
-				point.x >= bounds.left &&
-				point.x < bounds.right &&
-				point.y >= bounds.top &&
-				point.y < bounds.bottom
-			) {
-				const minute = snapToStep(
-					(point.y - bounds.top) / pxPerMin,
-					snapMinutes
-				);
-				return {
-					dayIndex: Number(column.dataset.dayIndex),
-					minute: Math.max(0, Math.min(1440, minute)),
-					allDay: false
-				};
-			}
-		}
-		return null;
-	}
-
-	function miniDateAt(point: { x: number; y: number }): PlainDate | null {
-		const element = document
-			.elementFromPoint(point.x, point.y)
-			?.closest<HTMLElement>('[data-mini-date]');
-		return element?.dataset.miniDate
-			? Temporal.PlainDate.from(element.dataset.miniDate)
-			: null;
-	}
-
-	function sidebarMoveValues(
-		gesture: Extract<PointerState, { phase: 'active' }>,
-		date: PlainDate
-	) {
-		if (gesture.operation !== 'move' || gesture.target.kind !== 'item')
-			return null;
-		const item = itemById(gesture.target.itemId);
-		if (item.readOnly || !item.start || !item.end) return null;
-		if (item.allDay) {
-			const start = item.start as PlainDate;
-			const end = item.end as PlainDate;
-			return {
-				itemId: item.id,
-				allDay: true,
-				start: date.toString(),
-				end: date.add({ days: end.since(start).days }).toString(),
-				dayIndex: 0,
-				title: item.title,
-				calendarId: item.calendarId
-			};
-		}
-		const start = toDisplayZone(item.start as ZonedDateTime, displayZone);
-		const end = toDisplayZone(item.end as ZonedDateTime, displayZone);
-		const nextStart = date
-			.toPlainDateTime(start.toPlainTime())
-			.toZonedDateTime(displayZone);
-		return {
-			itemId: item.id,
-			allDay: false,
-			start: nextStart.toString(),
-			end: nextStart.add(end.since(start, { largestUnit: 'hours' })).toString(),
-			dayIndex: 0,
-			title: item.title,
-			calendarId: item.calendarId
-		};
-	}
-
-	function pointerTargetAt(event: PointerEvent): PointerTarget | null {
-		const element = document.elementFromPoint(event.clientX, event.clientY);
-		if (element instanceof HTMLInputElement && element.type === 'checkbox')
-			return null;
-		const button = element?.closest('button');
-		if (
-			button &&
-			!button.matches('[data-item-id], .all-day-cell, .create-space')
-		) {
-			return null;
-		}
-		const itemElement = element?.closest<HTMLElement>('[data-item-id]');
-		if (!itemElement) return { kind: 'empty' };
-		const itemId = itemElement.dataset.itemId;
-		if (!itemId) return { kind: 'empty' };
-		const item = itemState.items.find((candidate) => candidate.id === itemId);
-		if (!item) return { kind: 'empty' };
-		const bounds = itemElement.getBoundingClientRect();
-		const edgeDistance = 7;
-		if (inAllDayRow(item)) {
-			if (bounds.right - event.clientX <= edgeDistance) {
-				return { kind: 'edge', itemId, editable: !item.readOnly, edge: 'end' };
-			}
-		} else {
-			if (event.clientY - bounds.top <= edgeDistance) {
-				return {
-					kind: 'edge',
-					itemId,
-					editable: !item.readOnly,
-					edge: 'start'
-				};
-			}
-			if (bounds.bottom - event.clientY <= edgeDistance) {
-				return { kind: 'edge', itemId, editable: !item.readOnly, edge: 'end' };
-			}
-		}
-		return { kind: 'item', itemId, editable: !item.readOnly };
-	}
-
-	function instantOnGrid(dayIndex: number, minute: number): ZonedDateTime {
-		const date = visibleRange.start.toPlainDate().add({ days: dayIndex });
-		return date
-			.toPlainDateTime('00:00')
-			.add({ minutes: minute })
-			.toZonedDateTime(displayZone);
-	}
-
-	function gestureValues(gesture: Extract<PointerState, { phase: 'active' }>) {
-		const from = pointerPositionAt(gesture.start);
-		const to = pointerPositionAt(gesture.current);
-		if (!from || !to) return null;
-
-		if (gesture.operation === 'create') {
-			if (to.allDay) {
-				const firstDay = from.allDay
-					? Math.min(from.dayIndex, to.dayIndex)
-					: to.dayIndex;
-				const lastDayExclusive = from.allDay
-					? Math.max(from.dayIndex, to.dayIndex) + 1
-					: to.dayIndex + 1;
-				const startDate = visibleRange.start
-					.toPlainDate()
-					.add({ days: firstDay });
-				return {
-					itemId: null,
-					allDay: true,
-					start: startDate.toString(),
-					end: startDate.add({ days: lastDayExclusive - firstDay }).toString(),
-					dayIndex: firstDay,
-					title: '',
-					calendarId: writableCalendarId()
-				};
-			}
-			if (from.allDay) {
-				const start = instantOnGrid(to.dayIndex, to.minute);
-				return {
-					itemId: null,
-					allDay: false,
-					start: start.toString(),
-					end: start.add({ minutes: Math.max(30, snapMinutes) }).toString(),
-					dayIndex: to.dayIndex,
-					title: '',
-					calendarId: writableCalendarId()
-				};
-			}
-			const startMinute = Math.min(from.minute, to.minute);
-			const endMinute = Math.max(from.minute, to.minute);
-			const start = instantOnGrid(to.dayIndex, startMinute);
-			const end = instantOnGrid(
-				to.dayIndex,
-				endMinute <= startMinute ? startMinute + snapMinutes : endMinute
-			);
-			return {
-				itemId: null,
-				allDay: false,
-				start: start.toString(),
-				end: end.toString(),
-				dayIndex: to.dayIndex,
-				title: '',
-				calendarId: writableCalendarId()
-			};
-		}
-
-		if (gesture.target.kind === 'empty') return null;
-		const original = itemById(gesture.target.itemId);
-		const originalInAllDayRow = inAllDayRow(original);
-		if (gesture.operation === 'resize') {
-			if (original.allDay) {
-				const originalStart = original.start as PlainDate;
-				const end = visibleRange.start
-					.toPlainDate()
-					.add({ days: to.dayIndex + 1 });
-				return {
-					itemId: original.id,
-					allDay: true,
-					start: originalStart.toString(),
-					end:
-						Temporal.PlainDate.compare(end, originalStart) <= 0
-							? originalStart.add({ days: 1 }).toString()
-							: end.toString(),
-					dayIndex: to.dayIndex,
-					title: original.title,
-					calendarId: original.calendarId
-				};
-			}
-			const start = toDisplayZone(original.start as ZonedDateTime, displayZone);
-			const end = toDisplayZone(original.end as ZonedDateTime, displayZone);
-			if (originalInAllDayRow) {
-				// Multi-day bars resize by whole days, keeping the end clock time.
-				const earliestEnd = start.toPlainDate().add({ days: 1 });
-				const targetDate = visibleRange.start
-					.toPlainDate()
-					.add({ days: to.dayIndex });
-				const endDate =
-					Temporal.PlainDate.compare(targetDate, earliestEnd) < 0
-						? earliestEnd
-						: targetDate;
-				return {
-					itemId: original.id,
-					allDay: false,
-					start: start.toString(),
-					end: endDate
-						.toPlainDateTime(end.toPlainTime())
-						.toZonedDateTime(displayZone)
-						.toString(),
-					dayIndex: to.dayIndex,
-					title: original.title,
-					calendarId: original.calendarId
-				};
-			}
-			const target = instantOnGrid(to.dayIndex, to.minute);
-			const minimumEnd = start.add({ minutes: snapMinutes });
-			const nextStart =
-				gesture.target.kind === 'edge' && gesture.target.edge === 'start'
-					? target.toInstant().epochNanoseconds <
-						end.toInstant().epochNanoseconds -
-							BigInt(snapMinutes) * 60_000_000_000n
-						? target
-						: end.subtract({ minutes: snapMinutes })
-					: start;
-			const nextEnd =
-				gesture.target.kind === 'edge' && gesture.target.edge === 'end'
-					? target.toInstant().epochNanoseconds >
-						start.toInstant().epochNanoseconds +
-							BigInt(snapMinutes) * 60_000_000_000n
-						? target
-						: minimumEnd
-					: end;
-			return {
-				itemId: original.id,
-				allDay: false,
-				start: nextStart.toString(),
-				end: nextEnd.toString(),
-				dayIndex: to.dayIndex,
-				title: original.title,
-				calendarId: original.calendarId
-			};
-		}
-
-		if (to.allDay) {
-			const start = visibleRange.start.toPlainDate().add({ days: to.dayIndex });
-			if (originalInAllDayRow && !original.allDay) {
-				// Multi-day bars move by whole days, keeping their clock times.
-				const originalStart = toDisplayZone(
-					original.start as ZonedDateTime,
-					displayZone
-				);
-				const originalEnd = toDisplayZone(
-					original.end as ZonedDateTime,
-					displayZone
-				);
-				const deltaDays = originalStart.toPlainDate().until(start, {
-					largestUnit: 'day'
-				}).days;
-				return {
-					itemId: original.id,
-					allDay: false,
-					start: originalStart.add({ days: deltaDays }).toString(),
-					end: originalEnd.add({ days: deltaDays }).toString(),
-					dayIndex: to.dayIndex,
-					title: original.title,
-					calendarId: original.calendarId
-				};
-			}
-			const daySpan = original.allDay
-				? (original.end as PlainDate).since(original.start as PlainDate).days
-				: 1;
-			return {
-				itemId: original.id,
-				allDay: true,
-				start: start.toString(),
-				end: start.add({ days: Math.max(1, daySpan) }).toString(),
-				dayIndex: to.dayIndex,
-				title: original.title,
-				calendarId: original.calendarId
-			};
-		}
-		if (originalInAllDayRow) {
-			const start = instantOnGrid(to.dayIndex, to.minute);
-			return {
-				itemId: original.id,
-				allDay: false,
-				start: start.toString(),
-				end: start.add({ minutes: Math.max(30, snapMinutes) }).toString(),
-				dayIndex: to.dayIndex,
-				title: original.title,
-				calendarId: original.calendarId
-			};
-		}
-		const originalStart = toDisplayZone(
-			original.start as ZonedDateTime,
-			displayZone
-		);
-		const originalEnd = toDisplayZone(
-			original.end as ZonedDateTime,
-			displayZone
-		);
-		const deltaMinutes =
-			(to.dayIndex - from.dayIndex) * 1440 + to.minute - from.minute;
-		const candidateStart = originalStart
-			.toPlainDateTime()
-			.add({ minutes: deltaMinutes });
-		const nextStart = candidateStart
-			.toPlainDate()
-			.toPlainDateTime('00:00')
-			.add({
-				minutes: snapToStep(
-					candidateStart.hour * 60 + candidateStart.minute,
-					snapMinutes
-				)
-			})
-			.toZonedDateTime(displayZone);
-		const durationMinutes =
-			Number(
-				originalEnd.toInstant().epochNanoseconds -
-					originalStart.toInstant().epochNanoseconds
-			) / 60_000_000_000;
-		return {
-			itemId: original.id,
-			allDay: false,
-			start: nextStart.toString(),
-			end: nextStart.add({ minutes: durationMinutes }).toString(),
-			dayIndex: to.dayIndex,
-			title: original.title,
-			calendarId: original.calendarId
-		};
-	}
-
-	function handlePointerEffects(effects: PointerEffect[]): void {
-		for (const effect of effects) {
-			if (effect.type === 'click') {
-				if (effect.gesture.target.kind !== 'empty') {
-					const { x, y } = effect.gesture.start;
-					openItem(itemById(effect.gesture.target.itemId));
-					editorAnchor =
-						document
-							.elementFromPoint(x, y)
-							?.closest<HTMLElement>('[data-item-id]') ?? null;
-				} else {
-					const { x, y } = effect.gesture.start;
-					const now = performance.now();
-					const previous = lastEmptyClick;
-					if (
-						!previous ||
-						now - previous.time > DOUBLE_CLICK_MS ||
-						Math.hypot(x - previous.x, y - previous.y) >
-							DOUBLE_CLICK_DISTANCE_PX
-					) {
-						lastEmptyClick = { time: now, x, y };
-						continue;
-					}
-					lastEmptyClick = null;
-					const position = pointerPositionAt(effect.gesture.start);
-					if (position) {
-						const anchorSelector = position.allDay
-							? `.all-day-cell[data-day-index="${position.dayIndex}"]`
-							: `.day-column[data-day-index="${position.dayIndex}"]`;
-						openDraft(
-							visibleRange.start.toPlainDate().add({ days: position.dayIndex }),
-							position.minute,
-							position.allDay,
-							calendarPanel.querySelector<HTMLElement>(anchorSelector)
-						);
-					}
-				}
-			} else if (effect.type === 'start' || effect.type === 'preview') {
-				const miniDate = miniDateAt(effect.gesture.current);
-				const miniValues = miniDate
-					? sidebarMoveValues(effect.gesture, miniDate)
-					: null;
-				miniDropDate = miniValues ? miniDate!.toString() : null;
-				const values = miniValues ? null : gestureValues(effect.gesture);
-				pointerPreview = values;
-			} else if (effect.type === 'commit') {
-				stopEdgeAutoScroll();
-				suppressClick = true;
-				window.setTimeout(() => (suppressClick = false), 0);
-				const miniDate = miniDateAt(effect.gesture.current);
-				const values =
-					(miniDate && sidebarMoveValues(effect.gesture, miniDate)) ??
-					gestureValues(effect.gesture);
-				miniDropDate = null;
-				pointerPreview = null;
-				if (!values) {
-					itemState.notice = 'Could not determine the drop position';
-					continue;
-				}
-				if (values.itemId) {
-					const item = itemById(values.itemId);
-					void (async () => {
-						const scope = isRecurring(item)
-							? await chooseRecurrenceScope(false)
-							: 'series';
-						if (!scope || scope === 'future') return;
-						await updateItem(item, {
-							scope,
-							etag: item.etag,
-							seriesEtag: item.seriesEtag,
-							allDay: values.allDay,
-							start: values.start,
-							end: values.end
-						});
-					})().catch((error: unknown) => {
-						itemState.notice =
-							error instanceof Error
-								? error.message
-								: 'Could not save calendar item';
-					});
-				} else {
-					void createPointerDraft(values);
-				}
-			} else if (effect.type === 'cancel') {
-				stopEdgeAutoScroll();
-				pointerPreview = null;
-				miniDropDate = null;
-			}
-		}
-	}
-
-	function stopEdgeAutoScroll(): void {
-		if (autoScrollFrame !== null) cancelAnimationFrame(autoScrollFrame);
-		autoScrollFrame = null;
-		pointerClientY = null;
-	}
-
-	function scheduleEdgeAutoScroll(): void {
-		if (
-			autoScrollFrame !== null ||
-			pointerState.phase !== 'active' ||
-			pointerClientY === null ||
-			!scrollElement
-		) {
-			return;
-		}
-		autoScrollFrame = requestAnimationFrame(() => {
-			autoScrollFrame = null;
-			if (pointerState.phase !== 'active' || pointerClientY === null) return;
-			const bounds = scrollElement.getBoundingClientRect();
-			if (
-				pointerState.current.x < bounds.left ||
-				pointerState.current.x >= bounds.right
-			)
-				return;
-			const edgeSize = 48;
-			let delta = 0;
-			if (pointerClientY < bounds.top + edgeSize) {
-				delta = -Math.min(
-					20,
-					Math.ceil((bounds.top + edgeSize - pointerClientY) / 3)
-				);
-			} else if (pointerClientY > bounds.bottom - edgeSize) {
-				delta = Math.min(
-					20,
-					Math.ceil((pointerClientY - (bounds.bottom - edgeSize)) / 3)
-				);
-			}
-			if (delta === 0) return;
-			const previousScrollTop = scrollElement.scrollTop;
-			scrollElement.scrollTop += delta;
-			if (scrollElement.scrollTop === previousScrollTop) return;
-			dispatchPointer({
-				type: 'move',
-				pointerId: pointerState.pointerId,
-				point: { x: pointerState.current.x, y: pointerState.current.y }
-			});
-			scheduleEdgeAutoScroll();
-		});
-	}
-
-	function dispatchPointer(input: PointerInput): void {
-		const transition = transitionPointer(pointerState, input);
-		pointerState = transition.state;
-		handlePointerEffects(transition.effects);
-	}
-
-	function createPointerDraft(
-		values: NonNullable<typeof pointerPreview>
-	): void {
+	function createPointerDraft(values: PointerPreview): void {
 		selectedItem = null;
 		editorAnchor = null;
 		editorTitle = values.title;
@@ -3219,117 +2520,6 @@
 		editorError = null;
 		editorOpen = true;
 		updateEditorPreview();
-	}
-
-	function handlePointerDown(event: PointerEvent): void {
-		if (pinchActive) return;
-		if (event.pointerType === 'touch' && touchOrigin) {
-			cancelInteraction();
-			return;
-		}
-		if (
-			event.target instanceof Element &&
-			event.target.closest('.time-axis-header')
-		)
-			return;
-		if (settingsOpen) return;
-		if (event.button !== 0 || pointerState.phase !== 'idle') return;
-		const target = pointerTargetAt(event);
-		if (!target) return;
-		if (event.pointerType === 'touch') {
-			touchOrigin = {
-				pointerId: event.pointerId,
-				x: event.clientX,
-				y: event.clientY,
-				target
-			};
-			touchLongPress = window.setTimeout(() => {
-				const origin = touchOrigin;
-				if (!origin || !calendarPanel) return;
-				calendarPanel.setPointerCapture(origin.pointerId);
-				dispatchPointer({
-					type: 'down',
-					pointerId: origin.pointerId,
-					point: { x: origin.x, y: origin.y },
-					target
-				});
-				touchOrigin = null;
-				touchLongPress = null;
-			}, 300);
-			return;
-		}
-		event.preventDefault();
-		calendarPanel.setPointerCapture(event.pointerId);
-		pointerClientY = event.clientY;
-		dispatchPointer({
-			type: 'down',
-			target,
-			pointerId: event.pointerId,
-			point: { x: event.clientX, y: event.clientY },
-			ctrlKey: event.ctrlKey,
-			metaKey: event.metaKey
-		});
-	}
-
-	function handlePointerMove(event: PointerEvent): void {
-		if (touchOrigin && event.pointerId === touchOrigin.pointerId) {
-			const distance = Math.hypot(
-				event.clientX - touchOrigin.x,
-				event.clientY - touchOrigin.y
-			);
-			if (distance > 4 && touchLongPress !== null) {
-				window.clearTimeout(touchLongPress);
-				touchLongPress = null;
-				touchOrigin = null;
-				return;
-			}
-		}
-		if (pointerState.phase === 'idle') return;
-		dispatchPointer({
-			type: 'move',
-			pointerId: event.pointerId,
-			point: { x: event.clientX, y: event.clientY },
-			ctrlKey: event.ctrlKey,
-			metaKey: event.metaKey
-		});
-		pointerClientY = event.clientY;
-		scheduleEdgeAutoScroll();
-	}
-
-	function handlePointerUp(event: PointerEvent): void {
-		if (touchLongPress !== null) {
-			window.clearTimeout(touchLongPress);
-			touchLongPress = null;
-		}
-		if (touchOrigin) {
-			touchOrigin = null;
-			return;
-		}
-		stopEdgeAutoScroll();
-		if (pointerState.phase === 'idle') return;
-		dispatchPointer({
-			type: 'up',
-			pointerId: event.pointerId,
-			point: { x: event.clientX, y: event.clientY },
-			ctrlKey: event.ctrlKey,
-			metaKey: event.metaKey
-		});
-		if (calendarPanel.hasPointerCapture(event.pointerId)) {
-			calendarPanel.releasePointerCapture(event.pointerId);
-		}
-	}
-
-	function handlePointerCancel(event: PointerEvent): void {
-		if (touchLongPress !== null) window.clearTimeout(touchLongPress);
-		touchLongPress = null;
-		touchOrigin = null;
-		stopEdgeAutoScroll();
-		if (pointerState.phase === 'idle') return;
-		dispatchPointer({
-			type: 'cancel',
-			pointerId: event.pointerId,
-			point: { x: event.clientX, y: event.clientY }
-		});
 	}
 
 	onMount(() => {
@@ -3468,37 +2658,7 @@
 			url.searchParams.delete('settings');
 			window.history.replaceState({}, '', url);
 		}
-		try {
-			const storedZoom = Number(localStorage.getItem('zkoyomi.pxPerMin'));
-			if (
-				Number.isFinite(storedZoom) &&
-				storedZoom > 0 &&
-				storedZoom <= MAX_PX_PER_MIN
-			) {
-				pxPerMin = storedZoom;
-			}
-		} catch (error) {
-			itemState.notice =
-				error instanceof Error
-					? error.message
-					: 'Could not restore calendar zoom';
-		}
-		const zoomFitObserver = new ResizeObserver(enforceZoomFit);
-		zoomFitObserver.observe(scrollElement);
-		// Non-passive touch listeners let iOS resize rows instead of zooming the page.
-		const touchChanges = ['touchstart', 'touchend', 'touchcancel'] as const;
-		for (const type of touchChanges)
-			scrollElement.addEventListener(type, handleZoomTouchChange, {
-				passive: false
-			});
-		scrollElement.addEventListener('touchmove', handleZoomTouchMove, {
-			passive: false
-		});
-		// Older WebKit ignores touch-action for page pinch; its proprietary gesture events still cancel it.
-		const cancelPageGesture = (event: Event) => event.preventDefault();
-		const gestureTypes = ['gesturestart', 'gesturechange'] as const;
-		for (const type of gestureTypes)
-			document.addEventListener(type, cancelPageGesture, { passive: false });
+		const detachGestures = gestures.attach();
 		const minuteTimer = window.setInterval(() => {
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
 		}, 60_000);
@@ -3527,14 +2687,7 @@
 		return () => {
 			window.clearInterval(minuteTimer);
 			window.clearInterval(pollTimer);
-			zoomFitObserver.disconnect();
-			for (const type of touchChanges)
-				scrollElement.removeEventListener(type, handleZoomTouchChange);
-			scrollElement.removeEventListener('touchmove', handleZoomTouchMove);
-			for (const type of gestureTypes)
-				document.removeEventListener(type, cancelPageGesture);
-			if (zoomFrame !== null) cancelAnimationFrame(zoomFrame);
-			stopEdgeAutoScroll();
+			detachGestures();
 			window.removeEventListener('focus', refreshOnFocus);
 			window.removeEventListener('keydown', handleKeydown);
 			narrowQuery.removeEventListener('change', updateSidebarLayout);
@@ -3650,7 +2803,7 @@
 			clockZones={[...secondaryAxisZones, displayZone]}
 			{now}
 			timeFormat={preferences.timeFormat}
-			dropDate={miniDropDate}
+			dropDate={gestures.miniDropDate}
 			onSelectDate={(date) => {
 				focusDate = date;
 				initialScrollApplied = false;
@@ -3711,11 +2864,11 @@
 			style:--axis-zone-count={axisZoneIds.length}
 			hidden={!showGrid}
 			bind:this={calendarPanel}
-			onpointerdown={handlePointerDown}
-			onpointermove={handlePointerMove}
-			onpointerup={handlePointerUp}
-			onpointercancel={handlePointerCancel}
-			onlostpointercapture={handlePointerCancel}
+			onpointerdown={gestures.handlePointerDown}
+			onpointermove={gestures.handlePointerMove}
+			onpointerup={gestures.handlePointerUp}
+			onpointercancel={gestures.handlePointerCancel}
+			onlostpointercapture={gestures.handlePointerCancel}
 		>
 			{#if preferenceError}<div class="notice" role="alert">
 					{preferenceError}
@@ -3776,7 +2929,7 @@
 						class:resizable={!item.readOnly}
 						class:completed={item.task?.status === 'COMPLETED'}
 						class:editing={editorOpen && selectedItem?.id === item.id}
-						class:dragging={pointerPreview?.itemId === item.id}
+						class:dragging={gestures.pointerPreview?.itemId === item.id}
 						style={`--calendar-color:${calendarColor(item.calendarId)}; grid-column:${bar.startDayIndex + 2} / ${bar.endDayIndex + 2}; grid-row:${bar.row + 1};`}
 						onclick={(event) => openItem(item, event)}
 						title={barTitle}
@@ -3819,20 +2972,20 @@
 							</span>{/if}
 					</button>
 				{/each}
-				{#if previewBar && pointerPreview}
+				{#if previewBar && gestures.pointerPreview}
 					{@const ghostItem = pointerPreviewItem()}
 					{@const ghostTimes = pointerPreviewTimes()}
 					<div
 						class="item-chip all-day-bar all-day-ghost"
 						class:completed={ghostItem?.task?.status === 'COMPLETED'}
-						style={`--calendar-color:${calendarColor(pointerPreview.calendarId)}; grid-column:${previewBar.startDayIndex + 2} / ${previewBar.endDayIndex + 2}; grid-row:1`}
+						style={`--calendar-color:${calendarColor(gestures.pointerPreview.calendarId)}; grid-column:${previewBar.startDayIndex + 2} / ${previewBar.endDayIndex + 2}; grid-row:1`}
 					>
 						{@render ghostCheck(ghostItem)}
 						{#if ghostTimes}<span class="bar-time bar-time-start">
 								{ghostTimes.start}
 							</span>{/if}
 						<span class="chip-title">
-							{pointerPreview.title || 'New entry'}
+							{gestures.pointerPreview.title || 'New entry'}
 						</span>
 						{#if ghostTimes}<span class="bar-time bar-time-end">
 								{ghostTimes.end}
@@ -3911,19 +3064,19 @@
 			<div
 				class="time-scroll"
 				bind:this={scrollElement}
-				onwheel={handleZoomWheel}
+				onwheel={gestures.handleZoomWheel}
 			>
 				<div
 					class="time-grid"
 					bind:this={gridRoot}
 					style:--day-count={dayDates.length}
-					style:--px-per-min={pxPerMin}
+					style:--px-per-min={gestures.pxPerMin}
 				>
 					<div class="time-axis">
 						{#each axisZoneIds as timeZone (timeZone)}
 							<div class="hour-column">
 								{#each Array.from({ length: 23 }, (_, index) => index + 1) as hour (hour)}
-									{#if pxPerMin >= 0.75 || hour % 2 === 0}
+									{#if gestures.pxPerMin >= 0.75 || hour % 2 === 0}
 										{@const projectedTime = focusDate
 											.toZonedDateTime({
 												timeZone: displayZone,
@@ -3960,7 +3113,7 @@
 								class="create-space"
 								data-day-index={dayIndex}
 								aria-label={`Create entry on ${date.toString()}`}
-								onclick={(event) => createAtPointer(date, event)}
+								onclick={(event) => gestures.createAtPointer(date, event)}
 							></button>
 							<div class="timed-content-area">
 								{#each timedBlocksForDay(dayIndex) as block (`${block.item.id}:${block.startMinute}`)}
@@ -3972,7 +3125,8 @@
 										class:completed={block.item.task?.status === 'COMPLETED'}
 										class:editing={editorOpen &&
 											selectedItem?.id === block.item.id}
-										class:dragging={pointerPreview?.itemId === block.item.id}
+										class:dragging={gestures.pointerPreview?.itemId ===
+											block.item.id}
 										style={`--calendar-color:${calendarColor(block.item.calendarId)}; --top-min:${block.top}; --height-min:${block.height}; --left-frac:${block.leftFraction}; --width-frac:${block.widthFraction};`}
 										title={label.label}
 										aria-label={label.label}
@@ -3996,18 +3150,18 @@
 											</span>{/if}
 									</button>
 								{/each}
-								{#if timePreview && pointerPreview}
+								{#if timePreview && gestures.pointerPreview}
 									{@const ghostItem = pointerPreviewItem()}
 									{@const ghostTimes = pointerPreviewTimes()}
 									<div
 										class="timed-item timed-ghost"
 										class:completed={ghostItem?.task?.status === 'COMPLETED'}
-										style={`--calendar-color:${calendarColor(pointerPreview.calendarId)}; --top-min:${timePreview.top}; --height-min:${timePreview.height}; --left-frac:0; --width-frac:1;`}
+										style={`--calendar-color:${calendarColor(gestures.pointerPreview.calendarId)}; --top-min:${timePreview.top}; --height-min:${timePreview.height}; --left-frac:0; --width-frac:1;`}
 									>
 										{@render ghostCheck(ghostItem)}
 										<span class="timed-item-content">
 											<span class="timed-title">
-												{pointerPreview.title ||
+												{gestures.pointerPreview.title ||
 													'New entry'}{#if ghostTimes}<span
 														class="start-suffix"
 													>
