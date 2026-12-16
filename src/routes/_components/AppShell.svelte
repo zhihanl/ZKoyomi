@@ -13,8 +13,9 @@
 		pointerPreviewTimes as previewTimes,
 		timedPreviewForDay as timedPreviewFor
 	} from '#lib/calendar/grid/previews.js';
-	import { quickAddPlaceholder } from '#lib/calendar/quick-add.js';
 	import { createItemActions } from '#lib/calendar/item-actions.svelte.js';
+	import { createSearchNavigation } from '#lib/calendar/search-navigation.svelte.js';
+	import { createAddSheet } from '#lib/calendar/add-sheet.svelte.js';
 	import {
 		formatDayLabel,
 		formatDayNumber,
@@ -28,13 +29,11 @@
 	import TimeGrid from './TimeGrid.svelte';
 	import AllDayRow from './AllDayRow.svelte';
 	import DayHeadings from './DayHeadings.svelte';
-	import EntryPanel from './EntryPanel.svelte';
-	import RecurrenceDialog from './RecurrenceDialog.svelte';
+	import EntryEditor from './EntryEditor.svelte';
 	import SearchDialog from './SearchDialog.svelte';
 	import MobileDock from './MobileDock.svelte';
 	import AddSheet from './AddSheet.svelte';
 	import TimeAxisHeader from './TimeAxisHeader.svelte';
-	import { isRecurring } from '#lib/calendar/recurrence.js';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import { createReminderSettings } from '#lib/calendar/reminder-settings.svelte.js';
 	import { createPreferenceState } from '#lib/calendar/preference-state.svelte.js';
@@ -48,8 +47,7 @@
 	import { handleShellKeydown } from '#lib/calendar/shell-shortcuts.js';
 	import {
 		createItemStore,
-		getPrefetchRange,
-		type ItemCreate
+		getPrefetchRange
 	} from '#lib/calendar/client-store.js';
 	import { createClock } from '#lib/calendar/tasks/clock.js';
 	import { taskCounts } from '#lib/calendar/tasks/derive.js';
@@ -69,8 +67,7 @@
 		minutesFromLocalMidnight,
 		calendarViewRange,
 		daysInCalendarView,
-		navigationStepDays,
-		toDisplayZone
+		navigationStepDays
 	} from '#lib/calendar/time.js';
 	import type {
 		CalendarItem,
@@ -144,8 +141,6 @@
 		'general'
 	);
 	let settingsTrigger: HTMLElement | null = null;
-	let searchOpen = $state(false);
-	let addSheetOpen = $state(false);
 	let workspaceElement = $state<HTMLDivElement | null>(null);
 	let gridScroller = $state<HTMLDivElement | null>(null);
 	const itemState = $state({
@@ -310,6 +305,70 @@
 	const updateItem = itemActions.updateItem;
 	const deleteSelectedItem = itemActions.deleteSelectedItem;
 	const toggleTaskCompletion = itemActions.toggleTaskCompletion;
+	const search = createSearchNavigation({
+		get showGrid() {
+			return showGrid;
+		},
+		get displayZone() {
+			return displayZone;
+		},
+		get calendars() {
+			return calendars;
+		},
+		get editor() {
+			return editor;
+		},
+		findTask: (itemId) => taskStore.find(itemId),
+		findItem: (itemId) => itemState.items.find((entry) => entry.id === itemId),
+		setCalendarVisibility: (ids, visible) =>
+			calendarState.setCalendarVisibility(ids, visible),
+		focusDate: (date) => (focusDate = date),
+		suppressInitialScroll: () => (initialScrollApplied = true),
+		updateItem: (item, patch) => itemActions.updateItem(item, patch)
+	});
+	const searchOpen = $derived(search.searchOpen);
+	const openSearch = search.openSearch;
+	const closeSearch = search.closeSearch;
+	const openSearchResult = search.openSearchResult;
+	const toggleSearchCompletion = search.toggleSearchCompletion;
+	const addSheet = createAddSheet({
+		get tasksMode() {
+			return tasksMode;
+		},
+		get currentTaskView() {
+			return currentTaskView;
+		},
+		get calendars() {
+			return calendars;
+		},
+		get defaultTaskCalendar() {
+			return defaultTaskCalendar;
+		},
+		get clockNow() {
+			return clockNow;
+		},
+		get displayZone() {
+			return displayZone;
+		},
+		get focusDate() {
+			return focusDate;
+		},
+		set focusDate(date) {
+			focusDate = date;
+			initialScrollApplied = false;
+		},
+		taskStore,
+		writableCalendarId: () => editor.writableCalendarId(),
+		createItem: (request) => itemStore.create(request),
+		refreshRecurringViews: () => itemActions.refreshRecurringViews()
+	});
+	const addSheetOpen = $derived(addSheet.open);
+	const addSheetDefaults = $derived(addSheet.defaults);
+	const focusQuickAdd = addSheet.focusQuickAdd;
+	const openAddSheet = addSheet.openAddSheet;
+	const closeAddSheet = addSheet.closeAddSheet;
+	const handleAddSheetCreated = addSheet.handleAddSheetCreated;
+	const quickAdd = addSheet.quickAdd;
 	const gestures = createGridGestures({
 		get scrollElement() {
 			return scrollElement!;
@@ -481,15 +540,6 @@
 	const visibleItems = $derived(
 		itemState.items.filter((item) => visibleCalendars.has(item.calendarId))
 	);
-	const editorCalendars = $derived.by(() => {
-		const selectedCalendarId = editor.selectedItem?.calendarId;
-		const itemCalendar = selectedCalendarId
-			? calendars.find((calendar) => calendar.id === selectedCalendarId)
-			: null;
-		return calendars.filter((calendar) =>
-			itemCalendar ? calendar.sourceId === itemCalendar.sourceId : true
-		);
-	});
 	const timedLayout = $derived(
 		layoutTimedItems(
 			visibleItems.filter((item) => !item.allDay),
@@ -551,81 +601,6 @@
 	function goToday(): void {
 		focusDate = Temporal.Now.zonedDateTimeISO(displayZone).toPlainDate();
 		initialScrollApplied = false;
-	}
-
-	function openSearch(): void {
-		if (!showGrid || searchOpen) return;
-		searchOpen = true;
-	}
-
-	function closeSearch(): void {
-		if (!searchOpen) return;
-		searchOpen = false;
-		void tick().then(() =>
-			document
-				.querySelector<HTMLButtonElement>('button[aria-label="Search entries"]')
-				?.focus()
-		);
-	}
-
-	/** Resolves with the first element matching `selector` within `timeoutMs`. */
-	function waitForElement(
-		selector: string,
-		timeoutMs = 4000
-	): Promise<HTMLElement | null> {
-		return new Promise((resolve) => {
-			const deadline = performance.now() + timeoutMs;
-			const check = () => {
-				const element = document.querySelector<HTMLElement>(selector);
-				if (element) resolve(element);
-				else if (performance.now() > deadline) resolve(null);
-				else requestAnimationFrame(check);
-			};
-			check();
-		});
-	}
-
-	async function openSearchResult(item: CalendarItem): Promise<void> {
-		closeSearch();
-		if (editor.editorOpen) editor.closeEditor();
-		const selector = (attribute: string) =>
-			`[${attribute}="${CSS.escape(item.id)}"]`;
-		const nextFrame = () =>
-			new Promise<void>((done) => requestAnimationFrame(() => done()));
-		if (item.start === null) {
-			await goto(resolve('/tasks/[view=taskView]', { view: 'inbox' }));
-			const row = await waitForElement(selector('data-task-id'));
-			if (!row) return;
-			row.scrollIntoView({ block: 'center' });
-			editor.openTask(taskStore.find(item.id) ?? item, row);
-			return;
-		}
-		const calendar = calendars.find((entry) => entry.id === item.calendarId);
-		if (calendar && !calendar.visible)
-			setCalendarVisibility([calendar.id], true);
-		focusDate =
-			item.start instanceof Temporal.PlainDate
-				? item.start
-				: toDisplayZone(item.start, displayZone).toPlainDate();
-		const element = await waitForElement(selector('data-item-id'));
-		if (!element) return;
-		// Suppress the range-change scroll so the entry stays in view.
-		initialScrollApplied = true;
-		await nextFrame();
-		element.scrollIntoView({ block: 'center' });
-		editor.openTask(
-			itemState.items.find((entry) => entry.id === item.id) ?? item,
-			element
-		);
-	}
-
-	function toggleSearchCompletion(item: CalendarItem): Promise<CalendarItem> {
-		if (!item.task) throw new Error('Only tasks can be completed');
-		return updateItem(item, {
-			scope: item.recurrence ? 'occurrence' : 'series',
-			etag: item.etag,
-			status: item.task.status === 'COMPLETED' ? 'NEEDS-ACTION' : 'COMPLETED'
-		});
 	}
 
 	function timedBlocksForDay(dayIndex: number) {
@@ -745,13 +720,6 @@
 		});
 	}
 
-	/** Focuses a task view's quick-add field, or opens the sheet when none is offered. */
-	function focusQuickAdd(): void {
-		const field = document.querySelector<HTMLElement>('[data-quick-add]');
-		if (field) field.focus();
-		else openAddSheet();
-	}
-
 	const nextFreeSlot = (date: PlainDate) =>
 		freeSlotOn(visibleItems, date, {
 			displayZone,
@@ -759,86 +727,6 @@
 			currentMinute,
 			snapMinutes
 		});
-
-	/** Where the mobile add sheet sends entries: the task view's destination, or an event on the focused date. */
-	const addSheetDefaults = $derived.by(() => {
-		if (tasksMode) {
-			const viewed =
-				currentTaskView?.startsWith('calendar:') === true
-					? (calendars.find(
-							(calendar) => calendar.id === currentTaskView.slice(9)
-						) ?? null)
-					: null;
-			const destination =
-				viewed && !viewed.readOnly ? viewed : defaultTaskCalendar;
-			const today = clockNow.toZonedDateTimeISO(displayZone).toPlainDate();
-			return {
-				kind: 'task' as const,
-				calendarId: destination?.id ?? null,
-				date:
-					currentTaskView === 'today'
-						? today
-						: currentTaskView === 'tomorrow'
-							? today.add({ days: 1 })
-							: null
-			};
-		}
-		return {
-			kind: 'event' as const,
-			calendarId: editor.writableCalendarId() || null,
-			date: focusDate
-		};
-	});
-
-	let addSheetReturnFocus: HTMLElement | null = null;
-
-	function openAddSheet(): void {
-		if (addSheetOpen) return;
-		addSheetReturnFocus =
-			document.activeElement instanceof HTMLElement
-				? document.activeElement
-				: null;
-		addSheetOpen = true;
-	}
-
-	function closeAddSheet(): void {
-		addSheetOpen = false;
-		void tick().then(() => {
-			const dockButton = document.querySelector<HTMLButtonElement>(
-				'.dock [aria-label="Add entry"]'
-			);
-			(dockButton ?? addSheetReturnFocus)?.focus();
-			addSheetReturnFocus = null;
-		});
-	}
-
-	function handleAddSheetCreated(created: CalendarItem): void {
-		if (!tasksMode && created.start) {
-			const date =
-				created.start instanceof Temporal.PlainDate
-					? created.start
-					: created.start.withTimeZone(displayZone).toPlainDate();
-			if (!date.equals(focusDate)) {
-				focusDate = date;
-				initialScrollApplied = false;
-			}
-		}
-		closeAddSheet();
-	}
-
-	/** Creates a quick entry; tasks appear immediately as a pending placeholder. */
-	async function quickAdd(request: ItemCreate): Promise<CalendarItem> {
-		const placeholder = quickAddPlaceholder(request);
-		if (placeholder) taskStore.upsertLocal(placeholder);
-		try {
-			const created = await itemStore.create(request);
-			taskStore.upsertLocal(created);
-			if (isRecurring(created)) await refreshRecurringViews();
-			return created;
-		} finally {
-			if (placeholder) taskStore.removeLocal(placeholder.id);
-		}
-	}
 
 	onMount(() => {
 		const themeQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -1228,13 +1116,6 @@
 		</section>
 	</div>
 
-	{#if editor.scopeDialog}
-		<RecurrenceDialog
-			{...editor.scopeDialog}
-			onChoose={editor.finishRecurrenceScope}
-		/>
-	{/if}
-
 	{#if narrowScreen && mounted}
 		<MobileDock
 			mode={tasksMode ? 'tasks' : 'calendar'}
@@ -1272,49 +1153,11 @@
 		/>
 	{/if}
 
-	<EntryPanel
-		open={editor.editorOpen}
-		selectedItem={editor.selectedItem}
-		anchor={editor.editorAnchor}
-		calendars={editorCalendars}
-		editorTitle={editor.draft.title}
-		editorLocation={editor.draft.location}
-		editorDescription={editor.draft.description}
-		editorAvailability={editor.draft.availability}
-		editorVisibility={editor.draft.visibility}
-		editorTimeZone={editor.draft.timeZone}
-		editorRecurrence={editor.draft.recurrence}
-		editorReminders={editor.draft.reminders}
-		editorParticipants={editor.draft.participants}
-		editorKind={editor.draft.kind}
-		editorCalendarId={editor.draft.calendarId}
-		editorAllDay={editor.draft.allDay}
-		editorStart={editor.draft.start}
-		editorEnd={editor.draft.end}
-		editorCompleted={editor.draft.completed}
-		editorError={editor.editorError ?? editor.editorDateError}
-		allDayReminderTime={preferences.allDayReminderTime ?? '08:00'}
-		timeFormat={preferences.timeFormat}
-		showSource={preferences.showEntrySource ?? false}
-		onClose={editor.closeEditor}
-		onSave={editor.saveEntry}
+	<EntryEditor
+		{editor}
+		{calendars}
+		{preferences}
 		onDelete={deleteSelectedItem}
-		onTitleChange={editor.changeEditorTitle}
-		onLocationChange={(value) => (editor.draft.location = value)}
-		onDescriptionChange={(value) => (editor.draft.description = value)}
-		onAvailabilityChange={(value) => (editor.draft.availability = value)}
-		onVisibilityChange={(value) => (editor.draft.visibility = value)}
-		onTimeZoneChange={editor.changeEditorTimeZone}
-		onRecurrenceChange={(value) => (editor.draft.recurrence = value)}
-		onRemindersChange={(value) => (editor.draft.reminders = value)}
-		onParticipantsChange={(value) => (editor.draft.participants = value)}
-		onKindChange={editor.changeEditorKind}
-		onCalendarChange={editor.changeEditorCalendar}
-		onAllDayChange={editor.changeEditorAllDay}
-		onStartChange={editor.changeEditorStart}
-		onEndChange={editor.changeEditorEnd}
-		onCompletedChange={(value) => (editor.draft.completed = value)}
-		onRespond={editor.respondToInvitation}
 	/>
 	{#if settingsOpen}
 		<SettingsPanel
