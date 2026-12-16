@@ -136,7 +136,8 @@ function fixture() {
 	return { root, remote, git, faults, data, run, read };
 }
 
-describe('archive workflow', () => {
+// Each step spawns git and tool shims, so these suites run far longer than ordinary unit tests.
+describe('archive workflow', { timeout: 30_000 }, () => {
 	it('archives with synchronization or explicit skip, and retries without duplicate notes', () => {
 		for (const skip of ['false', 'true']) {
 			const f = fixture();
@@ -191,7 +192,7 @@ describe('archive workflow', () => {
 	});
 });
 
-describe('release workflow', () => {
+describe('release workflow', { timeout: 60_000 }, () => {
 	it('publishes an annotated Git release and matching multi-platform version/latest images', () => {
 		const f = fixture();
 		const result = f.run('release', 'patch');
