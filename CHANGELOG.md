@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-16
+
 <!-- openspec-archive: 2026-12-16-fix-all-day-end-dates -->
 
 ### fix-all-day-end-dates
