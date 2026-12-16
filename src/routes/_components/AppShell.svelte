@@ -23,40 +23,15 @@
 	import TimeAxisHeader from './TimeAxisHeader.svelte';
 	import { detachesOccurrence, isRecurring } from '#lib/calendar/recurrence.js';
 	import SettingsPanel from './SettingsPanel.svelte';
-	import {
-		disableReminderNotifications,
-		enableReminderNotifications,
-		notificationStatus,
-		refreshReminderRegistration,
-		sendTestReminderNotification,
-		type NotificationStatus
-	} from '#lib/calendar/notifications.js';
+	import { createReminderSettings } from '#lib/calendar/reminder-settings.svelte.js';
+	import { createPreferenceState } from '#lib/calendar/preference-state.svelte.js';
 	import {
 		defaultPreferences,
 		defaultReminders,
-		readPreferences,
 		resolveDefaultTaskCalendar,
-		resolveTheme,
-		savePreferences,
-		validatePreferences,
-		type GeneralPreferences
+		resolveTheme
 	} from '#lib/calendar/preferences.js';
-	import {
-		defaultTimeAxisPreferences,
-		readTimeAxisPreferences,
-		saveTimeAxisPreferences,
-		validateTimeAxisPreferences,
-		type TimeAxisPreferences
-	} from '#lib/calendar/time-axis-preferences.js';
-	import {
-		actionForEvent,
-		defaultShortcutPreferences,
-		readShortcutPreferences,
-		resolveBindings,
-		saveShortcutPreferences,
-		validateShortcutPreferences,
-		type ShortcutPreferences
-	} from '#lib/calendar/shortcuts.js';
+	import { actionForEvent, resolveBindings } from '#lib/calendar/shortcuts.js';
 	import {
 		ApiResponseError,
 		RecurrenceChangeError,
@@ -115,13 +90,39 @@
 	let clockNow = $state(Temporal.Now.instant());
 	let calendarsLoaded = $state(false);
 	let savedGridScroll: number | null = null;
-	let preferences = $state<GeneralPreferences>({ ...defaultPreferences });
-	let timeAxisPreferences = $state<TimeAxisPreferences>({
-		...defaultTimeAxisPreferences
+	const prefs = createPreferenceState({
+		afterGeneralChange(valid, previous) {
+			gestures.cancelInteraction();
+			if (valid.defaultView && valid.defaultView !== previous.defaultView)
+				wideViewMode = valid.defaultView;
+			if (
+				valid.timeZone !== previous.timeZone ||
+				valid.allDayReminderTime !== previous.allDayReminderTime
+			)
+				reminders.syncReminderRegistration();
+			taskTimeFormat.set(valid.timeFormat);
+			now = Temporal.Now.zonedDateTimeISO(displayZone);
+			initialScrollApplied = false;
+		}
 	});
-	let shortcutPreferences = $state<ShortcutPreferences>({
-		...defaultShortcutPreferences
+	const preferences = $derived(prefs.preferences);
+	const timeAxisPreferences = $derived(prefs.timeAxisPreferences);
+	const shortcutPreferences = $derived(prefs.shortcutPreferences);
+	const preferenceError = $derived(prefs.preferenceError);
+	const changePreferences = prefs.changePreferences;
+	const changeShortcuts = prefs.changeShortcuts;
+	const changeTimeAxisPreferences = prefs.changeTimeAxisPreferences;
+	const toggleTimeAxis = prefs.toggleTimeAxis;
+	const reminders = createReminderSettings({
+		get displayZone() {
+			return displayZone;
+		},
+		get preferences() {
+			return preferences;
+		},
+		changePreferences: (value) => prefs.changePreferences(value)
 	});
+	const badgePermission = $derived(reminders.badgePermission);
 	const shortcutBindings = $derived(resolveBindings(shortcutPreferences));
 	const displayZone = $derived(
 		preferences.timeZone === 'auto'
@@ -136,15 +137,6 @@
 	);
 	const axisZoneIds = $derived([...visibleAxisZones, displayZone]);
 	const snapMinutes = $derived(preferences.snapMinutes);
-	let preferenceError = $state<string | null>(null);
-	let badgePermission = $state<typeof Notification.permission | null>(null);
-	let badgePermissionPending = $state(false);
-	let badgePermissionError = $state<string | null>(null);
-	let reminderNotifications = $state<NotificationStatus>('unsupported');
-	let reminderNotificationsPending = $state(false);
-	let reminderNotificationsError = $state<string | null>(null);
-	let reminderNotificationsNotice = $state<string | null>(null);
-	let reminderCalendarSyncFailed = $state(false);
 	let settingsOpen = $state(false);
 	let sidebarOpen = $state(true);
 	let narrowScreen = $state(false);
@@ -688,180 +680,6 @@
 	function closeSettings(): void {
 		settingsOpen = false;
 		void tick().then(() => settingsTrigger?.focus());
-	}
-
-	async function enableHomeScreenBadge(): Promise<void> {
-		if (badgePermission !== 'default' || badgePermissionPending) return;
-		badgePermissionPending = true;
-		badgePermissionError = null;
-		try {
-			badgePermission = await Notification.requestPermission();
-		} catch (error) {
-			badgePermissionError =
-				error instanceof Error
-					? error.message
-					: 'Could not request badge permission';
-		} finally {
-			badgePermissionPending = false;
-		}
-	}
-
-	function deviceRegistration() {
-		return {
-			timeZone: displayZone,
-			allDayReminderTime: preferences.allDayReminderTime ?? '08:00',
-			mutedCalendarIds: preferences.mutedCalendarIds ?? []
-		};
-	}
-
-	async function toggleReminderNotifications(enable: boolean): Promise<void> {
-		if (reminderNotificationsPending) return;
-		reminderNotificationsPending = true;
-		reminderNotificationsError = null;
-		reminderNotificationsNotice = null;
-		try {
-			reminderNotifications = enable
-				? await enableReminderNotifications(deviceRegistration())
-				: await disableReminderNotifications();
-			if (enable && reminderNotifications === 'enabled' && badgePermission)
-				badgePermission = Notification.permission;
-			reminderCalendarSyncFailed = false;
-		} catch (error) {
-			reminderNotificationsError =
-				error instanceof Error
-					? error.message
-					: 'Could not change reminder notifications';
-			reminderNotifications = await notificationStatus().catch(
-				() => reminderNotifications
-			);
-		} finally {
-			reminderNotificationsPending = false;
-		}
-	}
-
-	async function changeReminderCalendars(
-		mutedCalendarIds: string[]
-	): Promise<void> {
-		if (reminderNotificationsPending) return;
-		if (!changePreferences({ ...preferences, mutedCalendarIds })) return;
-		reminderNotificationsError = null;
-		reminderNotificationsNotice = null;
-		reminderCalendarSyncFailed = false;
-		if (reminderNotifications !== 'enabled') return;
-		reminderNotificationsPending = true;
-		try {
-			const refreshed = await refreshReminderRegistration(deviceRegistration());
-			if (!refreshed)
-				throw new Error('Enable reminder notifications on this device first');
-		} catch (error) {
-			reminderCalendarSyncFailed = true;
-			reminderNotificationsError =
-				'Calendar choices are saved in this browser but could not be applied on the server. ' +
-				(error instanceof Error ? error.message : 'Could not update reminders');
-		} finally {
-			reminderNotificationsPending = false;
-		}
-	}
-
-	async function sendTestNotification(): Promise<void> {
-		if (reminderNotificationsPending) return;
-		reminderNotificationsPending = true;
-		reminderNotificationsError = null;
-		reminderNotificationsNotice = null;
-		try {
-			await sendTestReminderNotification();
-			reminderNotificationsNotice =
-				'Test notification sent. It should appear on this device shortly.';
-		} catch (error) {
-			reminderNotificationsError =
-				error instanceof Error
-					? error.message
-					: 'Could not send a test notification';
-			reminderNotifications = await notificationStatus().catch(
-				() => reminderNotifications
-			);
-		} finally {
-			reminderNotificationsPending = false;
-		}
-	}
-
-	/** Keeps the server's copy of this device's zone and all-day time current. */
-	function syncReminderRegistration(): void {
-		if (reminderNotifications !== 'enabled') return;
-		void refreshReminderRegistration(deviceRegistration()).catch(
-			(error: unknown) => {
-				reminderNotificationsError =
-					error instanceof Error
-						? error.message
-						: 'Could not update reminder registration';
-			}
-		);
-	}
-
-	function changePreferences(value: GeneralPreferences): boolean {
-		try {
-			const valid = validatePreferences(value);
-			savePreferences(localStorage, valid);
-			gestures.cancelInteraction();
-			if (valid.defaultView && valid.defaultView !== preferences.defaultView)
-				wideViewMode = valid.defaultView;
-			const registrationChanged =
-				valid.timeZone !== preferences.timeZone ||
-				valid.allDayReminderTime !== preferences.allDayReminderTime;
-			preferences = valid;
-			if (registrationChanged) syncReminderRegistration();
-			taskTimeFormat.set(valid.timeFormat);
-			now = Temporal.Now.zonedDateTimeISO(displayZone);
-			initialScrollApplied = false;
-			preferenceError = null;
-			return true;
-		} catch (error) {
-			preferenceError =
-				error instanceof Error
-					? error.message
-					: 'Could not save General preferences';
-			preferences = { ...preferences };
-			return false;
-		}
-	}
-
-	function changeShortcuts(value: ShortcutPreferences): boolean {
-		try {
-			const valid = validateShortcutPreferences(value);
-			saveShortcutPreferences(localStorage, valid);
-			shortcutPreferences = valid;
-			preferenceError = null;
-			return true;
-		} catch (error) {
-			preferenceError =
-				error instanceof Error
-					? error.message
-					: 'Could not save keyboard shortcuts';
-			return false;
-		}
-	}
-
-	function changeTimeAxisPreferences(value: TimeAxisPreferences): boolean {
-		try {
-			const valid = validateTimeAxisPreferences(value);
-			saveTimeAxisPreferences(localStorage, valid);
-			timeAxisPreferences = valid;
-			preferenceError = null;
-			return true;
-		} catch (error) {
-			preferenceError =
-				error instanceof Error
-					? error.message
-					: 'Could not save time-axis preferences';
-			return false;
-		}
-	}
-
-	function toggleTimeAxis(): void {
-		changeTimeAxisPreferences({
-			...timeAxisPreferences,
-			collapsed: !timeAxisPreferences.collapsed
-		});
 	}
 
 	function pruneCalendarState(affected: ReadonlySet<string>): void {
@@ -1698,49 +1516,14 @@
 			}
 		};
 		document.addEventListener('pointerdown', closeDrawerOutside);
-		try {
-			preferences = readPreferences(localStorage);
-			taskTimeFormat.set(preferences.timeFormat);
-			wideViewMode = preferences.defaultView ?? 'week';
-		} catch (error) {
-			preferenceError =
-				error instanceof Error
-					? error.message
-					: 'Could not restore General preferences';
-		}
-		try {
-			timeAxisPreferences = readTimeAxisPreferences(localStorage);
-		} catch (error) {
-			preferenceError =
-				error instanceof Error
-					? error.message
-					: 'Could not restore time-axis preferences';
-			timeAxisPreferences = { ...defaultTimeAxisPreferences };
-		}
-		try {
-			shortcutPreferences = readShortcutPreferences(localStorage);
-		} catch (error) {
-			preferenceError =
-				error instanceof Error
-					? error.message
-					: 'Could not restore keyboard shortcuts';
-			shortcutPreferences = { ...defaultShortcutPreferences };
-		}
+		prefs.restore();
+		taskTimeFormat.set(preferences.timeFormat);
+		wideViewMode = preferences.defaultView ?? 'week';
 		now = Temporal.Now.zonedDateTimeISO(displayZone);
 		focusDate = now.toPlainDate();
 		mounted = true;
 		gridScroller = scrollElement;
-		const supportsHomeScreenBadge =
-			window.matchMedia('(display-mode: standalone)').matches &&
-			typeof navigator.setAppBadge === 'function' &&
-			typeof Notification !== 'undefined';
-		if (supportsHomeScreenBadge) badgePermission = Notification.permission;
-		void notificationStatus()
-			.then((status) => {
-				reminderNotifications = status;
-				syncReminderRegistration();
-			})
-			.catch(() => undefined);
+		reminders.initialize();
 		const requestedDate = new URL(window.location.href).searchParams.get(
 			'date'
 		);
@@ -1805,7 +1588,7 @@
 		}, 60_000);
 		const refreshOnFocus = async () => {
 			if (document.visibilityState === 'visible') {
-				if (supportsHomeScreenBadge) badgePermission = Notification.permission;
+				reminders.refreshBadgePermission();
 				try {
 					await Promise.all([loadCalendars(), loadPresentation()]);
 					await Promise.all([
@@ -2444,17 +2227,17 @@
 			{preferences}
 			{preferenceError}
 			{badgePermission}
-			{badgePermissionPending}
-			{badgePermissionError}
-			onEnableBadge={enableHomeScreenBadge}
-			{reminderNotifications}
-			{reminderNotificationsPending}
-			{reminderNotificationsError}
-			{reminderNotificationsNotice}
-			{reminderCalendarSyncFailed}
-			onToggleReminderNotifications={toggleReminderNotifications}
-			onSendTestNotification={sendTestNotification}
-			onReminderCalendarsChange={changeReminderCalendars}
+			badgePermissionPending={reminders.badgePermissionPending}
+			badgePermissionError={reminders.badgePermissionError}
+			onEnableBadge={reminders.enableHomeScreenBadge}
+			reminderNotifications={reminders.reminderNotifications}
+			reminderNotificationsPending={reminders.reminderNotificationsPending}
+			reminderNotificationsError={reminders.reminderNotificationsError}
+			reminderNotificationsNotice={reminders.reminderNotificationsNotice}
+			reminderCalendarSyncFailed={reminders.reminderCalendarSyncFailed}
+			onToggleReminderNotifications={reminders.toggleReminderNotifications}
+			onSendTestNotification={reminders.sendTestNotification}
+			onReminderCalendarsChange={reminders.changeReminderCalendars}
 			{timeAxisPreferences}
 			{shortcutPreferences}
 			{displayZone}
