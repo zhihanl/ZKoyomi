@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-16
+
 <!-- openspec-archive: 2026-12-16-refactor-shell-and-speed-up-releases -->
 
 ### refactor-shell-and-speed-up-releases
