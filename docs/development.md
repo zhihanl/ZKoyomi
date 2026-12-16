@@ -80,7 +80,15 @@ browser projects. Run app-based recipes sequentially: they share the
 development dependency volume.
 
 Browser tests are kept to roughly one per capability requirement covering its
-primary scenario; logic beyond that belongs in unit tests. The production image
+primary scenario; logic beyond that belongs in unit tests. `just lint` also fails
+when a file under `src/` grows past 800 lines (1,000 for `AppShell.svelte`);
+split along a component's sections or extract a rune module instead of raising
+the limit in `scripts/check-file-sizes.sh`. Styles shared by several
+components, or by the sections of a split component, live in `src/app.css`
+with a component-root prefix (for example `.quick-entry .dot`,
+`.source-controls :where(button)`); keep component style blocks for rules only
+that component's own markup uses, since a Svelte style block never reaches
+child components. The production image
 is cross-built: the application bundle and runtime dependencies are produced
 once on the build machine and copied into both architecture images, which
 `tests/unit/native-dependencies.test.ts` keeps safe by rejecting runtime
