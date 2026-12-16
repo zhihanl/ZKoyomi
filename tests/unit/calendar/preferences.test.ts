@@ -115,6 +115,33 @@ describe('General preferences', () => {
 		).toBe('three-day');
 	});
 
+	it('validates the startup screen and raw entry data debugging flag', () => {
+		const legacy = JSON.stringify({
+			version: 1,
+			firstDayOfWeek: 1,
+			theme: 'light',
+			timeZone: 'auto',
+			snapMinutes: 15
+		});
+		expect(readPreferences({ getItem: () => legacy })).toMatchObject({
+			startScreen: 'calendar',
+			showEntrySource: false
+		});
+		expect(
+			validatePreferences({
+				...defaultPreferences,
+				startScreen: 'today',
+				showEntrySource: true
+			})
+		).toMatchObject({ startScreen: 'today', showEntrySource: true });
+		expect(() =>
+			validatePreferences({ ...defaultPreferences, startScreen: 'tasks' })
+		).toThrow(/invalid/);
+		expect(() =>
+			validatePreferences({ ...defaultPreferences, showEntrySource: 'yes' })
+		).toThrow(/invalid/);
+	});
+
 	it('validates reminder defaults and the all-day reminder time', () => {
 		const legacy = JSON.stringify({
 			version: 1,

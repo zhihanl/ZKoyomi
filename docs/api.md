@@ -9,7 +9,12 @@ The read API contracts are:
 - `GET /api/items?from=<ISO>&to=<ISO>` returns `CalendarItem[]`; `start`, `end`,
   `task.start`, `task.due`, and `task.completedAt` are serialized as Temporal
   strings. Undated tasks have `start` and `end` of `null`, `allDay: false`, and
-  `task.timing` of `"undated"`; they never appear in range results.
+  `task.timing` of `"undated"`; they never appear in range results. CalDAV
+  tasks are fetched without a server-side VTODO time range and recurring
+  occurrences are expanded and range-filtered by the app, so servers whose
+  VTODO time-range filter ignores `RRULE` (sabre/dav: Nextcloud, Baikal) still
+  return every occurrence; the download is cached per collection version and
+  shared with `GET /api/tasks`.
 - `GET /api/tasks` returns the task snapshot as `CalendarItem[]` for every
   CalDAV calendar that supports tasks. Google calendars are not included. The
   snapshot contains all open tasks, including undated ones. Each recurring task
@@ -46,6 +51,12 @@ Completing one occurrence of a recurring task uses `scope: "occurrence"`.
 task drafts may omit both `start` and `end` (or send `null`) to create an
 undated task. It returns the created `CalendarItem` with Temporal values serialized as
 strings. `DELETE /api/items/:id` returns `204 No Content` after deletion.
+`GET /api/items/:id/source` returns the provider's stored object for debugging
+as `{ provider, contentType, href?, etag, data }`: CalDAV entries give
+`text/calendar` with the complete calendar object text and its object URL,
+Google entries give `application/json` with the event resource pretty-printed
+(an occurrence returns that instance). The response is never cached and a
+missing object returns 404.
 Errors use a non-2xx status and JSON
 `{ "error": string, "conflict"?: true }`; provider precondition failures use
 HTTP 409 and set `conflict: true`.

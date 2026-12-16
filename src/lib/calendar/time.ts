@@ -19,6 +19,11 @@ export function daysInCalendarView(mode: CalendarViewMode): number {
 	}
 }
 
+/** Days previous/next move the focused date: a week slides by weeks, the rest by one day. */
+export function navigationStepDays(mode: CalendarViewMode): number {
+	return mode === 'week' ? 7 : 1;
+}
+
 export function calendarViewRange(
 	value: ZonedDateTime,
 	mode: CalendarViewMode,

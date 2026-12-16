@@ -390,8 +390,97 @@ test.describe('touchscreen calendar zoom', () => {
 			false
 		);
 		await expect(grid).toHaveCSS('--px-per-min', '1');
-		await expect(scroll).toHaveCSS('touch-action', 'pan-x pan-y');
+		await expect(scroll).toHaveCSS('touch-action', 'pan-y');
 		await touch(page, 'touchend', []);
+	});
+
+	test('swipes between days without scrolling, ignores vertical drags, and navigates once per gesture', async ({
+		page
+	}) => {
+		await setup(page);
+		await page.goto('/');
+		await expect(dock(page)).toBeVisible();
+		const heading = page.getByRole('heading', { level: 1 });
+		await expect(heading).toHaveText('Monday, December 7, 2026');
+		const scroll = page.locator('.time-scroll');
+		await expect(scroll).toHaveCSS('touch-action', 'pan-y');
+		await scroll.evaluate((element) => (element.scrollTop = 300));
+
+		await touch(page, 'touchstart', [{ id: 1, x: 200, y: 200 }]);
+		expect(await touch(page, 'touchmove', [{ id: 1, x: 194, y: 202 }])).toBe(
+			false
+		);
+		expect(await touch(page, 'touchmove', [{ id: 1, x: 170, y: 204 }])).toBe(
+			true
+		);
+		await expect(heading).toHaveText('Monday, December 7, 2026');
+		expect(await touch(page, 'touchmove', [{ id: 1, x: 130, y: 206 }])).toBe(
+			true
+		);
+		await expect(heading).toHaveText('Tuesday, December 8, 2026');
+		await touch(page, 'touchmove', [{ id: 1, x: 40, y: 206 }]);
+		await touch(page, 'touchend', []);
+		await expect(heading).toHaveText('Tuesday, December 8, 2026');
+
+		await touch(page, 'touchstart', [{ id: 2, x: 200, y: 200 }]);
+		expect(await touch(page, 'touchmove', [{ id: 2, x: 206, y: 240 }])).toBe(
+			false
+		);
+		expect(await touch(page, 'touchmove', [{ id: 2, x: 120, y: 260 }])).toBe(
+			false
+		);
+		await touch(page, 'touchend', []);
+		await expect(heading).toHaveText('Tuesday, December 8, 2026');
+
+		await touch(page, 'touchstart', [{ id: 3, x: 100, y: 200 }]);
+		await touch(page, 'touchmove', [{ id: 3, x: 170, y: 200 }]);
+		await touch(page, 'touchend', []);
+		await expect(heading).toHaveText('Monday, December 7, 2026');
+		await expect(page.locator('.time-grid')).toHaveCSS('--px-per-min', '1');
+		expect((await geometry(page)).pageScale).toBe(1);
+	});
+
+	test('locks page zoom outside the grid and keeps quick add at 16px', async ({
+		page
+	}) => {
+		await setup(page);
+		await page.goto('/');
+		await expect(dock(page)).toBeVisible();
+		const lock = await page.evaluate(() => {
+			const gesture = new Event('gesturestart', {
+				bubbles: true,
+				cancelable: true
+			});
+			document.body.dispatchEvent(gesture);
+			return {
+				viewport: document
+					.querySelector('meta[name="viewport"]')
+					?.getAttribute('content'),
+				rootTouchAction: getComputedStyle(document.body).touchAction,
+				gesturePrevented: gesture.defaultPrevented
+			};
+		});
+		expect(lock.viewport).toContain('maximum-scale=1');
+		expect(lock.viewport).toContain('user-scalable=no');
+		expect(lock.rootTouchAction).toBe('pan-x pan-y');
+		expect(lock.gesturePrevented).toBe(true);
+		await dock(page).getByRole('button', { name: 'Add entry' }).click();
+		const field = page
+			.getByRole('dialog', { name: 'Add entry' })
+			.locator('[data-quick-add]');
+		await expect(field).toBeFocused();
+		await expect(field).toHaveCSS('font-size', '16px');
+		expect(
+			await field.evaluate((element) => {
+				const mirror = element.parentElement!.querySelector('.mirror')!;
+				const own = getComputedStyle(element);
+				const other = getComputedStyle(mirror);
+				return (
+					own.fontSize === other.fontSize && own.lineHeight === other.lineHeight
+				);
+			})
+		).toBe(true);
+		expect(await page.evaluate(() => window.visualViewport!.scale)).toBe(1);
 	});
 
 	test('native touch input scrolls and switches an active long press to pinch without editing', async ({
@@ -666,4 +755,110 @@ test('the page never scrolls and no scroller rubber-bands', async ({
 		.click({ timeout: 4000 });
 	await expect(page).toHaveURL(/\/tasks\/today$/);
 	expect((await check()).pageScroll).toBe(0);
+});
+
+test('opens on the chosen task view at startup while deep links keep the calendar', async ({
+	page
+}) => {
+	await setup(page);
+	await page.addInitScript(() => {
+		const saved = JSON.parse(localStorage.getItem('zkoyomi.general') ?? '{}');
+		localStorage.setItem(
+			'zkoyomi.general',
+			JSON.stringify({ ...saved, startScreen: 'today' })
+		);
+	});
+	await page.goto('/');
+	await expect(page).toHaveURL(/\/tasks\/today$/);
+	await expect(page.locator('.toolbar h1')).toHaveText('Today');
+	await expect(
+		dock(page).getByRole('link', { name: /^Tasks/ })
+	).toHaveAttribute('aria-current', 'page');
+	await dock(page).getByRole('link', { name: 'Calendar' }).click();
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.locator('.day-heading')).toHaveCount(1);
+
+	await page.goto('/?date=2026-12-10');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+		'Thursday, December 10, 2026'
+	);
+	await expect(page).toHaveURL(/\/$/);
+
+	await page.goto('/');
+	await expect(page).toHaveURL(/\/tasks\/today$/);
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const startScreen = page.getByLabel('Startup screen');
+	await expect(startScreen).toHaveValue('today');
+	await startScreen.selectOption('calendar');
+	await page.keyboard.press('Escape');
+	await page.goto('/');
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.locator('.day-heading')).toHaveCount(1);
+});
+
+test('shows raw provider data in the editor only while the debugging preference is on', async ({
+	page
+}) => {
+	const backend = await setup(page);
+	const ics =
+		'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:weekly\r\nSUMMARY:Weekly report\r\nDTSTART:20261207T090000Z\r\nDUE:20261207T100000Z\r\nRRULE:FREQ=WEEKLY\r\nEND:VTODO\r\nEND:VCALENDAR\r\n';
+	backend.items.push({
+		id: 'weekly-item',
+		calendarId: 'caldav:one:YQ',
+		kind: 'task',
+		title: 'Weekly report',
+		allDay: false,
+		start: '2026-12-07T09:00:00+00:00[UTC]',
+		end: '2026-12-07T10:00:00+00:00[UTC]',
+		readOnly: false,
+		etag: '"v1"',
+		recurrence: null,
+		recurrenceRule: { frequency: 'weekly' },
+		task: {
+			status: 'NEEDS-ACTION',
+			completedAt: null,
+			timing: 'start-due',
+			start: '2026-12-07T09:00:00+00:00[UTC]',
+			due: '2026-12-07T10:00:00+00:00[UTC]'
+		}
+	});
+	let sourceRequests = 0;
+	await page.route('**/api/items/*/source', (route) => {
+		sourceRequests += 1;
+		return route.fulfill({
+			json: {
+				provider: 'caldav',
+				contentType: 'text/calendar',
+				href: 'https://calendar.example/tasks/weekly.ics',
+				etag: '"v1"',
+				data: ics
+			}
+		});
+	});
+	await page.goto('/');
+	await page.getByRole('button', { name: /^Weekly report/ }).click();
+	const editor = page.getByRole('complementary', { name: 'Entry editor' });
+	await expect(editor).toBeVisible();
+	await expect(editor.locator('details.raw-data')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByLabel('Show raw entry data').check();
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: /^Weekly report/ }).click();
+	const raw = editor.locator('details.raw-data');
+	await expect(raw).toBeVisible();
+	expect(sourceRequests).toBe(0);
+	await raw.locator('summary').click();
+	await expect(raw.locator('pre')).toContainText('RRULE:FREQ=WEEKLY');
+	await expect(raw).toContainText('CalDAV · text/calendar');
+	await expect(raw).toContainText('ETag "v1"');
+	expect(sourceRequests).toBe(1);
+	await expect(raw.getByRole('button', { name: 'Copy' })).toBeVisible();
+	await page.keyboard.press('Escape');
+
+	await dock(page).getByRole('button', { name: 'Add entry' }).click();
+	await expect(
+		page.getByRole('dialog', { name: 'Add entry' }).locator('details.raw-data')
+	).toHaveCount(0);
 });

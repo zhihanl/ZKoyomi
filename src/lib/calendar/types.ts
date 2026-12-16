@@ -159,3 +159,13 @@ export interface ItemDelete {
 	etag?: string | null;
 	seriesEtag?: string | null;
 }
+
+/** The provider's stored representation of an entry, for debugging. */
+export interface ItemSource {
+	provider: Source['provider'];
+	contentType: 'text/calendar' | 'application/json';
+	/** CalDAV object URL; absent for Google. */
+	href?: string;
+	etag: string | null;
+	data: string;
+}

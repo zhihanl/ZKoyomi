@@ -18,7 +18,8 @@ import type {
 	CalendarItem,
 	EventAvailability,
 	EventVisibility,
-	ItemDelete
+	ItemDelete,
+	ItemSource
 } from '../../calendar/types.js';
 import { HttpError, providerHttpError } from '../errors.js';
 import { createLogger, describeError, elapsed } from '../log.js';
@@ -1684,6 +1685,53 @@ export async function deleteGoogleItem(
 		if (credentialError) throw credentialError;
 		if (status) throw providerHttpError(status);
 		throw new HttpError(502, 'Unable to delete Google event');
+	} finally {
+		await session.flush();
+	}
+}
+
+export async function fetchGoogleItemSource(
+	source: ServerSource,
+	id: string
+): Promise<ItemSource> {
+	currentGeneration();
+	const locator = decodeItemId(id);
+	if (typeof locator.objectRef !== 'string')
+		throw new HttpError(400, 'Invalid Google item locator');
+	if (!calendarRefs.has(locator.calendarId)) await listGoogleCalendars(source);
+	const reference = calendarRefs.get(locator.calendarId);
+	if (!reference) throw new HttpError(404, 'Google calendar not found');
+	const session = await openSession(source);
+	try {
+		const eventId = locator.recurrenceId
+			? await findOccurrenceId(
+					session.api,
+					reference.googleId,
+					locator.objectRef,
+					locator.recurrenceId
+				)
+			: locator.objectRef;
+		const event = (
+			await session.api.events.get({
+				calendarId: reference.googleId,
+				eventId
+			})
+		).data;
+		return {
+			provider: 'google',
+			contentType: 'application/json',
+			etag: event.etag ?? null,
+			data: JSON.stringify(event, null, 2)
+		};
+	} catch (error) {
+		if (error instanceof HttpError) throw error;
+		const status = (error as { code?: number }).code;
+		const credentialError = googleCredentialError(error);
+		if (credentialError) throw credentialError;
+		if (status === 404 || status === 410)
+			throw new HttpError(404, 'Calendar item not found');
+		if (status) throw providerHttpError(status);
+		throw new HttpError(502, 'Unable to read Google event');
 	} finally {
 		await session.flush();
 	}

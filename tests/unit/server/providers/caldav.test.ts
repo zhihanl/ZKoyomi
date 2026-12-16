@@ -1,6 +1,8 @@
 import { DAVClient } from 'tsdav';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+	fetchCaldavItems,
+	fetchCaldavItemSource,
 	fetchCaldavTasks,
 	fetchCaldavSyncSnapshot,
 	invalidateCaldav,
@@ -426,7 +428,7 @@ describe('CalDAV task fetching', () => {
 	};
 	const todo = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:a\r\nSUMMARY:Someday\r\nEND:VTODO\r\nEND:VCALENDAR`;
 
-	it('caches tasks per collection version and window', async () => {
+	it('caches tasks per collection version and re-parses cached objects for a new window', async () => {
 		let ctag = '1';
 		vi.spyOn(DAVClient.prototype, 'propfind').mockImplementation(
 			async () =>
@@ -445,17 +447,178 @@ describe('CalDAV task fetching', () => {
 		await fetchCaldavTasks(source, calendar, window);
 		expect(fetchObjects).toHaveBeenCalledTimes(1);
 
-		await fetchCaldavTasks(source, calendar, {
+		const widened = await fetchCaldavTasks(source, calendar, {
 			...window,
 			to: '2026-12-11T00:00:00Z'
 		});
-		expect(fetchObjects).toHaveBeenCalledTimes(2);
+		expect(widened.map((item) => item.title)).toEqual(['Someday']);
+		expect(fetchObjects).toHaveBeenCalledTimes(1);
 
 		ctag = '2';
 		await fetchCaldavTasks(source, calendar, {
 			...window,
 			to: '2026-12-11T00:00:00Z'
 		});
-		expect(fetchObjects).toHaveBeenCalledTimes(3);
+		expect(fetchObjects).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('CalDAV range fetching', () => {
+	const source: ServerSource = {
+		id: 'range-unit',
+		provider: 'caldav',
+		name: 'Calendar',
+		url: 'https://calendar.example/',
+		calendars: [
+			{ name: 'Calendar', url: 'calendar/', components: ['VEVENT', 'VTODO'] }
+		]
+	};
+	const from = '2026-12-06T00:00:00Z';
+	const to = '2026-12-13T00:00:00Z';
+	const recurringTask = [
+		'BEGIN:VCALENDAR',
+		'VERSION:2.0',
+		'BEGIN:VTODO',
+		'UID:weekly',
+		'SUMMARY:Weekly report',
+		'DTSTART:20261102T090000Z',
+		'DUE:20261102T100000Z',
+		'RRULE:FREQ=WEEKLY',
+		'END:VTODO',
+		'END:VCALENDAR',
+		''
+	].join('\r\n');
+	const event = [
+		'BEGIN:VCALENDAR',
+		'VERSION:2.0',
+		'BEGIN:VEVENT',
+		'UID:meeting',
+		'SUMMARY:Meeting',
+		'DTSTART:20261208T090000Z',
+		'DTEND:20261208T100000Z',
+		'END:VEVENT',
+		'END:VCALENDAR',
+		''
+	].join('\r\n');
+
+	function innerFilter(
+		params: Parameters<DAVClient['fetchCalendarObjects']>[0]
+	) {
+		const root = params.filters?.[0] as {
+			'comp-filter': {
+				'comp-filter': {
+					_attributes: { name: string };
+					'time-range'?: unknown;
+				};
+			};
+		};
+		const component = root['comp-filter']['comp-filter'];
+		return {
+			name: component._attributes.name,
+			timeRange: Boolean(component['time-range'])
+		};
+	}
+
+	it('returns recurring task occurrences from servers that only time-range match the task master', async () => {
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([
+			{ props: { getctag: '1', privileges: 'write-content' } }
+		] as unknown as Awaited<ReturnType<DAVClient['propfind']>>);
+		const fetchObjects = vi
+			.spyOn(DAVClient.prototype, 'fetchCalendarObjects')
+			.mockImplementation(async (params) => {
+				const filter = innerFilter(params);
+				if (filter.name === 'VEVENT') {
+					return [
+						{
+							url: 'https://calendar.example/calendar/meeting.ics',
+							etag: '"e1"',
+							data: event
+						}
+					];
+				}
+				// sabre/dav tests only the master DTSTART/DUE of a VTODO, never RRULE.
+				if (filter.timeRange) return [];
+				return [
+					{
+						url: 'https://calendar.example/calendar/weekly.ics',
+						etag: '"t1"',
+						data: recurringTask
+					}
+				];
+			});
+		const [calendar] = await listCaldavCalendars(source);
+		const items = await fetchCaldavItems(source, calendar, from, to);
+		expect(
+			items.map((item) => [item.kind, item.title, item.start?.toString()])
+		).toEqual([
+			['event', 'Meeting', '2026-12-08T09:00:00+00:00[UTC]'],
+			['task', 'Weekly report', '2026-12-07T09:00:00+00:00[UTC]']
+		]);
+		const calls = fetchObjects.mock.calls.map(([params]) =>
+			innerFilter(params)
+		);
+		expect(calls).toEqual([
+			{ name: 'VEVENT', timeRange: true },
+			{ name: 'VTODO', timeRange: false }
+		]);
+
+		const tasks = await fetchCaldavTasks(source, calendar, { from, to });
+		expect(tasks.map((item) => item.title)).toContain('Weekly report');
+		expect(fetchObjects).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('CalDAV item source', () => {
+	const source: ServerSource = {
+		id: 'source-unit',
+		provider: 'caldav',
+		name: 'Calendar',
+		url: 'https://calendar.example/',
+		calendars: [{ name: 'Tasks', url: 'tasks/', components: ['VTODO'] }]
+	};
+	const data =
+		'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:weekly\r\nRRULE:FREQ=WEEKLY\r\nEND:VTODO\r\nEND:VCALENDAR\r\n';
+
+	it('returns the whole stored object for an occurrence and 404 for a missing one', async () => {
+		vi.spyOn(DAVClient.prototype, 'propfind').mockResolvedValue([
+			{ props: { privileges: 'write-content' } }
+		] as unknown as Awaited<ReturnType<DAVClient['propfind']>>);
+		const href = 'https://calendar.example/tasks/weekly.ics';
+		const fetchObjects = vi
+			.spyOn(DAVClient.prototype, 'fetchCalendarObjects')
+			.mockImplementation(async (params) =>
+				params.objectUrls?.[0] === href
+					? [{ url: href, etag: '"v7"', data }]
+					: []
+			);
+		const [calendar] = await listCaldavCalendars(source);
+		const result = await fetchCaldavItemSource(
+			source,
+			encodeItemId({
+				calendarId: calendar.id,
+				objectRef: { href, uid: 'weekly' },
+				recurrenceId: '2026-12-14T09:00:00Z'
+			})
+		);
+		expect(result).toEqual({
+			provider: 'caldav',
+			contentType: 'text/calendar',
+			href,
+			etag: '"v7"',
+			data
+		});
+		expect(fetchObjects).toHaveBeenCalledWith(
+			expect.objectContaining({ objectUrls: [href], useMultiGet: true })
+		);
+		await expect(
+			fetchCaldavItemSource(
+				source,
+				encodeItemId({
+					calendarId: calendar.id,
+					objectRef: { href: `${href}x`, uid: 'gone' },
+					recurrenceId: null
+				})
+			)
+		).rejects.toMatchObject({ status: 404 });
 	});
 });

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-15-fix-caldav-tasks-and-mobile-navigation -->
+
+### fix-caldav-tasks-and-mobile-navigation
+
+- Load CalDAV tasks for the calendar grid without a server-side time range and expand recurring occurrences locally, so recurring tasks appear on the grid for every CalDAV server; share one cached task download between the grid and task views.
+- Add a Startup screen preference in Settings > General so the app can open on the calendar or on the Inbox, Today, or Tomorrow task view.
+- Stop iOS from magnifying the page when quick add or another field is focused and block page pinch and double-tap zoom everywhere, keeping two-finger pinch for the time grid only.
+- Let touchscreen users swipe the time grid left or right to move to the previous or next range, and step the three-day view by one day instead of three.
+- Add a Show raw entry data debugging preference that reveals a Raw data section in the entry editor with the provider's stored iCalendar (CalDAV) or event JSON (Google), served by a new `GET /api/items/:id/source` endpoint.
+
+[Archived proposal](openspec/changes/archive/2026-12-15-fix-caldav-tasks-and-mobile-navigation/proposal.md)
+
 ## [0.10.0] - 2026-12-10
 
 <!-- openspec-archive: 2026-12-09-mute-calendar-notifications -->

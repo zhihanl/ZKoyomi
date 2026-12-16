@@ -141,6 +141,8 @@ body {
 	overflow: hidden;
 	overscroll-behavior: none;
 	background: var(--surface-canvas);
+	/* Pinch and double-tap never magnify the page; the time grid turns pinch into row zoom itself. */
+	touch-action: pan-x pan-y;
 }
 
 body {

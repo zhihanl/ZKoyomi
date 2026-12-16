@@ -36,10 +36,19 @@ keyboard focus. Both controls float 32px above the browser's bottom safe area,
 and the last hour and the last task can be scrolled clear of them.
 
 Touch scrolling stops exactly at the ends of the grid, the drawer, task lists,
-sheets, and menus; the page itself never bounces. In Safari and when opened
+sheets, and menus; the page itself never bounces or zooms: pinching or
+double-tapping outside the time grid and focusing a text field (including
+quick add, which uses 16px text on touch devices) keep the page at its normal
+scale, while two fingers on the time grid still resize its hour rows.
+Operating-system text scaling continues to apply. In Safari and when opened
 from the iOS Home Screen, the app fills the available viewport and keeps
 its controls within the device's safe areas. iOS manages the status bar;
 the app still supplies the active theme colour for supported browser chrome.
+
+To open the app on a task view instead of the calendar, choose Inbox, Today,
+or Tomorrow as the **Startup screen** in Settings > General; the Calendar pill
+still returns to the grid, and reminder links that carry a date open the
+calendar on that date regardless.
 
 ## Calendar grid
 
@@ -133,8 +142,11 @@ before retrying a conflict.
 Choose Day, 3 days, or Week from the Calendar view dropdown. Day and 3 days
 start at the focused date; three-day ranges show that date and the next two
 local calendar dates. Week ranges continue to follow the configured first
-weekday. Previous/next moves by the selected range, while Today keeps the
-current view. Use the clear 6px strip just inside the right divider of a timed
+weekday. Previous/next moves a whole week in Week view and a single day in
+3 days and Day views, so a three-day range slides one day at a time; Today
+keeps the current view. On touchscreens, swipe the time grid left for the
+next range or right for the previous one; a mostly vertical drag still
+scrolls the grid, and a swipe never navigates more than once. Use the clear 6px strip just inside the right divider of a timed
 day column to create an entry even when the rest of the column is occupied.
 You can also double-click (or double-tap) or drag in the grid or all-day row,
 or press C outside an input or dialog to create an entry. A single click on
@@ -430,7 +442,10 @@ browser. Defaults are Monday week start, System theme, Automatic browser time
 zone, 12-hour time, Week view, and 15-minute snapping. Choose any weekday, System/Light/Dark
 or Catppuccin Latte/Frappé/Macchiato/Mocha, an IANA display time zone,
 12-hour or 24-hour clock, Day/3 days/Week as the view shown when the app opens
-(changing it also switches the current view), or 5/10/15/30/60-minute snapping.
+(changing it also switches the current view), Calendar/Inbox/Today/Tomorrow as
+the Startup screen the app opens on (Calendar by default; it applies the next
+time the app is opened at `/` without a date or settings link), or
+5/10/15/30/60-minute snapping.
 The chosen clock format applies to calendar axis labels, timed entry ranges,
 and task-list times. Native date/time editor controls continue to follow the
 browser and operating system. System follows the
@@ -449,6 +464,15 @@ creation/movement/resizing; the minimum resize length is one interval.
 Existing zoom and visibility preferences are retained. Invalid saved
 preferences or unavailable browser storage produce a visible warning; valid
 in-memory preferences remain usable.
+
+General ends with a **Debugging** group. Ticking **Show raw entry data** adds a
+collapsed **Raw data** section to the editor of every saved entry; opening it
+fetches and shows exactly what the provider stores — the complete iCalendar
+object for CalDAV entries (including the series master and any overrides) or
+the event JSON for Google entries — with its content type, URL, and version
+tag, plus a Copy button. Nothing is fetched until the section is opened, and
+drafts have no Raw data section. Use it to see why an entry renders the way it
+does or to attach the stored data to a bug report.
 
 ### Shortcuts
 

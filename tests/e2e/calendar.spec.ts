@@ -671,7 +671,7 @@ test('renders the seeded calendar and switches between calendar views', async ({
 	await expect(page.locator('.day-heading')).toHaveCount(7);
 });
 
-test('three-day navigation advances by three dates and Today preserves the view', async ({
+test('three-day navigation advances by one date and Today preserves the view', async ({
 	page
 }) => {
 	await page.clock.install({ time: new Date('2026-03-08T12:00:00Z') });
@@ -717,9 +717,21 @@ test('three-day navigation advances by three dates and Today preserves the view'
 	]);
 	await page.getByRole('button', { name: 'Next range' }).click();
 	await expect(page.locator('.day-heading strong')).toHaveText([
+		'9',
+		'10',
+		'11'
+	]);
+	await page.keyboard.press('ArrowRight');
+	await expect(page.locator('.day-heading strong')).toHaveText([
+		'10',
 		'11',
-		'12',
-		'13'
+		'12'
+	]);
+	await page.getByRole('button', { name: 'Previous range' }).click();
+	await expect(page.locator('.day-heading strong')).toHaveText([
+		'9',
+		'10',
+		'11'
 	]);
 	await page.getByRole('button', { name: 'Today' }).click();
 	await expect(view).toHaveValue('three-day');

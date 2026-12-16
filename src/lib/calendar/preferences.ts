@@ -30,6 +30,13 @@ export const calendarViewModes: readonly CalendarViewMode[] = [
 	'three-day',
 	'week'
 ];
+export const startScreens = [
+	{ value: 'calendar', label: 'Calendar' },
+	{ value: 'inbox', label: 'Inbox' },
+	{ value: 'today', label: 'Today' },
+	{ value: 'tomorrow', label: 'Tomorrow' }
+] as const;
+export type StartScreen = (typeof startScreens)[number]['value'];
 export interface GeneralPreferences {
 	version: 1;
 	firstDayOfWeek: number;
@@ -43,6 +50,8 @@ export interface GeneralPreferences {
 	defaultEventCalendarId?: string | null;
 	/** Calendar grid view shown when the app loads. */
 	defaultView?: CalendarViewMode;
+	/** Screen shown when the app opens at `/`. */
+	startScreen?: StartScreen;
 	/** Minutes before the start applied to new events; null for none. */
 	defaultEventReminderMinutes?: number | null;
 	/** Minutes before the due time applied to new dated tasks; null for none. */
@@ -51,6 +60,8 @@ export interface GeneralPreferences {
 	allDayReminderTime?: string;
 	/** Calendars excluded from push reminders on this device. */
 	mutedCalendarIds?: string[];
+	/** Shows the provider's stored data for an entry in the editor. */
+	showEntrySource?: boolean;
 }
 export const defaultPreferences: GeneralPreferences = {
 	version: 1,
@@ -62,14 +73,20 @@ export const defaultPreferences: GeneralPreferences = {
 	defaultTaskCalendarId: null,
 	defaultEventCalendarId: null,
 	defaultView: 'week',
+	startScreen: 'calendar',
 	defaultEventReminderMinutes: null,
 	defaultTaskReminderMinutes: null,
 	allDayReminderTime: defaultAllDayReminderTime,
-	mutedCalendarIds: []
+	mutedCalendarIds: [],
+	showEntrySource: false
 };
 
 function isTheme(value: unknown): value is Theme {
 	return themes.some((theme) => theme.value === value);
+}
+
+function isStartScreen(value: unknown): value is StartScreen {
+	return startScreens.some((screen) => screen.value === value);
 }
 
 function isTimeFormat(value: unknown): value is TimeFormat {
@@ -137,7 +154,13 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 			typeof value.defaultTaskCalendarId !== 'string') ||
 		('defaultView' in value &&
 			value.defaultView !== undefined &&
-			!calendarViewModes.some((mode) => mode === value.defaultView))
+			!calendarViewModes.some((mode) => mode === value.defaultView)) ||
+		('startScreen' in value &&
+			value.startScreen !== undefined &&
+			!isStartScreen(value.startScreen)) ||
+		('showEntrySource' in value &&
+			value.showEntrySource !== undefined &&
+			typeof value.showEntrySource !== 'boolean')
 	) {
 		throw new TypeError('General preferences are invalid');
 	}
@@ -170,6 +193,10 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 			'defaultView' in value && value.defaultView !== undefined
 				? (value.defaultView as CalendarViewMode)
 				: 'week',
+		startScreen:
+			'startScreen' in value && isStartScreen(value.startScreen)
+				? value.startScreen
+				: 'calendar',
 		defaultEventReminderMinutes: optionalMinutes(
 			value,
 			'defaultEventReminderMinutes'
@@ -179,7 +206,9 @@ export function validatePreferences(value: unknown): GeneralPreferences {
 			'defaultTaskReminderMinutes'
 		),
 		allDayReminderTime: allDayTime(value),
-		mutedCalendarIds: [...new Set(mutedCalendarIds)]
+		mutedCalendarIds: [...new Set(mutedCalendarIds)],
+		showEntrySource:
+			'showEntrySource' in value && value.showEntrySource === true
 	};
 }
 

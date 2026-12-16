@@ -100,11 +100,17 @@
 		type ZoomInput
 	} from '#lib/calendar/interaction/zoom.js';
 	import {
+		startSwipe,
+		trackSwipe,
+		type SwipeTracker
+	} from '#lib/calendar/interaction/swipe.js';
+	import {
 		minutesFromLocalMidnight,
 		calendarViewRange,
 		daysInCalendarView,
 		formatClockTime,
 		formatTimedRange,
+		navigationStepDays,
 		snapToStep,
 		toDisplayZone
 	} from '#lib/calendar/time.js';
@@ -287,6 +293,7 @@
 		distance: number;
 		pointerY: number;
 	} | null = null;
+	let swipe: SwipeTracker | null = null;
 	let pointerState: PointerState = initialPointerState;
 	let pointerPreview = $state<{
 		itemId: string | null;
@@ -1007,7 +1014,7 @@
 
 	function navigate(direction: -1 | 1): void {
 		focusDate = focusDate.add({
-			days: daysInCalendarView(viewMode) * direction
+			days: navigationStepDays(viewMode) * direction
 		});
 		initialScrollApplied = false;
 	}
@@ -2526,10 +2533,19 @@
 	function handleZoomTouchChange(event: TouchEvent): void {
 		if (event.touches.length >= 2) {
 			pinchActive = true;
+			swipe = null;
 			cancelInteraction();
 			lastEmptyClick = null;
 		}
-		if (!pinchActive) return;
+		if (!pinchActive) {
+			if (event.type === 'touchstart' && event.touches.length === 1) {
+				const [touch] = Array.from(event.touches);
+				swipe = startSwipe(touch.identifier, touch.clientX, touch.clientY);
+			} else if (event.touches.length === 0) {
+				swipe = null;
+			}
+			return;
+		}
 		if (event.cancelable) event.preventDefault();
 		pinchSample = null;
 		if (event.touches.length === 2 && event.type !== 'touchcancel') {
@@ -2553,7 +2569,10 @@
 	}
 
 	function handleZoomTouchMove(event: TouchEvent): void {
-		if (!pinchActive) return;
+		if (!pinchActive) {
+			handleSwipeTouchMove(event);
+			return;
+		}
 		if (event.cancelable) event.preventDefault();
 		const previous = pinchSample;
 		if (!previous || !event.cancelable) return;
@@ -2578,6 +2597,21 @@
 			pointerY
 		});
 		pinchSample = { ...previous, distance, pointerY };
+	}
+
+	function handleSwipeTouchMove(event: TouchEvent): void {
+		if (!swipe || event.touches.length !== 1) return;
+		const [touch] = Array.from(event.touches);
+		if (touch.identifier !== swipe.id) return;
+		// A long press that has armed an edit, or an active drag, owns the finger.
+		if (pointerState.phase !== 'idle') {
+			swipe = null;
+			return;
+		}
+		const decision = trackSwipe(swipe, touch.clientX, touch.clientY);
+		swipe = decision.tracker;
+		if (decision.claim && event.cancelable) event.preventDefault();
+		if (decision.navigate !== null) navigate(decision.navigate);
 	}
 
 	function queueZoom(input: ZoomInput): void {
@@ -3394,6 +3428,17 @@
 			url.searchParams.delete('date');
 			window.history.replaceState({}, '', url);
 		}
+		const startScreen = preferences.startScreen ?? 'calendar';
+		if (
+			startScreen !== 'calendar' &&
+			window.location.pathname === '/' &&
+			!requestedDate &&
+			!new URL(window.location.href).searchParams.has('settings')
+		) {
+			void goto(resolve('/tasks/[view=taskView]', { view: startScreen }), {
+				replaceState: true
+			});
+		}
 		void loadPresentation();
 		const unsubscribeClock = clock.subscribe((instant) => (clockNow = instant));
 		void loadCalendars()
@@ -3449,6 +3494,11 @@
 		scrollElement.addEventListener('touchmove', handleZoomTouchMove, {
 			passive: false
 		});
+		// Older WebKit ignores touch-action for page pinch; its proprietary gesture events still cancel it.
+		const cancelPageGesture = (event: Event) => event.preventDefault();
+		const gestureTypes = ['gesturestart', 'gesturechange'] as const;
+		for (const type of gestureTypes)
+			document.addEventListener(type, cancelPageGesture, { passive: false });
 		const minuteTimer = window.setInterval(() => {
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
 		}, 60_000);
@@ -3481,6 +3531,8 @@
 			for (const type of touchChanges)
 				scrollElement.removeEventListener(type, handleZoomTouchChange);
 			scrollElement.removeEventListener('touchmove', handleZoomTouchMove);
+			for (const type of gestureTypes)
+				document.removeEventListener(type, cancelPageGesture);
 			if (zoomFrame !== null) cancelAnimationFrame(zoomFrame);
 			stopEdgeAutoScroll();
 			window.removeEventListener('focus', refreshOnFocus);
@@ -4067,6 +4119,7 @@
 		editorError={editorError ?? editorDateError}
 		allDayReminderTime={preferences.allDayReminderTime ?? '08:00'}
 		timeFormat={preferences.timeFormat}
+		showSource={preferences.showEntrySource ?? false}
 		onClose={closeEditor}
 		onSave={saveEntry}
 		onDelete={deleteSelectedItem}
@@ -4428,7 +4481,8 @@
 		min-height: 0;
 		flex: 1;
 		overflow: auto;
-		touch-action: pan-x pan-y;
+		/* Vertical panning stays native; sideways moves remain cancelable so a swipe can navigate. */
+		touch-action: pan-y;
 		overscroll-behavior: none;
 		overscroll-behavior-y: none;
 		/* No visible scrollbar: a classic one would narrow the grid and misalign its columns from the fixed day headings. */

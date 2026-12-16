@@ -3,12 +3,14 @@ import type {
 	Calendar,
 	CalendarItem,
 	Source,
-	ItemDelete
+	ItemDelete,
+	ItemSource
 } from '../calendar/types.js';
 import {
 	createCaldavItem,
 	deleteCaldavItem,
 	fetchCaldavItems,
+	fetchCaldavItemSource,
 	fetchCaldavTasks,
 	listCaldavCalendars,
 	patchCaldavItem,
@@ -19,6 +21,7 @@ import {
 	createGoogleItem,
 	deleteGoogleItem,
 	fetchGoogleItems,
+	fetchGoogleItemSource,
 	listGoogleCalendars,
 	patchGoogleItem,
 	searchGoogleItems
@@ -500,6 +503,19 @@ async function sourceForItem(id: string): Promise<ServerSource> {
 }
 
 const itemWriteListeners = new Set<() => void>();
+
+/** The provider's stored object for an item; never cached, for debugging only. */
+export async function getItemSource(id: string): Promise<ItemSource> {
+	const source = await sourceForItem(id);
+	log.debug('Reading item source', {
+		source: source.id,
+		provider: source.provider,
+		item: id
+	});
+	return source.provider === 'caldav'
+		? fetchCaldavItemSource(source, id)
+		: fetchGoogleItemSource(source, id);
+}
 
 /** Runs `listener` after any item is created, changed, or deleted here. */
 export function onItemWrite(listener: () => void): () => void {

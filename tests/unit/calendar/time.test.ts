@@ -6,6 +6,7 @@ import {
 	formatClockTime,
 	formatTimedRange,
 	minutesFromLocalMidnight,
+	navigationStepDays,
 	snapToStep,
 	snapZonedDateTime,
 	toDisplayZone,
@@ -54,6 +55,9 @@ describe('calendar time helpers', () => {
 		expect(daysInCalendarView('week')).toBe(7);
 		expect(daysInCalendarView('three-day')).toBe(3);
 		expect(daysInCalendarView('day')).toBe(1);
+		expect(navigationStepDays('week')).toBe(7);
+		expect(navigationStepDays('three-day')).toBe(1);
+		expect(navigationStepDays('day')).toBe(1);
 		expect(range.start.toPlainDate().toString()).toBe('2025-03-08');
 		expect(range.end.toPlainDate().toString()).toBe('2025-03-11');
 		expect(range.start.hour).toBe(0);

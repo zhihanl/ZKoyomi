@@ -5,6 +5,7 @@
 		resolveDefaultEventCalendar,
 		resolveDefaultTaskCalendar,
 		snapIntervals,
+		startScreens,
 		themes,
 		timeFormats,
 		type GeneralPreferences
@@ -320,6 +321,24 @@
 					</select>
 				</label>
 				<label>
+					Startup screen
+					<select
+						value={preferences.startScreen ?? 'calendar'}
+						onchange={(event) => {
+							const startScreen = startScreens.find(
+								(screen) => screen.value === event.currentTarget.value
+							)?.value;
+							if (startScreen) onChange({ ...preferences, startScreen });
+						}}
+					>
+						{#each startScreens as screen (screen.value)}<option
+								value={screen.value}
+							>
+								{screen.label}
+							</option>{/each}
+					</select>
+				</label>
+				<label>
 					Time snap interval
 					<select
 						value={preferences.snapMinutes}
@@ -404,6 +423,23 @@
 							{badgePermissionError}
 						</p>{/if}
 				{/if}
+				<h3>Debugging</h3>
+				<label class="checkbox-option">
+					<input
+						type="checkbox"
+						checked={preferences.showEntrySource ?? false}
+						onchange={(event) =>
+							onChange({
+								...preferences,
+								showEntrySource: event.currentTarget.checked
+							})}
+					/>
+					Show raw entry data
+				</label>
+				<p>
+					Adds a Raw data section to the entry editor with the provider's stored
+					iCalendar (CalDAV) or event JSON (Google).
+				</p>
 			{:else if section === 'reminders'}
 				<h3>Reminders</h3>
 				<p>Preferences apply to this browser; notifications to this device.</p>
@@ -714,17 +750,25 @@
 		max-height: 220px;
 		overflow-y: auto;
 	}
-	.calendar-option {
+	.calendar-option,
+	.checkbox-option {
 		flex-direction: row;
 		align-items: center;
 		gap: 8px;
 		color: var(--text);
 	}
-	.calendar-option input {
+	.calendar-option input,
+	.checkbox-option input {
 		flex: 0 0 auto;
 		width: 16px;
 		height: 16px;
 		accent-color: var(--accent);
+	}
+	.checkbox-option {
+		margin-bottom: 4px;
+	}
+	.checkbox-option + p {
+		margin-top: 0;
 	}
 	@media (max-width: 480px) {
 		.settings-layout {

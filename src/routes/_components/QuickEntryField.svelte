@@ -928,6 +928,15 @@
 		word-break: break-word;
 	}
 
+	/* iOS magnifies the page when focusing text smaller than 16px; the mirror must keep matching metrics. */
+	@media (pointer: coarse) {
+		.mirror,
+		textarea {
+			font-size: 16px;
+			line-height: 22px;
+		}
+	}
+
 	.mirror {
 		position: absolute;
 		inset: 0;

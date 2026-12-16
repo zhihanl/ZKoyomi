@@ -12,7 +12,8 @@ import type {
 	Calendar,
 	CalendarCapabilities,
 	CalendarItem,
-	ItemDelete
+	ItemDelete,
+	ItemSource
 } from '../../calendar/types.js';
 import { decodeItemId } from '../../calendar/identity.js';
 import { detachesOccurrence } from '../../calendar/recurrence.js';
@@ -52,6 +53,10 @@ const caldavTaskCache = new Map<
 	string,
 	{ version: string; window: string; items: CalendarItem[] }
 >();
+const caldavTodoObjectCache = new Map<
+	string,
+	{ version: string; objects: DAVCalendarObject[] }
+>();
 let generation = getSourceGeneration();
 let epoch = 0;
 
@@ -86,6 +91,7 @@ export function invalidateCaldav(): void {
 	calendarRefs.clear();
 	caldavRangeCache.clear();
 	caldavTaskCache.clear();
+	caldavTodoObjectCache.clear();
 	generation = getSourceGeneration();
 	epoch += 1;
 }
@@ -407,6 +413,45 @@ function caldavTime(value: string): string {
 	return new Date(value).toISOString();
 }
 
+function caldavTimeRangeValue(isoTime: string): string {
+	return isoTime
+		.replaceAll('-', '')
+		.replaceAll(':', '')
+		.replace(/\.\d{3}Z$/, 'Z');
+}
+
+/**
+ * Fetches every VTODO in a collection without a `time-range` filter, cached
+ * per collection version. Grid ranges deliberately avoid server-side VTODO
+ * time-range matching: sabre/dav (Nextcloud, Baikal) only tests a recurring
+ * task's master DTSTART/DUE, so later occurrences never match. Recurrence is
+ * expanded and range-filtered locally instead.
+ */
+async function loadTodoObjects(
+	handle: CaldavHandle,
+	actual: DAVCalendar,
+	calendar: Calendar,
+	version: string,
+	startedAt: number
+): Promise<DAVCalendarObject[]> {
+	const cached = caldavTodoObjectCache.get(calendar.id);
+	if (cached?.version === version) return cached.objects;
+	const objects = await handle.client.fetchCalendarObjects({
+		calendar: actual,
+		filters: [
+			{
+				'comp-filter': {
+					_attributes: { name: 'VCALENDAR' },
+					'comp-filter': { _attributes: { name: 'VTODO' } }
+				}
+			}
+		]
+	});
+	if (startedAt === currentGeneration())
+		caldavTodoObjectCache.set(calendar.id, { version, objects });
+	return objects;
+}
+
 function paddedInstant(value: CalendarItem['start'], days: number): string {
 	if (value === null)
 		return Temporal.Now.instant()
@@ -439,45 +484,44 @@ export async function fetchCaldavItems(
 			return cached.items;
 		}
 		const timeRange = { start: caldavTime(from), end: caldavTime(to) };
-		const componentNames = [
-			...(calendar.supports.events ? ['VEVENT'] : []),
-			...(calendar.supports.tasks ? ['VTODO'] : [])
-		];
-		log.debug('Fetching range', { ...details, components: componentNames });
-		const responses = await Promise.all(
-			componentNames.map((component) =>
-				handle.client.fetchCalendarObjects({
-					calendar: actual,
-					filters: [
-						{
-							'comp-filter': {
-								_attributes: { name: 'VCALENDAR' },
+		log.debug('Fetching range', {
+			...details,
+			components: [
+				...(calendar.supports.events ? ['VEVENT'] : []),
+				...(calendar.supports.tasks ? ['VTODO'] : [])
+			]
+		});
+		const [events, todos] = await Promise.all([
+			calendar.supports.events
+				? handle.client.fetchCalendarObjects({
+						calendar: actual,
+						filters: [
+							{
 								'comp-filter': {
-									_attributes: { name: component },
-									'time-range': {
-										_attributes: {
-											start: timeRange.start
-												.replaceAll('-', '')
-												.replaceAll(':', '')
-												.replace(/\.\d{3}Z$/, 'Z'),
-											end: timeRange.end
-												.replaceAll('-', '')
-												.replaceAll(':', '')
-												.replace(/\.\d{3}Z$/, 'Z')
+									_attributes: { name: 'VCALENDAR' },
+									'comp-filter': {
+										_attributes: { name: 'VEVENT' },
+										'time-range': {
+											_attributes: {
+												start: caldavTimeRangeValue(timeRange.start),
+												end: caldavTimeRangeValue(timeRange.end)
+											}
 										}
 									}
 								}
 							}
-						}
-					],
-					timeRange,
-					expand: false
-				})
-			)
-		);
+						],
+						timeRange,
+						expand: false
+					})
+				: Promise.resolve([]),
+			calendar.supports.tasks
+				? loadTodoObjects(handle, actual, calendar, version, startedAt)
+				: Promise.resolve([])
+		]);
 		const objects = [
 			...new Map(
-				responses.flat().map((object) => [object.url, object] as const)
+				[...events, ...todos].map((object) => [object.url, object] as const)
 			).values()
 		];
 		const items = objects.flatMap((object) =>
@@ -629,17 +673,13 @@ export async function fetchCaldavTasks(
 			return cached.items;
 		}
 		log.debug('Fetching tasks', details);
-		const objects = await handle.client.fetchCalendarObjects({
-			calendar: actual,
-			filters: [
-				{
-					'comp-filter': {
-						_attributes: { name: 'VCALENDAR' },
-						'comp-filter': { _attributes: { name: 'VTODO' } }
-					}
-				}
-			]
-		});
+		const objects = await loadTodoObjects(
+			handle,
+			actual,
+			calendar,
+			version,
+			startedAt
+		);
 		const items = objects.flatMap((object) =>
 			object.data
 				? parseTaskObject(
@@ -880,6 +920,37 @@ async function fetchObject(
 		objects.find((candidate) => candidate.url === href) ?? objects[0];
 	if (!object?.data) throw new HttpError(404, 'Calendar item not found');
 	return object;
+}
+
+export async function fetchCaldavItemSource(
+	source: ServerSource,
+	id: string
+): Promise<ItemSource> {
+	currentGeneration();
+	const locator = decodeItemId(id);
+	if (typeof locator.objectRef === 'string')
+		throw new HttpError(400, 'Invalid CalDAV item locator');
+	const startedMs = Date.now();
+	try {
+		const { handle, calendar } = await findRemoteCalendar(
+			source,
+			locator.calendarId
+		);
+		const object = await fetchObject(handle, calendar, locator.objectRef.href);
+		return {
+			provider: 'caldav',
+			contentType: 'text/calendar',
+			href: object.url,
+			etag: object.etag ?? null,
+			data: String(object.data)
+		};
+	} catch (error) {
+		if (error instanceof HttpError) throw error;
+		failRequest('Reading item source', source, error, {
+			calendar: locator.calendarId,
+			duration: elapsed(startedMs)
+		});
+	}
 }
 
 export async function patchCaldavItem(

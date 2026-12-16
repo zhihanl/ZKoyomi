@@ -14,6 +14,7 @@ import {
 	resetGoogleForTests,
 	invalidateGoogle,
 	deleteGoogleItem,
+	fetchGoogleItemSource,
 	searchGoogleItems
 } from '#lib/server/providers/google.js';
 import type { ServerSource } from '#lib/server/sources.js';
@@ -389,6 +390,44 @@ describe('Google Calendar adapter', () => {
 		expect(recurrence).toContain('BYDAY=MO,WE,FR');
 		expect(recurrence).toContain('INTERVAL=2');
 		expect(recurrence).toContain('COUNT=10');
+	});
+	it('returns the stored event JSON for a series or one of its instances', async () => {
+		const backend = recurringGoogle();
+		const calendar = (await listGoogleCalendars(source))[0];
+		const master = await fetchGoogleItemSource(
+			source,
+			encodeItemId({
+				calendarId: calendar.id,
+				objectRef: 'series',
+				recurrenceId: null
+			})
+		);
+		expect(master).toMatchObject({
+			provider: 'google',
+			contentType: 'application/json',
+			etag: '"master-v1"'
+		});
+		expect(JSON.parse(master.data)).toEqual(backend.master);
+		const instance = await fetchGoogleItemSource(
+			source,
+			encodeItemId({
+				calendarId: calendar.id,
+				objectRef: 'series',
+				recurrenceId: '2026-12-09'
+			})
+		);
+		expect(JSON.parse(instance.data)).toEqual(backend.instance);
+		backend.get.mockRejectedValueOnce({ code: 404 });
+		await expect(
+			fetchGoogleItemSource(
+				source,
+				encodeItemId({
+					calendarId: calendar.id,
+					objectRef: 'gone',
+					recurrenceId: null
+				})
+			)
+		).rejects.toMatchObject({ status: 404 });
 	});
 	function recurringGoogle() {
 		const master: calendar_v3.Schema$Event = {

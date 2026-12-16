@@ -9,6 +9,7 @@ import type {
 	CalendarItem,
 	ItemPatch,
 	ItemDelete,
+	ItemSource,
 	ScheduledItem,
 	TaskInfo,
 	ZonedDateTime
@@ -238,6 +239,27 @@ export async function requestItemDelete(
 			conflict
 		);
 	}
+}
+
+/** Reads the provider's stored representation of an item for debugging. */
+export async function requestItemSource(
+	fetcher: FetchLike,
+	itemId: string
+): Promise<ItemSource> {
+	const response = await fetcher(
+		`/api/items/${encodeURIComponent(itemId)}/source`
+	);
+	let payload: unknown;
+	try {
+		payload = await response.json();
+	} catch (error) {
+		throw new Error('Item source API returned invalid JSON', { cause: error });
+	}
+	if (!response.ok)
+		throw new Error(
+			responseErrorMessage(payload, response.status, 'Could not load raw data')
+		);
+	return payload as ItemSource;
 }
 
 /** Applies a patch locally for optimistic updates. */
