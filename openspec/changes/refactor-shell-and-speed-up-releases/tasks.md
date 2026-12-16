@@ -8,7 +8,7 @@
 
 ## 2. AppShell decomposition
 
-- [ ] 2.1 Extract `grid-gestures.svelte.ts` (pointer, long press, zoom, pinch, swipe, edge auto-scroll) and `editor-state.svelte.ts`; verify the unmodified browser suite passes.
+- [x] 2.1 Extract `grid-gestures.svelte.ts` (pointer, long press, zoom, pinch, swipe, edge auto-scroll) and `editor-state.svelte.ts`; verify the unmodified browser suite passes.
 - [ ] 2.2 Extract `preference-state.svelte.ts`, `reminder-settings.svelte.ts`, and `item-loading.svelte.ts`; verify the unmodified browser suite passes.
 - [ ] 2.3 Extract `TimeGrid.svelte`, `AllDayRow.svelte`, and `DayHeadings.svelte` with their styles; verify a DOM snapshot of the calendar page is identical before and after and the browser suite passes.
 - [ ] 2.4 Confirm no file under `src/` exceeds 800 lines and `AppShell.svelte` is under 1,000; verify with a lint-style check in `just lint`.
