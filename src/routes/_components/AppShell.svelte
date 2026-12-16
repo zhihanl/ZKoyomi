@@ -2,8 +2,6 @@
 	import { onMount, untrack, tick, type Snippet } from 'svelte';
 	import { writable } from 'svelte/store';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
 	import { presentCalendars } from '#lib/calendar/presentation.js';
@@ -16,6 +14,10 @@
 	import { createItemActions } from '#lib/calendar/item-actions.svelte.js';
 	import { createSearchNavigation } from '#lib/calendar/search-navigation.svelte.js';
 	import { createAddSheet } from '#lib/calendar/add-sheet.svelte.js';
+	import {
+		applyStartupLocation,
+		watchLayout
+	} from '#lib/calendar/shell-lifecycle.js';
 	import {
 		formatDayLabel,
 		formatDayNumber,
@@ -729,45 +731,14 @@
 		});
 
 	onMount(() => {
-		const themeQuery = window.matchMedia('(prefers-color-scheme: dark)');
-		const updateSystemTheme = () => (systemDark = themeQuery.matches);
-		updateSystemTheme();
-		themeQuery.addEventListener('change', updateSystemTheme);
-		const narrowQuery = window.matchMedia('(max-width: 760px)');
-		const updateSidebarLayout = () => {
-			narrowScreen = narrowQuery.matches;
-			if (
-				narrowScreen &&
-				document
-					.getElementById('calendar-sidebar')
-					?.contains(document.activeElement)
-			) {
-				void tick().then(() =>
-					document
-						.querySelector<HTMLButtonElement>(
-							'[aria-controls="calendar-sidebar"]'
-						)
-						?.focus()
-				);
-			}
-			sidebarOpen = !narrowScreen;
-		};
-		updateSidebarLayout();
-		narrowQuery.addEventListener('change', updateSidebarLayout);
-		const closeDrawerOutside = (event: PointerEvent) => {
-			if (
-				narrowScreen &&
-				sidebarOpen &&
-				event.target instanceof Element &&
-				!event.target.closest(
-					'#calendar-sidebar, [aria-controls="calendar-sidebar"]'
-				) &&
-				!event.target.closest('[data-item-id]')
-			) {
-				sidebarOpen = false;
-			}
-		};
-		document.addEventListener('pointerdown', closeDrawerOutside);
+		const unwatchLayout = watchLayout({
+			setSystemDark: (dark) => (systemDark = dark),
+			setNarrowScreen: (narrow) => (narrowScreen = narrow),
+			get sidebarOpen() {
+				return sidebarOpen;
+			},
+			setSidebarOpen: (open) => (sidebarOpen = open)
+		});
 		prefs.restore();
 		taskTimeFormat.set(preferences.timeFormat);
 		wideViewMode = preferences.defaultView ?? 'week';
@@ -776,59 +747,20 @@
 		mounted = true;
 		gridScroller = scrollElement ?? null;
 		reminders.initialize();
-		const requestedDate = new URL(window.location.href).searchParams.get(
-			'date'
-		);
-		if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
-			try {
-				focusDate = Temporal.PlainDate.from(requestedDate);
-			} catch {
-				// Ignore an unparseable date from a stale notification.
+		applyStartupLocation(preferences, {
+			focusDate: (date) => (focusDate = date),
+			openSettings(section, trigger) {
+				settingsSection = section;
+				settingsTrigger = trigger;
+				settingsOpen = true;
 			}
-			const url = new URL(window.location.href);
-			url.searchParams.delete('date');
-			window.history.replaceState({}, '', url);
-		}
-		const startScreen = preferences.startScreen ?? 'calendar';
-		if (
-			startScreen !== 'calendar' &&
-			window.location.pathname === '/' &&
-			!requestedDate &&
-			!new URL(window.location.href).searchParams.has('settings')
-		) {
-			void goto(resolve('/tasks/[view=taskView]', { view: startScreen }), {
-				replaceState: true
-			});
-		}
+		});
 		void loadPresentation();
 		const unsubscribeClock = clock.subscribe((instant) => (clockNow = instant));
 		void loadCalendars()
 			.catch(() => undefined)
 			.then(() => taskStore.load())
 			.catch(() => undefined);
-		if (
-			new URL(window.location.href).searchParams.get('settings') === 'sources'
-		) {
-			settingsSection = 'sources';
-			settingsTrigger =
-				Array.from(
-					document.querySelectorAll<HTMLElement>(
-						'button[aria-label="Settings"]'
-					)
-				).find((button) => button.getClientRects().length > 0) ?? null;
-			settingsOpen = true;
-		}
-		if (new URL(window.location.href).searchParams.get('settings') === 'sync') {
-			settingsSection = 'sync';
-			settingsTrigger =
-				Array.from(
-					document.querySelectorAll<HTMLElement>('[aria-label="Open settings"]')
-				)[0] ?? null;
-			settingsOpen = true;
-			const url = new URL(window.location.href);
-			url.searchParams.delete('settings');
-			window.history.replaceState({}, '', url);
-		}
 		const detachGestures = gestures.attach();
 		const minuteTimer = window.setInterval(() => {
 			now = Temporal.Now.zonedDateTimeISO(displayZone);
@@ -861,9 +793,7 @@
 			detachGestures();
 			window.removeEventListener('focus', refreshOnFocus);
 			window.removeEventListener('keydown', handleKeydown);
-			narrowQuery.removeEventListener('change', updateSidebarLayout);
-			themeQuery.removeEventListener('change', updateSystemTheme);
-			document.removeEventListener('pointerdown', closeDrawerOutside);
+			unwatchLayout();
 			unsubscribeClock();
 			unsubscribeTasks();
 			unsubscribe();
