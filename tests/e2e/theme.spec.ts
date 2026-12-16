@@ -195,7 +195,7 @@ test('keeps browser chrome and the Home Screen manifest in step with the theme',
 	const viewport = page.locator('meta[name="viewport"]');
 	await expect(viewport).toHaveAttribute(
 		'content',
-		'width=device-width, initial-scale=1'
+		'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'
 	);
 	await expect(
 		page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')
