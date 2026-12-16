@@ -2182,6 +2182,15 @@
 		cursor: pointer;
 	}
 
+	.all-day-bar.editing {
+		background: color-mix(in srgb, var(--calendar-color) 38%, var(--surface));
+	}
+
+	.completed {
+		opacity: 0.55;
+		text-decoration: line-through;
+	}
+
 	.item-chip:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;

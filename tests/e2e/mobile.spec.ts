@@ -862,3 +862,53 @@ test('shows raw provider data in the editor only while the debugging preference 
 		page.getByRole('dialog', { name: 'Add entry' }).locator('details.raw-data')
 	).toHaveCount(0);
 });
+
+test('completed and editing styles reach all-day chips and timed blocks alike', async ({
+	page
+}) => {
+	const backend = await setup(page);
+	const task = (id: string, allDay: boolean) => ({
+		id,
+		calendarId: 'caldav:one:YQ',
+		kind: 'task',
+		title: id,
+		allDay,
+		start: allDay ? '2026-12-07' : '2026-12-07T09:00:00+00:00[UTC]',
+		end: allDay ? '2026-12-08' : '2026-12-07T10:00:00+00:00[UTC]',
+		readOnly: false,
+		etag: '"v1"',
+		recurrence: null,
+		recurrenceRule: null,
+		task: {
+			status: 'COMPLETED',
+			completedAt: '2026-12-06T00:00:00Z',
+			timing: allDay ? 'date' : 'start-due',
+			start: allDay ? '2026-12-07' : '2026-12-07T09:00:00+00:00[UTC]',
+			due: allDay ? null : '2026-12-07T10:00:00+00:00[UTC]'
+		}
+	});
+	backend.items.push(task('All-day done', true), task('Timed done', false));
+	await page.goto('/');
+	const chip = page.locator('.item-chip.completed', {
+		hasText: 'All-day done'
+	});
+	const block = page.locator('.timed-item.completed', {
+		hasText: 'Timed done'
+	});
+	// Shared rules live in more than one component; both must still apply.
+	for (const element of [chip, block]) {
+		await expect(element).toHaveCSS('opacity', '0.55');
+		await expect(element).toHaveCSS('text-decoration-line', 'line-through');
+	}
+	const background = (locator: typeof chip) =>
+		locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+	const chipIdle = await background(chip);
+	await chip.click();
+	await expect(chip).toHaveClass(/editing/);
+	expect(await background(chip)).not.toBe(chipIdle);
+	await page.keyboard.press('Escape');
+	const blockIdle = await background(block);
+	await block.click();
+	await expect(block).toHaveClass(/editing/);
+	expect(await background(block)).not.toBe(blockIdle);
+});
