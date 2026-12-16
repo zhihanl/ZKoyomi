@@ -59,7 +59,7 @@ async function expectSettingsLayout(dialog: Locator, width: number) {
 	expect(close.height).toBe(28);
 }
 
-test('reports a pending connection-save failure even after settings closes', async ({
+test('reports a pending connection-save failure even after settings closes @radicale', async ({
 	page
 }) => {
 	let release!: () => void;
@@ -365,7 +365,7 @@ test('shows one-way task sync cards with health and issues', async ({
 	await expect(saveInterval).toBeDisabled();
 });
 
-test('opening settings cancels an active gesture and an unsaved entry draft', async ({
+test('opening settings cancels an active gesture and an unsaved entry draft @radicale', async ({
 	page
 }) => {
 	await page.goto('/');
@@ -499,7 +499,7 @@ test('uses non-default snapping for creation, movement, and minimum resizing', a
 	await expect(page.getByLabel('Ends', { exact: true })).toHaveValue(/T10:00$/);
 });
 
-test('settings persists General preferences, contains focus, and suspends calendar shortcuts', async ({
+test('settings persists General preferences, contains focus, and suspends calendar shortcuts @radicale', async ({
 	page
 }) => {
 	await page.emulateMedia({ colorScheme: 'dark' });
@@ -618,7 +618,7 @@ test('settings persists General preferences, contains focus, and suspends calend
 	await expect(page.locator('.day-heading')).toHaveCount(3);
 });
 
-test('settings remains usable on mobile and reports invalid saved preferences', async ({
+test('settings remains usable on mobile and reports invalid saved preferences @radicale', async ({
 	page
 }) => {
 	await page.setViewportSize({ width: 375, height: 667 });
@@ -1471,7 +1471,7 @@ test('selects and re-enables connection calendars without losing browser visibil
 	).toHaveCount(0);
 });
 
-test('Google sign-in reports setup failures and returns to Sources with account feedback', async ({
+test('Google sign-in reports setup failures and returns to Sources with account feedback @radicale', async ({
 	page
 }) => {
 	let connected = false;
@@ -1564,7 +1564,7 @@ for (const notice of [
 	'Google sign-in was cancelled. Connections are unchanged.',
 	'Google authorization exchange failed. Connections are unchanged.'
 ]) {
-	test(`Google return preserves existing connections: ${notice}`, async ({
+	test(`Google return preserves existing connections: ${notice} @radicale`, async ({
 		page
 	}) => {
 		await page.route('**/api/sources', (route) =>
@@ -1597,7 +1597,7 @@ for (const notice of [
 	});
 }
 
-test('settings uses the available window and lists rebindable keyboard shortcuts', async ({
+test('settings uses the available window and lists rebindable keyboard shortcuts @radicale', async ({
 	page
 }) => {
 	await page.setViewportSize({ width: 1280, height: 900 });
@@ -1692,7 +1692,9 @@ test('settings uses the available window and lists rebindable keyboard shortcuts
 	await expect(page.locator('.toolbar h1')).toContainText('December 7');
 });
 
-test('keyboard shortcuts open quick add and switch views', async ({ page }) => {
+test('keyboard shortcuts open quick add and switch views @radicale', async ({
+	page
+}) => {
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
 	await page.goto('/');

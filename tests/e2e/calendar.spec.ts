@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures.js';
+import { deleteItem, expect, test } from './fixtures.js';
 import { Temporal } from 'temporal-polyfill';
 import type { Locator, Page } from '@playwright/test';
 
@@ -55,7 +55,7 @@ async function fitViewportForMinZoom(page: Page, minZoom: number) {
 test.describe('time axis labels', () => {
 	test.use({ locale: 'en-CA', timezoneId: 'UTC' });
 
-	test('shows live clocks for all configured zones below the month calendar', async ({
+	test('shows live clocks for all configured zones below the month calendar @radicale', async ({
 		page
 	}) => {
 		await page.clock.install({ time: new Date('2026-01-15T12:34:00Z') });
@@ -86,7 +86,7 @@ test.describe('time axis labels', () => {
 		await expect(card.locator('dd')).toHaveText(['21:35', '12:35']);
 	});
 
-	test('uses uppercase AM and PM without locale-specific punctuation', async ({
+	test('uses uppercase AM and PM without locale-specific punctuation @radicale', async ({
 		page
 	}) => {
 		await page.goto('/');
@@ -99,7 +99,7 @@ test.describe('time axis labels', () => {
 		await expect(labels.nth(22)).toHaveText('11 PM');
 	});
 
-	test('stops at midnight with hidden edge labels and hourly dividers', async ({
+	test('stops at midnight with hidden edge labels and hourly dividers @radicale', async ({
 		page
 	}) => {
 		await page.goto('/');
@@ -155,7 +155,7 @@ test.describe('time axis labels', () => {
 		}
 	});
 
-	test('reports a time-zone save failure without changing the collapse option', async ({
+	test('reports a time-zone save failure without changing the collapse option @radicale', async ({
 		page
 	}) => {
 		await page.addInitScript(() => {
@@ -188,7 +188,7 @@ test.describe('time axis labels', () => {
 		);
 	});
 
-	test('adds, reorders, collapses, removes, and restores secondary time zones', async ({
+	test('adds, reorders, collapses, removes, and restores secondary time zones @radicale', async ({
 		page
 	}) => {
 		await page.clock.setFixedTime(new Date('2026-01-15T12:00Z'));
@@ -479,7 +479,9 @@ test('collapses the desktop sidebar without changing calendar state', async ({
 	await checkbox.click();
 });
 
-test('opens the mobile sidebar as a dismissible drawer', async ({ page }) => {
+test('opens the mobile sidebar as a dismissible drawer @radicale', async ({
+	page
+}) => {
 	await page.setViewportSize({ width: 375, height: 800 });
 	await page.goto('/');
 	const sidebar = page.locator('#calendar-sidebar');
@@ -595,7 +597,7 @@ test('scrolls long calendar lists within the mobile drawer', async ({
 	).toBeVisible();
 });
 
-test('renders the seeded calendar and switches between calendar views', async ({
+test('renders the seeded calendar and switches between calendar views @radicale', async ({
 	page
 }) => {
 	await page.setViewportSize({ width: 1280, height: 900 });
@@ -1041,7 +1043,7 @@ test('keeps long Google and CalDAV calendar names from shrinking color markers',
 	}
 });
 
-test('creates, edits, and deletes an entry through the calendar editor', async ({
+test('creates, edits, and deletes an entry through the calendar editor @radicale', async ({
 	page
 }) => {
 	const title = `Playwright entry ${Date.now()}`;
@@ -1251,7 +1253,9 @@ test('exposes Google event availability and visibility controls and saves them',
 	).toBe(originalStart.epochNanoseconds);
 });
 
-test('wraps a long location and links it to Google Maps', async ({ page }) => {
+test('wraps a long location and links it to Google Maps @radicale', async ({
+	page
+}) => {
 	await page.goto('/');
 	await expect(
 		page.getByRole('button', { name: 'Calendar visibility' })
@@ -1409,7 +1413,7 @@ test('responds to a Google invitation without editing the event', async ({
 	await expect(editor.getByRole('group', { name: 'Going?' })).toHaveCount(0);
 });
 
-test('keeps the editor draft visible and closes it from an outside click', async ({
+test('keeps the editor draft visible and closes it from an outside click @radicale', async ({
 	page
 }) => {
 	await page.goto('/');
@@ -1452,7 +1456,7 @@ test('keeps the editor draft visible and closes it from an outside click', async
 	await expect(draft).toHaveCount(0);
 });
 
-test('uses a centered fallback for off-screen keyboard drafts and restores focus', async ({
+test('uses a centered fallback for off-screen keyboard drafts and restores focus @radicale', async ({
 	page
 }) => {
 	await page.goto('/');
@@ -1482,7 +1486,7 @@ test('uses a centered fallback for off-screen keyboard drafts and restores focus
 	await expect(trigger).toBeFocused();
 });
 
-test('uses a viewport fallback when an anchored entry scrolls away', async ({
+test('uses a viewport fallback when an anchored entry scrolls away @radicale', async ({
 	page
 }) => {
 	await page.goto('/');
@@ -1645,7 +1649,7 @@ test('keeps read-only item controls disabled and closes the editor on Escape', a
 	).toHaveCount(0);
 });
 
-test('saves entries scheduled more than a day in the past', async ({
+test('saves entries scheduled more than a day in the past @radicale', async ({
 	page
 }) => {
 	const title = `Backdated event ${Date.now()}`;
@@ -1693,7 +1697,9 @@ test('saves entries scheduled more than a day in the past', async ({
 	await expect(backdatedEvent).toHaveCount(0);
 });
 
-test('persists calendar visibility and zoom preferences', async ({ page }) => {
+test('persists calendar visibility and zoom preferences @radicale', async ({
+	page
+}) => {
 	// A fixed midday clock keeps the current-time dot clear of the grid's end.
 	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
 	await page.goto('/');
@@ -1842,7 +1848,7 @@ test('fills the viewport and scrolls a long desktop sidebar on its own', async (
 	expect((await geometry()).pageOverflow).toBe(0);
 });
 
-test('click and keyboard shortcuts open default-length drafts', async ({
+test('click and keyboard shortcuts open default-length drafts @radicale', async ({
 	page
 }) => {
 	await page.goto('/');
@@ -1907,7 +1913,9 @@ test('click and keyboard shortcuts open default-length drafts', async ({
 	await page.keyboard.press('Escape');
 });
 
-test('remembers the last draft type for new drafts', async ({ page }) => {
+test('remembers the last draft type for new drafts @radicale', async ({
+	page
+}) => {
 	await page.goto('/');
 	await expect(
 		page.getByRole('button', { name: 'Calendar visibility' })
@@ -1955,7 +1963,9 @@ test('remembers the last draft type for new drafts', async ({ page }) => {
 	await page.keyboard.press('Escape');
 });
 
-test('completes and deletes a task through the calendar', async ({ page }) => {
+test('completes and deletes a task through the calendar @radicale', async ({
+	page
+}) => {
 	const title = `Playwright task ${Date.now()}`;
 
 	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
@@ -2000,7 +2010,7 @@ test('completes and deletes a task through the calendar', async ({ page }) => {
 	await expect(page.getByText(title)).toHaveCount(0);
 });
 
-test('dragging a later all-day occurrence to the timed grid converts all occurrences without re-anchoring', async ({
+test('dragging a later all-day occurrence to the timed grid converts all occurrences without re-anchoring @radicale', async ({
 	page
 }) => {
 	const title = `All-day series drag ${Date.now()}`;
@@ -2175,12 +2185,12 @@ test.describe('timed entry labels and multi-day bars', () => {
 
 	async function remove(page: Page, ids: string[]) {
 		for (const id of ids) {
-			await page.request.delete(`/api/items/${encodeURIComponent(id)}`);
+			await deleteItem(page, id);
 		}
 	}
 
 	for (const timeFormat of ['12-hour', '24-hour'] as const) {
-		test(`short blocks append the start time in ${timeFormat} format`, async ({
+		test(`short blocks append the start time in ${timeFormat} format @radicale`, async ({
 			page
 		}) => {
 			const stamp = Date.now();
@@ -2257,7 +2267,7 @@ test.describe('timed entry labels and multi-day bars', () => {
 		});
 	}
 
-	test('timed entries spanning three dates live in the all-day row and drag by whole days', async ({
+	test('timed entries spanning three dates live in the all-day row and drag by whole days @radicale', async ({
 		page
 	}) => {
 		const stamp = Date.now();
@@ -2507,7 +2517,7 @@ test.describe('timed entry labels and multi-day bars', () => {
 	});
 });
 
-test('persists custom CalDAV weekdays, intervals and end conditions through the repeat popup', async ({
+test('persists custom CalDAV weekdays, intervals and end conditions through the repeat popup @radicale', async ({
 	page
 }) => {
 	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
@@ -2625,7 +2635,7 @@ test('persists custom CalDAV weekdays, intervals and end conditions through the 
 });
 
 for (const kind of ['event', 'task'] as const) {
-	test(`preserves a dragged ${kind}'s time when adding a description in a non-UTC zone`, async ({
+	test(`preserves a dragged ${kind}'s time when adding a description in a non-UTC zone @radicale`, async ({
 		page
 	}) => {
 		await page.addInitScript(() =>
@@ -2717,16 +2727,14 @@ for (const kind of ['event', 'task'] as const) {
 			await expect(page.getByLabel('Starts')).toHaveValue(start);
 			await expect(page.getByLabel('Ends', { exact: true })).toHaveValue(end);
 		} finally {
-			const deleted = await page.request.delete(
-				`/api/items/${encodeURIComponent(created.id)}`
-			);
+			const deleted = await deleteItem(page, created.id);
 			expect(deleted.status()).toBe(204);
 		}
 	});
 }
 
 for (const mode of ['week', 'three-day'] as const) {
-	test(`drag-creates, moves, and resizes a timed entry in ${mode} view`, async ({
+	test(`drag-creates, moves, and resizes a timed entry in ${mode} view @radicale`, async ({
 		page
 	}) => {
 		const title = `Playwright drag ${Date.now()}`;
@@ -2831,7 +2839,7 @@ for (const mode of ['week', 'three-day'] as const) {
 }
 
 for (const kind of ['event', 'task'] as const) {
-	test(`creates a CalDAV repeating ${kind} and detaches a single edit from its series`, async ({
+	test(`creates a CalDAV repeating ${kind} and detaches a single edit from its series @radicale`, async ({
 		page
 	}) => {
 		await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
@@ -2988,14 +2996,8 @@ for (const kind of ['event', 'task'] as const) {
 				).toBe(true);
 			}
 		} finally {
-			if (completedId)
-				await page.request.delete(
-					`/api/items/${encodeURIComponent(completedId)}`
-				);
-			if (independentId)
-				await page.request.delete(
-					`/api/items/${encodeURIComponent(independentId)}`
-				);
+			if (completedId) await deleteItem(page, completedId);
+			if (independentId) await deleteItem(page, independentId);
 			if (!seriesDeleted)
 				await page.request.delete(
 					`/api/items/${encodeURIComponent(created.id)}`,

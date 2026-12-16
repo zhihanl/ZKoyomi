@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { deleteItem, expect, test } from './fixtures';
 
 const GENERAL = {
 	version: 1,
@@ -55,7 +55,7 @@ async function readItems(page: Page, title: string) {
 	).filter((item) => item.title === title);
 }
 
-test('sets preset and custom reminders on a CalDAV event and keeps them through moves', async ({
+test('sets preset and custom reminders on a CalDAV event and keeps them through moves @radicale', async ({
 	page
 }) => {
 	await fixedClock(page);
@@ -165,11 +165,13 @@ test('sets preset and custom reminders on a CalDAV event and keeps them through 
 		await expect(editor).toHaveCount(0);
 		expect((await readItems(page, title))[0]?.reminders).toEqual([]);
 	} finally {
-		await page.request.delete(`/api/items/${encodeURIComponent(created.id)}`);
+		await deleteItem(page, created.id);
 	}
 });
 
-test('counts task reminders back from the start', async ({ page }) => {
+test('counts task reminders back from the start @radicale', async ({
+	page
+}) => {
 	await fixedClock(page);
 	const editor = await openDraft(page);
 	const title = `Task reminder ${Date.now()}`;
@@ -206,7 +208,7 @@ test('counts task reminders back from the start', async ({ page }) => {
 			.click();
 		await expect(reminderButton(page)).toHaveText(/1 month before/);
 	} finally {
-		await page.request.delete(`/api/items/${encodeURIComponent(created.id)}`);
+		await deleteItem(page, created.id);
 	}
 });
 
@@ -365,7 +367,7 @@ test('enforces the Google four-week limit and applies default reminders to draft
 	});
 });
 
-test('General settings persist default reminders and the all-day reminder time', async ({
+test('General settings persist default reminders and the all-day reminder time @radicale', async ({
 	page
 }) => {
 	await fixedClock(page);
@@ -496,7 +498,7 @@ async function mockPushSupport(page: Page, permission: NotificationPermission) {
 	return registrations;
 }
 
-test('chooses push calendars per device with enabled defaults and persistent selections', async ({
+test('chooses push calendars per device with enabled defaults and persistent selections @radicale', async ({
 	page
 }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -563,7 +565,7 @@ test('chooses push calendars per device with enabled defaults and persistent sel
 	).toBeVisible();
 });
 
-test('reports and retries failed calendar notification updates without overlapping edits', async ({
+test('reports and retries failed calendar notification updates without overlapping edits @radicale', async ({
 	page
 }) => {
 	await fixedClock(page);
@@ -633,7 +635,7 @@ test('reports and retries failed calendar notification updates without overlappi
 	expect(registrations).toHaveLength(count);
 });
 
-test('enables, refreshes, and disables reminder notifications on this device', async ({
+test('enables, refreshes, and disables reminder notifications on this device @radicale', async ({
 	page
 }) => {
 	await fixedClock(page, { allDayReminderTime: '08:00' });
@@ -682,7 +684,7 @@ test('enables, refreshes, and disables reminder notifications on this device', a
 	});
 });
 
-test('explains blocked notification permission', async ({ page }) => {
+test('explains blocked notification permission @radicale', async ({ page }) => {
 	await fixedClock(page);
 	await mockPushSupport(page, 'denied');
 	await page.goto('/');
@@ -695,7 +697,7 @@ test('explains blocked notification permission', async ({ page }) => {
 	).toHaveCount(0);
 });
 
-test('opens the date carried by a notification and cleans the address', async ({
+test('opens the date carried by a notification and cleans the address @radicale', async ({
 	page
 }) => {
 	await fixedClock(page);

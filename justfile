@@ -15,48 +15,44 @@ dev-reset:
 
 # Run the Svelte/TypeScript checks in Docker.
 check:
-	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'npm ci && npm run check'
+	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'sh scripts/install-deps.sh && npm run check'
 
 # Run unit and Radicale integration tests in Docker.
 test *args:
-	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'npm ci && npm test -- {{args}}'
+	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'sh scripts/install-deps.sh && npm test -- {{args}}'
 
 # Format changed files with the project's Prettier configuration.
 format +paths:
-	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'npm ci && npm exec -- prettier --write {{paths}}'
+	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'sh scripts/install-deps.sh && npm exec -- prettier --write {{paths}}'
 
 # Run lint and formatting checks in Docker.
 lint:
-	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'npm ci && npm run lint'
+	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'sh scripts/install-deps.sh && npm run lint'
 
-# Run the serial Playwright suite in its Docker image.
+# Run the Playwright suites in their Docker image: mocked specs in parallel, then Radicale-backed specs serially.
 test-e2e *args:
-	docker compose --project-directory . -f docker/compose.dev.yaml --profile test run --rm e2e sh -c 'npm ci && npm run test:e2e -- {{args}}'
+	docker compose --project-directory . -f docker/compose.dev.yaml --profile test run --rm e2e sh -c 'sh scripts/install-deps.sh && npm run test:e2e -- {{args}}'
 
-# Run all project checks and test suites.
+# Run the release-workflow tests (slow; they spawn git and tool shims).
+test-workflow:
+	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'sh scripts/install-deps.sh && npm run test:workflow'
+
+# Run the release-workflow tests only when the release machinery changed since the last release tag.
+test-workflow-if-changed:
+	#!/usr/bin/env sh
+	set -eu
+	last=$(git describe --tags --abbrev=0 2>/dev/null || true)
+	if [ -z "$last" ] || [ -n "$(git diff --name-only "$last" -- scripts justfile docker/compose.dev.yaml docker/compose.prod.yaml vitest.workflow.config.ts tests/workflow tests/fixtures/workflow)" ]; then
+		just test-workflow
+	else
+		echo "Release machinery unchanged since $last; skipping workflow tests."
+	fi
+
+# Run all project checks and test suites, cheapest first.
 validate:
-	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'npm ci && npm run check && npm test && npm run lint'
+	docker compose --project-directory . -f docker/compose.dev.yaml run --build --rm app sh -c 'sh scripts/install-deps.sh && npm test && npm run lint && npm run check'
+	just test-workflow-if-changed
 	docker compose --project-directory . -f docker/compose.dev.yaml --profile test run --rm e2e
-
-# Build the production Docker image.
-prod-build:
-	docker compose --project-directory . -f docker/compose.prod.yaml build app
-
-# Build and start the production service.
-prod-up: prod-build
-	docker compose --project-directory . -f docker/compose.prod.yaml up -d
-
-# Stop the production service.
-prod-down:
-	docker compose --project-directory . -f docker/compose.prod.yaml down
-
-# Follow production service logs.
-prod-logs:
-	docker compose --project-directory . -f docker/compose.prod.yaml logs -f app
-
-# Initialize Unreleased history once from existing OpenSpec archives.
-changelog-init:
-	bash scripts/workflow.sh changelog-init
 
 # Archive and update release notes; pass true to skip spec synchronization.
 archive change skip_specs="false":

@@ -1,6 +1,12 @@
 import { expect, test } from './fixtures.js';
 
-test('uses the app icon in the sidebar, browser tab, and iOS home screen metadata', async ({
+function expandHex(color: string): string {
+	return /^#[0-9a-f]{3}$/i.test(color)
+		? `#${[...color.slice(1)].map((digit) => digit + digit).join('')}`.toLowerCase()
+		: color.toLowerCase();
+}
+
+test('uses the app icon in the sidebar, browser tab, and iOS home screen metadata @radicale', async ({
 	page
 }) => {
 	await page.goto('/');
@@ -36,7 +42,9 @@ test('uses the app icon in the sidebar, browser tab, and iOS home screen metadat
 	);
 });
 
-test('shows the app and follows the system color scheme', async ({ page }) => {
+test('shows the app and follows the system color scheme @radicale', async ({
+	page
+}) => {
 	await page.emulateMedia({ colorScheme: 'light' });
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'ZKoyomi home' })).toBeVisible();
@@ -55,14 +63,16 @@ test('shows the app and follows the system color scheme', async ({ page }) => {
 	});
 
 	await page.emulateMedia({ colorScheme: 'dark' });
-	const darkCanvas = await page.locator('body').evaluate((body) => {
-		return getComputedStyle(body).backgroundColor;
-	});
-
-	expect(darkCanvas).not.toBe(lightCanvas);
+	await expect
+		.poll(() =>
+			page
+				.locator('body')
+				.evaluate((body) => getComputedStyle(body).backgroundColor)
+		)
+		.not.toBe(lightCanvas);
 });
 
-test('applies and persists each explicit Catppuccin theme', async ({
+test('applies and persists each explicit Catppuccin theme @radicale', async ({
 	page
 }) => {
 	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
@@ -132,13 +142,16 @@ test('applies and persists each explicit Catppuccin theme', async ({
 					() => getComputedStyle(document.documentElement).colorScheme
 				)
 			).toBe(colorScheme);
+			// The production CSS minifier shortens hex colours, so compare expanded forms.
 			expect(
-				await page.evaluate(() =>
-					getComputedStyle(document.documentElement)
-						.getPropertyValue('--accent-foreground')
-						.trim()
+				expandHex(
+					await page.evaluate(() =>
+						getComputedStyle(document.documentElement)
+							.getPropertyValue('--accent-foreground')
+							.trim()
+					)
 				)
-			).toBe(accentForeground);
+			).toBe(expandHex(accentForeground));
 			const currentTime = page.locator('.current-time.today');
 			await expect(currentTime).toHaveCSS('background-color', danger);
 			expect(
@@ -178,7 +191,7 @@ test('applies and persists each explicit Catppuccin theme', async ({
 	);
 });
 
-test('keeps browser chrome and the Home Screen manifest in step with the theme', async ({
+test('keeps browser chrome and the Home Screen manifest in step with the theme @radicale', async ({
 	page
 }) => {
 	await page.emulateMedia({ colorScheme: 'light' });

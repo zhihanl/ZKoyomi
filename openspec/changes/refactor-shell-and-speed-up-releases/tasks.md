@@ -1,0 +1,34 @@
+## 1. Release pipeline speed
+
+- [x] 1.1 Split browser tests into `mocked` (parallel) and `radicale` (serial) Playwright projects and directories; verify the full suite passes with both projects and reports its wall time.
+- [x] 1.2 Cross-build the production image on the native platform and copy it into both architecture images; add a unit test asserting no runtime dependency has native bindings; verify a local multi-platform build and manifest inspection.
+- [x] 1.3 Skip `npm ci` in the app and e2e containers when the lockfile hash is unchanged; verify a second `just test` run skips the install.
+- [x] 1.4 Reorder `just validate` (unit → lint → check → mocked e2e → radicale e2e) and update the release-publishing spec; verify with the workflow tests.
+- [x] 1.5 Move the workflow tests out of the default Vitest include, add `just test-workflow`, and gate them in `just validate` on changes under `scripts/`, `justfile`, and `docker/compose*.yaml` since the last tag; verify both the skip and run paths.
+
+## 2. AppShell decomposition
+
+- [ ] 2.1 Extract `grid-gestures.svelte.ts` (pointer, long press, zoom, pinch, swipe, edge auto-scroll) and `editor-state.svelte.ts`; verify the unmodified browser suite passes.
+- [ ] 2.2 Extract `preference-state.svelte.ts`, `reminder-settings.svelte.ts`, and `item-loading.svelte.ts`; verify the unmodified browser suite passes.
+- [ ] 2.3 Extract `TimeGrid.svelte`, `AllDayRow.svelte`, and `DayHeadings.svelte` with their styles; verify a DOM snapshot of the calendar page is identical before and after and the browser suite passes.
+- [ ] 2.4 Confirm no file under `src/` exceeds 800 lines and `AppShell.svelte` is under 1,000; verify with a lint-style check in `just lint`.
+
+## 3. Provider split
+
+- [ ] 3.1 Introduce the `CalendarProvider` interface and resolve providers once in `calendar-service.ts`; verify service unit tests pass.
+- [ ] 3.2 Split `providers/google.ts` and `providers/caldav.ts` into folders (`discovery`, `read`, `write`, `sync`, `shared`, `index`) preserving exports; verify provider unit tests, Radicale integration tests, and task-sync tests pass unchanged.
+
+## 4. Remaining component splits
+
+- [ ] 4.1 Split `QuickEntryField`, `EntryPanel`, `CalendarSidebar`, and `SourcesSettings` into sub-components along their existing sections; verify the browser suite passes unmodified.
+
+## 5. Test pruning
+
+- [ ] 5.1 Produce the deletion list mapping each browser test to the requirement it keeps or the unit test that covers it; obtain approval before applying.
+- [ ] 5.2 Backfill unit tests for removed browser assertions of logic; verify they fail against a deliberately broken implementation.
+- [ ] 5.3 Delete the approved browser tests and re-measure `just validate`; verify the suite still covers one browser path per requirement.
+
+## 6. Documentation and validation
+
+- [ ] 6.1 Update `docs/development.md` (testing strategy, projects, `just test-workflow`, pruning rule) and the justfile recipe comments.
+- [ ] 6.2 Run format, check, lint, unit/integration, both browser projects, the workflow tests, and OpenSpec validation; record before/after release timings.
