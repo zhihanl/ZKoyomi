@@ -350,32 +350,6 @@ test('opens from the toolbar or the slash shortcut and lists matches with type m
 	await expect(dialog).toBeHidden();
 });
 
-test('ignores the shortcut while typing and in task views', async ({
-	page
-}) => {
-	await mockBackend(page);
-	await open(page, '/tasks/today');
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Today');
-	await expect(
-		page.getByRole('button', { name: 'Search entries' })
-	).toHaveCount(0);
-	await page.getByRole('heading', { level: 1 }).click();
-	await page.keyboard.press('/');
-	await expect(searchDialog(page)).toHaveCount(0);
-
-	await open(page, '/');
-	await expect(
-		page.getByRole('button', { name: 'Search entries' })
-	).toBeVisible();
-	await page.getByRole('heading', { level: 1 }).click();
-	await page.keyboard.press('c');
-	const title = page.getByLabel('Title', { exact: true });
-	await expect(title).toBeFocused();
-	await page.keyboard.type('a/b');
-	await expect(title).toHaveValue('a/b');
-	await expect(searchDialog(page)).toHaveCount(0);
-});
-
 test('completes and reopens a task from the results without closing', async ({
 	page
 }) => {

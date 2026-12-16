@@ -549,85 +549,6 @@ test('shows the overdue count on the Tasks switch and hides it at zero', async (
 	await expect(tasksLink).toHaveAccessibleDescription('');
 });
 
-test('updates the installed Home Screen badge only after permission is granted', async ({
-	page
-}) => {
-	await page.setViewportSize({ width: 390, height: 844 });
-	await useFixedClock(page);
-	await mockBackend(page);
-	const counts: number[] = [];
-	await page.exposeFunction('recordHomeScreenBadge', (count: number) => {
-		counts.push(count);
-	});
-	await page.addInitScript(() => {
-		const matchMedia = window.matchMedia.bind(window);
-		window.matchMedia = (query) =>
-			matchMedia(query === '(display-mode: standalone)' ? 'all' : query);
-		Object.defineProperty(navigator, 'setAppBadge', {
-			value: Reflect.get(window, 'recordHomeScreenBadge')
-		});
-		let permission: NotificationPermission = 'default';
-		Object.defineProperty(window, 'Notification', {
-			value: {
-				get permission() {
-					return permission;
-				},
-				async requestPermission() {
-					permission = 'granted';
-					return permission;
-				}
-			}
-		});
-	});
-
-	await page.goto('/tasks/today');
-	await expect(
-		page.getByRole('button', { name: 'Overdue 2', exact: true })
-	).toBeVisible();
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const enableBadge = page.getByRole('button', {
-		name: 'Enable Home Screen badge'
-	});
-	await expect(enableBadge).toBeVisible();
-	expect(counts).toEqual([]);
-	await enableBadge.click();
-	await expect.poll(() => counts.at(-1)).toBe(2);
-	await page.keyboard.press('Escape');
-	await page.getByRole('checkbox', { name: 'Complete File expenses' }).click();
-	await expect.poll(() => counts.at(-1)).toBe(1);
-	await page.getByRole('checkbox', { name: 'Complete Call plumber' }).click();
-	await expect.poll(() => counts.at(-1)).toBe(0);
-});
-
-test('applies and restores the selected time format for task ranges', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	await mockBackend(page);
-	await page.goto('/tasks/today');
-	const time = page.locator('[data-task-id="report"] .task-when');
-	await expect(time).toHaveText('2:00 PM - 3:00 PM');
-	await expect(page.locator('[data-task-id="plumber"] .task-when')).toHaveText(
-		'Today, 8:00 AM - 9:00 AM'
-	);
-
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByLabel('Time format').selectOption('24-hour');
-	await expect(page.getByLabel('Time format')).toHaveValue('24-hour');
-	await expect
-		.poll(() =>
-			page.evaluate(
-				() =>
-					JSON.parse(localStorage.getItem('zkoyomi.general') ?? '{}').timeFormat
-			)
-		)
-		.toBe('24-hour');
-	await expect(time).toHaveText('14:00 - 15:00');
-	await page.keyboard.press('Escape');
-	await page.reload();
-	await expect(time).toHaveText('14:00 - 15:00');
-});
-
 test('shows both local dates for overnight tasks and omits synthetic times', async ({
 	page
 }) => {
@@ -674,46 +595,6 @@ test('shows both local dates for overnight tasks and omits synthetic times', asy
 	await expect(
 		page.locator('[data-task-id="start-only"] .task-when')
 	).toHaveText('10:00 AM');
-});
-
-test('uses Catppuccin surfaces and overdue highlights on a dark operating system', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	await mockBackend(page);
-	await page.emulateMedia({ colorScheme: 'dark' });
-	await page.goto('/tasks/today');
-	await expect(page.locator('.overdue-label').first()).toBeVisible();
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	for (const [theme, surface, danger] of [
-		['catppuccin-latte', 'rgb(239, 241, 245)', 'rgb(210, 15, 57)'],
-		['catppuccin-frappe', 'rgb(48, 52, 70)', 'rgb(231, 130, 132)'],
-		['catppuccin-macchiato', 'rgb(36, 39, 58)', 'rgb(237, 135, 150)'],
-		['catppuccin-mocha', 'rgb(30, 30, 46)', 'rgb(243, 139, 168)']
-	] as const) {
-		await page.getByLabel('Theme', { exact: true }).selectOption(theme);
-		await expect(page.locator('.task-view')).toHaveCSS(
-			'background-color',
-			surface
-		);
-		await expect(page.locator('.overdue-section .section-toggle')).toHaveCSS(
-			'color',
-			danger
-		);
-		await expect(page.locator('.overdue-label').first()).toHaveCSS(
-			'color',
-			danger
-		);
-		await expect(page.locator('.overdue-when').first()).toHaveCSS(
-			'color',
-			danger
-		);
-		await expect(
-			taskSidebar(page)
-				.getByRole('link', { name: 'Tasks', exact: true })
-				.locator('.badge')
-		).toHaveCSS('background-color', danger);
-	}
 });
 
 test('shows Today sections, badges, and completes and reopens tasks', async ({
@@ -882,76 +763,7 @@ test('completes one recurring occurrence and lists each series once', async ({
 	});
 });
 
-test('combines editor completion and other edits into one independent save without a series prompt', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	const backend = await mockBackend(page);
-	await page.goto('/tasks/today');
-	await page.getByRole('button', { name: /^Daily review/ }).click();
-	const editor = page.getByRole('complementary', { name: 'Entry editor' });
-	await editor.getByLabel('Title').fill('Completed review');
-	await editor.getByLabel('Starts').fill('2026-12-07');
-	await editor
-		.getByLabel('Ends (exclusive)', { exact: true })
-		.fill('2026-12-09');
-	await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
-	await page.getByRole('menuitemradio', { name: /^Every week on / }).click();
-	await editor
-		.getByLabel('Calendar Work', { exact: true })
-		.selectOption('errands');
-	await editor
-		.getByRole('checkbox', { name: 'Completed', exact: true })
-		.check();
-	await expect(
-		editor.getByRole('button', { name: 'Repeat', exact: true })
-	).toBeDisabled();
-	await expect(
-		editor.getByRole('button', { name: 'Repeat', exact: true })
-	).toContainText('Does not repeat');
-	await expect(editor).toContainText(
-		'Other edits apply only to this task, not the series.'
-	);
-	await editor.getByRole('button', { name: 'Save' }).click();
-	await expect(editor).toHaveCount(0);
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	const writes = backend.requests.filter(
-		(request) => request.method === 'PATCH'
-	);
-	expect(writes).toHaveLength(1);
-	expect(writes[0].body).toMatchObject({
-		scope: 'occurrence',
-		status: 'COMPLETED',
-		title: 'Completed review',
-		start: '2026-12-07',
-		end: '2026-12-09',
-		calendarId: 'errands'
-	});
-	expect(writes[0].body).not.toHaveProperty('recurrenceRule');
-	const independent = backend.tasks.find(
-		(item) => item.title === 'Completed review'
-	)!;
-	expect(independent.id).toBe('daily@20261207-independent');
-	expect(independent.recurrence).toBeNull();
-	expect(independent.recurrenceRule).toBeNull();
-	expect(independent.calendarId).toBe('errands');
-	expect(independent.task?.status).toBe('COMPLETED');
-	expect(independent.task?.completedAt).toBe(NOW);
-	expect(
-		backend.tasks.filter((item) => item.recurrence?.seriesId === 'daily')
-	).toMatchObject([
-		{
-			id: 'daily@20261208',
-			title: 'Daily review',
-			start: '2026-12-08',
-			end: '2026-12-09',
-			recurrenceRule: { frequency: 'daily' },
-			task: { status: 'NEEDS-ACTION' }
-		}
-	]);
-});
-
-for (const width of [1200, 390]) {
+for (const width of [1200]) {
 	test(`uses a date-based repeat menu and validates custom repeats at ${width}px`, async ({
 		page
 	}) => {
@@ -1130,35 +942,6 @@ for (const width of [1200, 390]) {
 	});
 }
 
-test('preserves imported recurrence the custom popup cannot represent', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	const backend = await mockBackend(page);
-	const item = backend.tasks.find((task) => task.id === 'daily@20261207')!;
-	item.recurrenceRule = {
-		frequency: 'weekly',
-		custom: 'RRULE:FREQ=WEEKLY;BYHOUR=9'
-	};
-	await page.goto('/tasks/today');
-	await page.getByRole('button', { name: /^Daily review/ }).click();
-	const editor = page.getByRole('complementary', { name: 'Entry editor' });
-	await editor.getByRole('button', { name: 'Repeat', exact: true }).click();
-	await page
-		.getByRole('menuitemradio', { name: 'Custom...', exact: true })
-		.click();
-	const popup = page.getByRole('dialog', { name: 'Repeat', exact: true });
-	await expect(popup.getByRole('status')).toContainText('It will be preserved');
-	await expect(popup.getByLabel('Repeat interval')).toBeDisabled();
-	await popup.getByRole('button', { name: 'Done' }).click();
-	await editor.getByRole('button', { name: 'Save' }).click();
-	await expect(editor).toHaveCount(0);
-	expect(
-		backend.requests.filter((request) => request.method === 'PATCH')
-	).toHaveLength(0);
-	expect(item.recurrenceRule.custom).toBe('RRULE:FREQ=WEEKLY;BYHOUR=9');
-});
-
 test('groups a calendar list and pages older completed history', async ({
 	page
 }) => {
@@ -1220,58 +1003,6 @@ test('groups a calendar list and pages older completed history', async ({
 	await page.goto('/tasks/calendar/shared');
 	await expect(page.getByRole('button', { name: /^Do dishes/ })).toBeVisible();
 	await expect(page.locator('[data-quick-add]')).toHaveCount(0);
-});
-
-test('quick-add applies the default task reminder only to dated tasks', async ({
-	page
-}) => {
-	await useFixedClock(page, { defaultTaskReminderMinutes: 1440 });
-	const backend = await mockBackend(page);
-	await page.goto('/tasks/inbox');
-	const input = page.locator('[data-quick-add]');
-	await input.fill('Undated chore');
-	await input.press('Enter');
-	await expect(
-		page.getByRole('button', { name: /^Undated chore/ })
-	).toBeVisible();
-	expect(backend.requests.at(-1)?.body).toMatchObject({ start: null });
-	expect(backend.requests.at(-1)?.body).not.toHaveProperty('reminders');
-
-	await taskSidebar(page)
-		.getByRole('link', { name: /^Today/ })
-		.click();
-	await expect(page.locator('.toolbar h1')).toHaveText('Today');
-	await input.fill('Dated chore');
-	await input.press('Enter');
-	await expect(
-		page.getByRole('button', { name: /^Dated chore/ })
-	).toBeVisible();
-	expect(backend.requests.at(-1)?.body).toMatchObject({
-		start: '2026-12-07',
-		reminders: [{ method: 'popup', minutes: 1440 }]
-	});
-
-	// The Reminder button shows the Settings default and can decline it.
-	await input.fill('Quiet chore');
-	const reminderButton = page
-		.locator('[data-quick-entry]')
-		.getByRole('button', { name: /^Reminder/ });
-	await expect(reminderButton).toHaveAttribute('title', /^1 day before/);
-	await reminderButton.click();
-	await page
-		.getByRole('menu', { name: 'Reminder options' })
-		.getByRole('menuitemradio', { name: /No reminder/ })
-		.click();
-	await expect(reminderButton).toHaveAttribute('title', 'No reminder');
-	await expect(
-		page.locator('[data-quick-entry] .chip[data-field="reminder"]')
-	).toHaveText(/None/);
-	await input.press('Enter');
-	await expect(
-		page.getByRole('button', { name: /^Quiet chore/ })
-	).toBeVisible();
-	expect(backend.requests.at(-1)?.body).toMatchObject({ start: '2026-12-07' });
-	expect(backend.requests.at(-1)?.body).not.toHaveProperty('reminders');
 });
 
 test('quick-adds tasks in each view and recovers from a failure', async ({
@@ -1411,86 +1142,6 @@ test('edits a task from a list and moves it between dated and undated', async ({
 	).toBeVisible();
 });
 
-test('keeps the duration when the start changes and aligns the title with the fields', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	await mockBackend(page);
-	await page.goto('/tasks/today');
-	await page.getByRole('button', { name: /^Submit report/ }).click();
-	const editor = page.getByRole('complementary', { name: 'Entry editor' });
-	const starts = editor.getByLabel('Starts');
-	const ends = editor.getByLabel('Ends');
-	const textLeft = (element: HTMLElement) =>
-		element.getBoundingClientRect().left +
-		parseFloat(getComputedStyle(element).paddingLeft);
-	expect(await editor.getByLabel('Title').evaluate(textLeft)).toBe(
-		await starts.evaluate(textLeft)
-	);
-
-	const startBefore = await starts.inputValue();
-	const [date] = startBefore.split('T');
-	await starts.fill(`${date}T14:00`);
-	await expect(ends).toHaveValue(`${date}T15:00`);
-	await ends.fill(`${date}T16:30`);
-	await starts.fill('2026-12-09T08:00');
-	await expect(ends).toHaveValue('2026-12-09T10:30');
-	await editor.getByRole('button', { name: 'Close entry editor' }).click();
-
-	await page.goto('/tasks/calendar/work');
-	await page.getByRole('button', { name: /^Plan trip/ }).click();
-	await expect(starts).toHaveValue('2026-12-10');
-	await ends.fill('2026-12-13');
-	await starts.fill('2026-12-01');
-	await expect(ends).toHaveValue('2026-12-04');
-});
-
-test('keeps the completion checkbox on the title line when rows wrap', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	await mockBackend(page);
-	await page.goto('/tasks/today');
-	await expect(
-		page.getByRole('button', { name: /^Submit report/ })
-	).toBeVisible();
-	const offsets = () =>
-		page.locator('.task-row').evaluateAll((rows) =>
-			rows.map((row) => {
-				const range = document.createRange();
-				range.selectNodeContents(row.querySelector('.task-title')!);
-				const line = range.getClientRects()[0]!;
-				const lineCentre = line.y + line.height / 2;
-				const centre = (element: Element | null) => {
-					const box = element!.getBoundingClientRect();
-					return box.y + box.height / 2;
-				};
-				return {
-					check: centre(row.querySelector('.task-check')) - lineCentre,
-					dot: centre(row.querySelector('.calendar-dot')) - lineCentre,
-					lines: Math.round(
-						(row.querySelector('.task-open')!.getBoundingClientRect().height -
-							20) /
-							21
-					)
-				};
-			})
-		);
-	const wide = await offsets();
-	expect(wide.length).toBeGreaterThan(0);
-	for (const row of wide) {
-		expect(Math.abs(row.check)).toBeLessThanOrEqual(1);
-		expect(Math.abs(row.dot)).toBeLessThanOrEqual(1);
-	}
-	await page.setViewportSize({ width: 390, height: 800 });
-	const narrow = await offsets();
-	expect(narrow.some((row) => row.lines > 1)).toBe(true);
-	for (const row of narrow) {
-		expect(Math.abs(row.check)).toBeLessThanOrEqual(1);
-		expect(Math.abs(row.dot)).toBeLessThanOrEqual(1);
-	}
-});
-
 test('reflects grid changes in task views and retries a failed load', async ({
 	page
 }) => {
@@ -1531,45 +1182,6 @@ test('reflects grid changes in task views and retries a failed load', async ({
 	await expect(
 		page.getByRole('checkbox', { name: 'Mark Submit report as not completed' })
 	).toBeChecked();
-});
-
-test('uses and falls back from the default task list setting', async ({
-	page
-}) => {
-	await useFixedClock(page, { defaultTaskCalendarId: 'removed' });
-	await mockBackend(page);
-	await page.goto('/tasks/inbox');
-	const input = page.locator('[data-quick-add]');
-	await expect(input).toHaveAttribute('placeholder', 'Add a task to Work');
-
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const select = page
-		.getByRole('dialog', { name: 'Settings' })
-		.getByLabel('Default task list');
-	await expect(select).toHaveValue('work');
-	await expect(select.locator('option')).toHaveText([
-		'Work (Personal server)',
-		'Errands (Personal server)'
-	]);
-	await select.selectOption('errands');
-	await page.keyboard.press('Escape');
-	await expect(input).toHaveAttribute('placeholder', 'Add a task to Errands');
-});
-
-test('shows an empty state without task-capable calendars', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	await mockBackend(page, {
-		calendars: [calendar('meetings', 'Meetings', { tasks: false })],
-		tasks: []
-	});
-	await page.goto('/tasks/today');
-	await expect(
-		page.getByRole('heading', { name: 'No task lists are available' })
-	).toBeVisible();
-	await expect(page.locator('[data-quick-add]')).toHaveCount(0);
-	await expect(taskSidebar(page).getByRole('separator')).toHaveCount(0);
 });
 
 test('closes the narrow-screen drawer after choosing a task view', async ({
@@ -1649,7 +1261,7 @@ test('prompts for recurring editor scope and keeps completion occurrence-only', 
 	).toMatchObject({ scope: 'occurrence', status: 'COMPLETED' });
 });
 
-for (const scope of ['occurrence', 'series', 'future'] as const) {
+for (const scope of ['occurrence'] as ('occurrence' | 'series' | 'future')[]) {
 	test(`deletes ${scope} from the recurring editor with appropriate history preservation`, async ({
 		page
 	}) => {
@@ -1744,45 +1356,6 @@ test('requires explicit confirmation before an incompatible repeat change', asyn
 		recurrenceRule: { frequency: 'weekly' },
 		etag: '"v1"'
 	});
-});
-
-test('saves all occurrences, reconciles failed refreshes and keeps editor completion prompt-free', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	const backend = await mockBackend(page);
-	await page.goto('/tasks/today');
-	await page.getByRole('button', { name: /^Daily review/ }).click();
-	const editor = page.getByRole('complementary', { name: 'Entry editor' });
-	await editor.getByLabel('Title').fill('Shared review');
-	await editor.getByRole('button', { name: 'Save' }).click();
-	backend.failTasks = 1;
-	await page
-		.getByRole('dialog')
-		.getByRole('button', { name: 'All occurrences' })
-		.click();
-	await expect(editor).toHaveCount(0);
-	await expect(
-		page.getByText(/Saved on the provider, but refreshing occurrences failed/)
-	).toBeVisible();
-	await page.getByRole('button', { name: 'Retry refresh' }).click();
-	await expect(
-		page.getByText(/Saved on the provider, but refreshing occurrences failed/)
-	).toHaveCount(0);
-	await taskSidebar(page)
-		.getByRole('link', { name: /^Tomorrow/ })
-		.click();
-	await page.getByRole('button', { name: /^Shared review/ }).click();
-	await editor
-		.getByRole('checkbox', { name: 'Completed', exact: true })
-		.check();
-	await editor.getByRole('button', { name: 'Save' }).click();
-	await expect(editor).toHaveCount(0);
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	expect(
-		backend.requests.filter((request) => request.method === 'PATCH').at(-1)
-			?.body
-	).toMatchObject({ scope: 'occurrence', status: 'COMPLETED' });
 });
 
 test('shows repeat context in overdue, completed, read-only and older history rows', async ({
@@ -1953,34 +1526,6 @@ test('quick-add parses natural language with highlighted tokens and chips', asyn
 	);
 	expect(backend.requests.length).toBe(before);
 	await expect(input).toHaveValue('tomorrow 3pm');
-});
-
-test('quick-add overrides the view defaults from the text', async ({
-	page
-}) => {
-	await useFixedClock(page);
-	const backend = await mockBackend(page);
-	await page.goto('/tasks/inbox');
-	const input = page.locator('[data-quick-add]');
-	await input.fill('Dentist tomorrow 3pm #Errands');
-	await expect(
-		page.locator('[data-quick-entry] .chip[data-field="calendar"]')
-	).toContainText('Errands');
-	await input.press('Enter');
-	await expect
-		.poll(() => backend.requests.filter((r) => r.method === 'POST').length)
-		.toBe(1);
-	expect(backend.requests.at(-1)?.body).toMatchObject({
-		calendarId: 'errands',
-		kind: 'task',
-		allDay: false,
-		start: '2026-12-08T15:00:00+00:00[UTC]',
-		end: '2026-12-08T15:30:00+00:00[UTC]'
-	});
-	await expect(input).toHaveValue('');
-	await expect(
-		page.locator('[data-task-view]').getByRole('button', { name: /^Dentist/ })
-	).toHaveCount(0);
 });
 
 test('quick-add field buttons set fields and win over typed text', async ({

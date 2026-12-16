@@ -3,10 +3,9 @@
 Rule from design.md: each `### Requirement` keeps at most one browser test
 covering its primary scenario; every other browser test is deleted when a unit
 test already covers the logic, otherwise its logic is extracted into a unit
-test first. Per-mode loops keep one mode. **Nothing below is applied until
-approved.**
+test first. Per-mode loops keep one mode. Approved and applied; see the outcome line below.
 
-Result: 156 → 84 browser tests (72 removed, 9 loop reductions, 5 merges).
+Result as applied: **156 → 93** browser tests (49 whole-test or loop removals plus 9 loop narrowings). The seven small tests marked “merge” below were kept standalone instead of being folded into larger tests, and the two error-path tests that would need a Svelte Vitest environment to backfill (time-zone save failure, visibility/colour save failures) were kept.
 
 ## Keep (84)
 
@@ -151,7 +150,11 @@ applies and persists each explicit Catppuccin theme (+ merge: follows the system
 - Extract the editor's duration-preserving start change into a pure helper and unit-test it (replaces "keeps the duration when the start changes").
 - `preference-state` and `calendar-state` error paths: either a Vitest Svelte environment for `.svelte.ts` modules, or extract the pure validation/storage steps; otherwise keep the two browser tests marked above.
 
-## Expected effect
+## Outcome
+
+Backfilled before deleting: `tests/unit/calendar/interaction/gesture-values.test.ts` (sidebar moves across DST, all-day spans, read-only and resize refusal) and `tests/unit/calendar/editor-schedule.test.ts` (`scheduleDuration`/`endForStart`, extracted from the editor). Browser suite: 93 tests in ~43 s (from 156 in ~60 s after parallelisation, 3.9 min before).
+
+## Expected effect (at proposal time)
 
 Mocked project: 114 → ~62 tests; Radicale project: 42 → ~22. With the
 current parallel runner the suite should drop from ~60 s to ~30–35 s; the

@@ -27,6 +27,53 @@ import { allDaySpan } from './grid/index.js';
 import { minutesFromLocalMidnight, snapToStep, toDisplayZone } from './time.js';
 import type { PointerPreview } from './interaction/grid-gestures.svelte.js';
 
+/** The gap between two editor field values, or null when empty or inverted. */
+export function scheduleDuration(
+	start: string,
+	end: string,
+	allDay: boolean
+): { minutes?: number; days?: number } | null {
+	try {
+		if (allDay) {
+			const days = Temporal.PlainDate.from(start).until(
+				Temporal.PlainDate.from(end)
+			).days;
+			return days > 0 ? { days } : null;
+		}
+		const minutes = Temporal.PlainDateTime.from(start)
+			.until(Temporal.PlainDateTime.from(end))
+			.total({ unit: 'minutes' });
+		return minutes > 0 ? { minutes } : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The end field value that keeps `duration` after the start changes to
+ * `start`, falling back to one day or the default length; null while the
+ * start is only partially typed, so the previous end is kept.
+ */
+export function endForStart(
+	start: string,
+	duration: { minutes?: number; days?: number } | null,
+	allDay: boolean,
+	snapMinutes: number
+): string | null {
+	try {
+		if (allDay)
+			return Temporal.PlainDate.from(start)
+				.add({ days: duration?.days ?? 1 })
+				.toString();
+		return Temporal.PlainDateTime.from(start)
+			.add({ minutes: duration?.minutes ?? Math.max(30, snapMinutes) })
+			.toString()
+			.slice(0, 16);
+	} catch {
+		return null;
+	}
+}
+
 /** What the entry editor reads from and asks of the calendar shell. */
 export interface EditorHost {
 	readonly calendars: Calendar[];
@@ -336,20 +383,7 @@ export function createEditorState(host: EditorHost) {
 		start: string,
 		end: string
 	): { minutes?: number; days?: number } | null {
-		try {
-			if (editorAllDay) {
-				const days = Temporal.PlainDate.from(start).until(
-					Temporal.PlainDate.from(end)
-				).days;
-				return days > 0 ? { days } : null;
-			}
-			const minutes = Temporal.PlainDateTime.from(start)
-				.until(Temporal.PlainDateTime.from(end))
-				.total({ unit: 'minutes' });
-			return minutes > 0 ? { minutes } : null;
-		} catch {
-			return null;
-		}
+		return scheduleDuration(start, end, editorAllDay);
 	}
 
 	/** Moves the end with the start so the entry keeps its duration. */
@@ -367,21 +401,11 @@ export function createEditorState(host: EditorHost) {
 			updateEditorPreview();
 			return;
 		}
-		try {
-			if (editorAllDay) {
-				editorEnd = Temporal.PlainDate.from(value)
-					.add({ days: duration?.days ?? 1 })
-					.toString();
-			} else {
-				editorEnd = Temporal.PlainDateTime.from(value)
-					.add({ minutes: duration?.minutes ?? Math.max(30, host.snapMinutes) })
-					.toString()
-					.slice(0, 16);
-			}
+		const end = endForStart(value, duration, editorAllDay, host.snapMinutes);
+		if (end !== null) {
+			editorEnd = end;
 			editorPendingDuration = null;
 			if (wasEmpty) applyDraftReminderDefault();
-		} catch {
-			// A partially typed start keeps the previous end until it is complete.
 		}
 		updateEditorPreview();
 	}

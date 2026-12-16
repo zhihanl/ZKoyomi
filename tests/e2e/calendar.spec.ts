@@ -55,50 +55,6 @@ async function fitViewportForMinZoom(page: Page, minZoom: number) {
 test.describe('time axis labels', () => {
 	test.use({ locale: 'en-CA', timezoneId: 'UTC' });
 
-	test('shows live clocks for all configured zones below the month calendar @radicale', async ({
-		page
-	}) => {
-		await page.clock.install({ time: new Date('2026-01-15T12:34:00Z') });
-		await page.addInitScript(() => {
-			localStorage.setItem(
-				'zkoyomi.timeAxis',
-				JSON.stringify({
-					version: 1,
-					timeZones: ['Asia/Tokyo'],
-					collapsed: true
-				})
-			);
-		});
-		await page.goto('/');
-		const card = page.getByRole('region', { name: 'Current times' });
-		await expect(page.locator('.mini-calendar + .clock-card')).toBeVisible();
-		await expect(page.locator('.display-zone')).toHaveAttribute(
-			'aria-expanded',
-			'false'
-		);
-		await expect(card.locator('dt')).toHaveText(['JST', 'UTC']);
-		await expect(card.locator('dd')).toHaveText(['9:34 PM', '12:34 PM']);
-		await page.getByRole('button', { name: 'Settings', exact: true }).click();
-		await page.getByLabel('Time format').selectOption('24-hour');
-		await page.keyboard.press('Escape');
-		await expect(card.locator('dd')).toHaveText(['21:34', '12:34']);
-		await page.clock.fastForward(60_000);
-		await expect(card.locator('dd')).toHaveText(['21:35', '12:35']);
-	});
-
-	test('uses uppercase AM and PM without locale-specific punctuation @radicale', async ({
-		page
-	}) => {
-		await page.goto('/');
-		const labels = page.locator('.hour-label');
-		await expect(labels).toHaveCount(23);
-		await expect(labels.nth(0)).toHaveText('1 AM');
-		await expect(labels.nth(10)).toHaveText('11 AM');
-		await expect(labels.nth(11)).toHaveText('12 PM');
-		await expect(labels.nth(12)).toHaveText('1 PM');
-		await expect(labels.nth(22)).toHaveText('11 PM');
-	});
-
 	test('stops at midnight with hidden edge labels and hourly dividers @radicale', async ({
 		page
 	}) => {
@@ -552,51 +508,6 @@ test('opens the mobile sidebar as a dismissible drawer @radicale', async ({
 	).toBeFocused();
 });
 
-test('scrolls long calendar lists within the mobile drawer', async ({
-	page
-}) => {
-	await page.setViewportSize({ width: 375, height: 600 });
-	await page.route('**/api/calendars', (route) =>
-		route.fulfill({
-			json: {
-				sources: [{ id: 'source', provider: 'caldav', name: 'Source' }],
-				calendars: Array.from({ length: 20 }, (_, index) => ({
-					id: `calendar-${index}`,
-					sourceId: 'source',
-					name: `Calendar ${index}`,
-					color: '#345678',
-					readOnly: false,
-					supports: { events: true, tasks: true },
-					visible: true
-				}))
-			}
-		})
-	);
-	await page.route(/\/api\/items(?:\?.*)?$/, (route) =>
-		route.fulfill({ json: [] })
-	);
-	await page.goto('/');
-	await page.getByRole('button', { name: 'Open sidebar' }).click();
-	const sidebar = page.locator('#calendar-sidebar');
-	await expect(
-		sidebar.getByRole('button', { name: 'Calendar 19 visibility' })
-	).toBeVisible();
-	expect(
-		await sidebar.evaluate(
-			(element) => element.scrollHeight > element.clientHeight
-		)
-	).toBe(true);
-	await sidebar
-		.getByRole('button', { name: 'Calendar 19 visibility' })
-		.scrollIntoViewIfNeeded();
-	expect(
-		await sidebar.evaluate((element) => element.scrollTop)
-	).toBeGreaterThan(0);
-	await expect(
-		page.getByRole('button', { name: 'Close sidebar' })
-	).toBeVisible();
-});
-
 test('renders the seeded calendar and switches between calendar views @radicale', async ({
 	page
 }) => {
@@ -744,85 +655,7 @@ test('three-day navigation advances by one date and Today preserves the view', a
 	]);
 });
 
-test('three-day view preserves multi-day all-day bars and overflow', async ({
-	page
-}) => {
-	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
-	await page.addInitScript(() =>
-		localStorage.setItem(
-			'zkoyomi.general',
-			JSON.stringify({
-				version: 1,
-				firstDayOfWeek: 1,
-				theme: 'system',
-				timeZone: 'UTC',
-				snapMinutes: 15
-			})
-		)
-	);
-	const calendar = {
-		id: 'all-day-calendar',
-		sourceId: 'all-day-source',
-		name: 'All day',
-		color: '#345678',
-		readOnly: false,
-		supports: { events: true, tasks: false },
-		visible: true
-	};
-	const item = (id: string, title: string, start: string, end: string) => ({
-		id,
-		calendarId: calendar.id,
-		kind: 'event',
-		title,
-		allDay: true,
-		start,
-		end,
-		etag: null,
-		readOnly: false,
-		recurrence: null,
-		task: null
-	});
-	await page.route('**/api/calendars', (route) =>
-		route.fulfill({
-			json: {
-				sources: [
-					{ id: 'all-day-source', provider: 'caldav', name: 'All day' }
-				],
-				calendars: [calendar]
-			}
-		})
-	);
-	await page.route(/\/api\/items(?:\?.*)?$/, (route) =>
-		route.fulfill({
-			json: [
-				item('span', 'Multi-day item', '2026-12-06', '2026-12-11'),
-				item('one', 'First item', '2026-12-07', '2026-12-08'),
-				item('two', 'Second item', '2026-12-07', '2026-12-08'),
-				item('three', 'Overflow item', '2026-12-07', '2026-12-08')
-			]
-		})
-	);
-	await page.goto('/');
-	await expect(
-		page.getByRole('button', { name: 'All day visibility', exact: true })
-	).toBeVisible();
-	await page.getByLabel('Calendar view').selectOption('three-day');
-	await expect(page.locator('.day-heading')).toHaveCount(3);
-
-	const span = page.getByRole('button', { name: /Multi-day item/ });
-	await expect(span).toBeVisible();
-	await expect(span).toContainText('‹');
-	await expect(span).toContainText('›');
-	await expect(span).not.toContainText(/\d:\d{2}/);
-	const overflowButton = page.locator('.overflow-button');
-	await expect(overflowButton).toBeVisible();
-	await overflowButton.click();
-	await expect(page.locator('.overflow-popover')).toContainText(
-		'Overflow item'
-	);
-});
-
-for (const mode of ['week', 'three-day', 'day'] as const) {
+for (const mode of ['week'] as ('week' | 'three-day' | 'day')[]) {
 	test(`keeps a creation gutter beside occupied items in ${mode} view`, async ({
 		page
 	}) => {
@@ -995,53 +828,6 @@ for (const mode of ['week', 'three-day', 'day'] as const) {
 		expect(writes).toBe(0);
 	});
 }
-
-test('keeps long Google and CalDAV calendar names from shrinking color markers', async ({
-	page
-}) => {
-	const names = [
-		'Google calendar with a very long name that wraps across the sidebar',
-		'CalDAV collection with a very long name that wraps across the sidebar'
-	];
-	await page.route('**/api/calendars', (route) =>
-		route.fulfill({
-			json: {
-				sources: [
-					{ id: 'google-source', provider: 'google', name: 'Google' },
-					{ id: 'caldav-source', provider: 'caldav', name: 'CalDAV' }
-				],
-				calendars: names.map((name, index) => ({
-					id: `calendar-${index}`,
-					sourceId: index === 0 ? 'google-source' : 'caldav-source',
-					name,
-					color: index === 0 ? '#345678' : '#987654',
-					readOnly: false,
-					supports: { events: true, tasks: false },
-					visible: true
-				}))
-			}
-		})
-	);
-	await page.route(/\/api\/items(?:\?.*)?$/, (route) =>
-		route.fulfill({ json: [] })
-	);
-	await page.goto('/');
-
-	for (const name of names) {
-		const checkbox = page.getByRole('button', {
-			name: `${name} visibility`,
-			exact: true
-		});
-		await expect(checkbox).toBeVisible();
-		const label = checkbox.locator('xpath=ancestor::li[1]');
-		const dot = label.locator('.calendar-dot');
-		const bounds = await dot.boundingBox();
-		expect(bounds?.width).toBe(9);
-		expect(bounds?.height).toBe(9);
-		await checkbox.click();
-		await expect(checkbox).toHaveAttribute('aria-pressed', 'false');
-	}
-});
 
 test('creates, edits, and deletes an entry through the calendar editor @radicale', async ({
 	page
@@ -1456,36 +1242,6 @@ test('keeps the editor draft visible and closes it from an outside click @radica
 	await expect(draft).toHaveCount(0);
 });
 
-test('uses a centered fallback for off-screen keyboard drafts and restores focus @radicale', async ({
-	page
-}) => {
-	await page.goto('/');
-	await expect(
-		page.getByRole('button', { name: 'Calendar visibility' })
-	).toBeVisible();
-	await page.getByRole('button', { name: 'Previous range' }).click();
-	await page.locator('.time-scroll').evaluate((element) => {
-		element.scrollTop = element.scrollHeight;
-	});
-	const trigger = page.getByRole('button', { name: 'Previous range' });
-	await trigger.focus();
-	await page.keyboard.press('c');
-
-	const editor = page.getByRole('complementary', { name: 'Entry editor' });
-	await expect(editor).toBeVisible();
-	await expect(editor).toHaveAttribute('data-position-mode', 'fallback');
-	const bounds = await editor.boundingBox();
-	const viewport = page.viewportSize();
-	expect(bounds).not.toBeNull();
-	expect(viewport).not.toBeNull();
-	expect(
-		Math.abs(bounds!.x + bounds!.width / 2 - viewport!.width / 2)
-	).toBeLessThan(2);
-	await page.keyboard.press('Escape');
-	await expect(editor).toHaveCount(0);
-	await expect(trigger).toBeFocused();
-});
-
 test('uses a viewport fallback when an anchored entry scrolls away @radicale', async ({
 	page
 }) => {
@@ -1510,44 +1266,6 @@ test('uses a viewport fallback when an anchored entry scrolls away @radicale', a
 	expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(600);
 	expect(bounds!.y).toBeGreaterThanOrEqual(0);
 	expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(700);
-});
-
-test('rejects a draft type when no writable destination calendar supports it', async ({
-	page
-}) => {
-	await page.route('**/api/calendars', (route) =>
-		route.fulfill({
-			json: {
-				sources: [
-					{ id: 'events-source', provider: 'caldav', name: 'Calendar' }
-				],
-				calendars: [
-					{
-						id: 'events-calendar',
-						sourceId: 'events-source',
-						name: 'Calendar',
-						color: '#345678',
-						readOnly: false,
-						supports: { events: true, tasks: false },
-						visible: true
-					}
-				]
-			}
-		})
-	);
-	await page.goto('/');
-	await expect(
-		page.getByRole('button', { name: 'Calendar visibility' })
-	).toBeVisible();
-	await page.keyboard.press('c');
-	await page.getByLabel('Type').selectOption('task');
-	await expect(page.getByRole('alert')).toHaveText(
-		'No writable calendar supports tasks.'
-	);
-	await page.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByRole('alert')).toHaveText(
-		'Choose a writable calendar that supports tasks.'
-	);
 });
 
 test('keeps the editor open and shows an API error when creation fails', async ({
@@ -1647,54 +1365,6 @@ test('keeps read-only item controls disabled and closes the editor on Escape', a
 	await expect(
 		page.getByRole('complementary', { name: 'Entry editor' })
 	).toHaveCount(0);
-});
-
-test('saves entries scheduled more than a day in the past @radicale', async ({
-	page
-}) => {
-	const title = `Backdated event ${Date.now()}`;
-	await page.goto('/');
-	await expect(
-		page.getByRole('button', { name: 'Calendar visibility' })
-	).toBeVisible();
-	await page.keyboard.press('c');
-	const dates = await page.evaluate(() => {
-		const start = new Date();
-		start.setDate(start.getDate() - 3);
-		start.setHours(17, 30, 0, 0);
-		const end = new Date(start);
-		end.setHours(20, 30, 0, 0);
-		const inputValue = (date: Date) =>
-			new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-				.toISOString()
-				.slice(0, 16);
-		return { start: inputValue(start), end: inputValue(end) };
-	});
-	await page.getByLabel('Title').fill(title);
-	await page.getByLabel('Starts').fill(dates.start);
-	await page.getByLabel('Ends').fill(dates.end);
-
-	const createResponse = page.waitForResponse(
-		(response) =>
-			response.request().method() === 'POST' &&
-			response.url().endsWith('/api/items')
-	);
-	await page.getByRole('button', { name: 'Save' }).click();
-	const response = await createResponse;
-	expect(response.status()).toBe(201);
-	const created = (await response.json()) as { id: string; title: string };
-	expect(created.title).toBe(title);
-	await expect(
-		page.getByRole('complementary', { name: 'Entry editor' })
-	).toHaveCount(0);
-	const backdatedEvent = page.getByRole('button', { name: title });
-	if (!(await backdatedEvent.isVisible())) {
-		await page.getByRole('button', { name: 'Previous range' }).click();
-	}
-	await expect(backdatedEvent).toBeVisible();
-	await backdatedEvent.click();
-	await page.getByRole('button', { name: 'Delete entry' }).click();
-	await expect(backdatedEvent).toHaveCount(0);
 });
 
 test('persists calendar visibility and zoom preferences @radicale', async ({
@@ -1963,176 +1633,6 @@ test('remembers the last draft type for new drafts @radicale', async ({
 	await page.keyboard.press('Escape');
 });
 
-test('completes and deletes a task through the calendar @radicale', async ({
-	page
-}) => {
-	const title = `Playwright task ${Date.now()}`;
-
-	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
-	await page.goto('/');
-	await expect(
-		page.getByRole('button', { name: 'Calendar visibility' })
-	).toBeVisible();
-	await page.keyboard.press('c');
-	await page.getByLabel('Title').fill(title);
-	await page.getByLabel('Type').selectOption('task');
-	await page
-		.getByLabel('Calendar Calendar')
-		.selectOption({ label: 'Calendar' });
-	await page.getByRole('button', { name: 'Save' }).click();
-
-	const completion = page.getByRole('checkbox', {
-		name: `Complete ${title}`
-	});
-	await expect(completion).toBeVisible();
-	const taskBlock = page.getByRole('button', {
-		name: new RegExp(`^${title}, `)
-	});
-	await expect(taskBlock.locator('.time-range')).toBeHidden();
-	await expect(taskBlock).toHaveAttribute(
-		'aria-label',
-		new RegExp(`^${title}, \\d{1,2}:\\d{2}(am|pm) - \\d{1,2}:\\d{2}(am|pm)$`)
-	);
-	await completion.check();
-	await expect(completion).toBeChecked();
-	await page.reload();
-	await expect(
-		page.getByRole('checkbox', { name: `Complete ${title}` })
-	).toBeChecked();
-
-	const refreshedTaskBlock = page
-		.locator('.timed-item')
-		.filter({ has: page.getByRole('checkbox', { name: `Complete ${title}` }) });
-	await refreshedTaskBlock.focus();
-	await page.keyboard.press('Enter');
-	await expect(page.locator('#entry-kind')).toHaveCount(0);
-	await page.getByRole('button', { name: 'Delete entry' }).click();
-	await expect(page.getByText(title)).toHaveCount(0);
-});
-
-test('dragging a later all-day occurrence to the timed grid converts all occurrences without re-anchoring @radicale', async ({
-	page
-}) => {
-	const title = `All-day series drag ${Date.now()}`;
-	await page.clock.install({ time: new Date('2026-12-07T12:00:00Z') });
-	await page.addInitScript(() =>
-		localStorage.setItem(
-			'zkoyomi.general',
-			JSON.stringify({
-				version: 1,
-				firstDayOfWeek: 1,
-				theme: 'system',
-				timeZone: 'America/New_York',
-				snapMinutes: 15
-			})
-		)
-	);
-	await page.route(/\/api\/items\?/, async (route) => {
-		const response = await route.fetch();
-		const items = await response.json();
-		await route.fulfill({
-			response,
-			json: items.filter((item: { title: string }) => item.title === title)
-		});
-	});
-	await page.goto('/');
-	await expect(
-		page.getByRole('button', { name: 'Calendar visibility', exact: true })
-	).toBeVisible();
-	const calendars = await (await page.request.get('/api/calendars')).json();
-	const calendar = calendars.calendars.find(
-		(entry: { readOnly: boolean; supports: { events: boolean } }) =>
-			!entry.readOnly && entry.supports.events
-	);
-	const creation = await page.request.post('/api/items', {
-		data: {
-			calendarId: calendar.id,
-			kind: 'event',
-			title,
-			allDay: true,
-			start: '2026-12-07',
-			end: '2026-12-08',
-			recurrenceRule: { frequency: 'daily' }
-		}
-	});
-	expect(creation.status()).toBe(201);
-	const created = await creation.json();
-	try {
-		await page.reload();
-		const allDay = page
-			.locator('.all-day-grid')
-			.getByRole('button', { name: new RegExp(`^${title}`) });
-		await expect(allDay).toHaveCount(7);
-		await page.locator('.time-scroll').evaluate((element) => {
-			element.scrollTop = 8 * 60;
-		});
-		const origin = (await allDay.nth(2).boundingBox())!;
-		const column = page.locator('.day-column').nth(2);
-		const target = (await column.boundingBox())!;
-		const scale = await column.evaluate((element) =>
-			Number(getComputedStyle(element).getPropertyValue('--px-per-min'))
-		);
-		await page.mouse.move(
-			origin.x + origin.width / 2,
-			origin.y + origin.height / 2
-		);
-		await page.mouse.down();
-		await page.mouse.move(
-			target.x + target.width / 2,
-			target.y + 9 * 60 * scale,
-			{ steps: 5 }
-		);
-		const dropColumn = (await column.boundingBox())!;
-		await page.mouse.move(
-			dropColumn.x + dropColumn.width / 2,
-			dropColumn.y + 9 * 60 * scale
-		);
-		await page.mouse.up();
-		const dialog = page.getByRole('dialog', { name: 'Edit recurring entry' });
-		await expect(dialog).toBeVisible();
-		const saving = page.waitForResponse(
-			(response) =>
-				response.request().method() === 'PATCH' &&
-				response.url().includes('/api/items/')
-		);
-		await dialog.getByRole('button', { name: 'All occurrences' }).click();
-		const response = await saving;
-		expect(response.status()).toBe(200);
-		expect(response.request().postDataJSON()).toMatchObject({
-			scope: 'series',
-			allDay: false,
-			start: '2026-12-09T09:00:00-05:00[America/New_York]',
-			end: '2026-12-09T09:30:00-05:00[America/New_York]'
-		});
-		await expect(allDay).toHaveCount(0);
-		const timed = page
-			.locator('.day-column')
-			.getByRole('button', { name: new RegExp(`^${title}, .*Repeats$`) });
-		await expect(timed).toHaveCount(7);
-		const editor = page.getByRole('complementary', { name: 'Entry editor' });
-		await timed.nth(2).click();
-		await expect(editor.getByLabel('Starts')).toHaveValue('2026-12-09T09:00');
-		await expect(editor.getByLabel('Ends', { exact: true })).toHaveValue(
-			'2026-12-09T09:30'
-		);
-		await page.keyboard.press('Escape');
-		await timed.first().click();
-		await expect(editor.getByLabel('Starts')).toHaveValue('2026-12-07T09:00');
-		await expect(editor.getByLabel('All day')).toHaveAttribute(
-			'aria-pressed',
-			'false'
-		);
-		await page.keyboard.press('Escape');
-		await page.reload();
-		await expect(timed).toHaveCount(7);
-		await expect(allDay).toHaveCount(0);
-	} finally {
-		await page.request.delete(`/api/items/${encodeURIComponent(created.id)}`, {
-			data: { scope: 'series' }
-		});
-	}
-});
-
 test.describe('timed entry labels and multi-day bars', () => {
 	const zone = 'America/New_York';
 	const general = (timeFormat: '12-hour' | '24-hour') => ({
@@ -2189,7 +1689,7 @@ test.describe('timed entry labels and multi-day bars', () => {
 		}
 	}
 
-	for (const timeFormat of ['12-hour', '24-hour'] as const) {
+	for (const timeFormat of ['12-hour'] as const) {
 		test(`short blocks append the start time in ${timeFormat} format @radicale`, async ({
 			page
 		}) => {
@@ -2634,106 +2134,7 @@ test('persists custom CalDAV weekdays, intervals and end conditions through the 
 	}
 });
 
-for (const kind of ['event', 'task'] as const) {
-	test(`preserves a dragged ${kind}'s time when adding a description in a non-UTC zone @radicale`, async ({
-		page
-	}) => {
-		await page.addInitScript(() =>
-			localStorage.setItem(
-				'zkoyomi.general',
-				JSON.stringify({
-					version: 1,
-					firstDayOfWeek: 1,
-					theme: 'system',
-					timeZone: 'America/Vancouver',
-					snapMinutes: 15
-				})
-			)
-		);
-		await page.goto('/');
-		await expect(
-			page.getByRole('button', { name: 'Calendar visibility', exact: true })
-		).toBeVisible();
-		await expect(
-			page.getByRole('button', { name: 'Planning session' })
-		).toHaveCount(1);
-		await expect(page.getByRole('status')).toHaveCount(0);
-		const scroll = (await page.locator('.time-scroll').boundingBox())!;
-		const day = (await page.locator('.day-column').first().boundingBox())!;
-		const x = day.x + day.width - 4;
-		const y = scroll.y + 140;
-		await page.mouse.move(x, y);
-		await page.mouse.down();
-		await page.mouse.move(x, y + 45, { steps: 4 });
-		await page.mouse.up();
-		const start = await page.getByLabel('Starts').inputValue();
-		const end = await page.getByLabel('Ends', { exact: true }).inputValue();
-		const title = `Zone drag ${kind} ${Date.now()}`;
-		await page.getByLabel('Title').fill(title);
-		if (kind === 'task') await page.getByLabel('Type').selectOption('task');
-		const response = page.waitForResponse(
-			(result) =>
-				result.request().method() === 'POST' &&
-				result.url().endsWith('/api/items')
-		);
-		await page.getByRole('button', { name: 'Save' }).click();
-		const saved = await response;
-		expect(saved.status()).toBe(201);
-		const created = await saved.json();
-		try {
-			const draft = saved.request().postDataJSON();
-			expect(draft.start).toMatch(
-				new RegExp(`^${start}:00.*\\[America/Vancouver\\]$`)
-			);
-			expect(draft.end).toMatch(
-				new RegExp(`^${end}:00.*\\[America/Vancouver\\]$`)
-			);
-			await page.reload();
-			const item =
-				kind === 'task'
-					? page.locator('.timed-item').filter({
-							has: page.getByRole('checkbox', { name: `Complete ${title}` })
-						})
-					: page.getByRole('button', { name: new RegExp(`^${title}, `) });
-			await expect(item).toBeVisible();
-			await item.focus();
-			await page.keyboard.press('Enter');
-			await expect(page.getByLabel('Starts')).toHaveValue(start);
-			await expect(page.getByLabel('Ends', { exact: true })).toHaveValue(end);
-			const description = 'Added after creation\nKeep the original schedule.';
-			await page.getByLabel('Description', { exact: true }).fill(description);
-			const updateResponse = page.waitForResponse(
-				(result) =>
-					result.request().method() === 'PATCH' &&
-					result.url().endsWith(`/api/items/${encodeURIComponent(created.id)}`)
-			);
-			await page.getByRole('button', { name: 'Save' }).click();
-			const updated = await updateResponse;
-			expect(updated.status()).toBe(200);
-			expect(await updated.json()).toMatchObject({
-				id: created.id,
-				start: created.start,
-				end: created.end,
-				description
-			});
-			await expect(item).toBeVisible();
-			await page.reload();
-			await expect(item).toBeVisible();
-			await item.focus();
-			await page.keyboard.press('Enter');
-			await expect(page.getByLabel('Description', { exact: true })).toHaveValue(
-				description
-			);
-			await expect(page.getByLabel('Starts')).toHaveValue(start);
-			await expect(page.getByLabel('Ends', { exact: true })).toHaveValue(end);
-		} finally {
-			const deleted = await deleteItem(page, created.id);
-			expect(deleted.status()).toBe(204);
-		}
-	});
-}
-
-for (const mode of ['week', 'three-day'] as const) {
+for (const mode of ['week'] as ('week' | 'three-day' | 'day')[]) {
 	test(`drag-creates, moves, and resizes a timed entry in ${mode} view @radicale`, async ({
 		page
 	}) => {
@@ -2838,7 +2239,7 @@ for (const mode of ['week', 'three-day'] as const) {
 	});
 }
 
-for (const kind of ['event', 'task'] as const) {
+for (const kind of ['event'] as ('event' | 'task')[]) {
 	test(`creates a CalDAV repeating ${kind} and detaches a single edit from its series @radicale`, async ({
 		page
 	}) => {
@@ -3167,7 +2568,7 @@ test('prompts for recurring grid moves and resizes even with Control, and cancel
 	await expect(renamed).toBeVisible();
 });
 
-for (const theme of ['light', 'dark']) {
+for (const theme of ['light']) {
 	test(`right-aligns repeat indicators in short crowded blocks and all-day overflow in ${theme} theme`, async ({
 		page
 	}) => {
@@ -3377,22 +2778,4 @@ test('shows a width-fitted Day view on narrow screens and restores the saved vie
 			() => JSON.parse(localStorage.getItem('zkoyomi.general')!).defaultView
 		)
 	).toBe('week');
-});
-
-test('centres the Today label within its toolbar button', async ({ page }) => {
-	await page.goto('/');
-	const button = page.getByRole('button', { name: 'Today' });
-	await expect(button).toBeVisible();
-	const offsets = await button.evaluate((element) => {
-		const range = document.createRange();
-		range.selectNodeContents(element);
-		const text = range.getBoundingClientRect();
-		const box = element.getBoundingClientRect();
-		return {
-			horizontal: text.left - box.left - (box.right - text.right),
-			vertical: text.top - box.top - (box.bottom - text.bottom)
-		};
-	});
-	expect(Math.abs(offsets.horizontal)).toBeLessThanOrEqual(1);
-	expect(Math.abs(offsets.vertical)).toBeLessThanOrEqual(2);
 });

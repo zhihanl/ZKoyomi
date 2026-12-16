@@ -169,95 +169,6 @@ test('sets preset and custom reminders on a CalDAV event and keeps them through 
 	}
 });
 
-test('counts task reminders back from the start @radicale', async ({
-	page
-}) => {
-	await fixedClock(page);
-	const editor = await openDraft(page);
-	const title = `Task reminder ${Date.now()}`;
-	await editor.getByLabel('Type').selectOption('task');
-	await editor.getByLabel('Title').fill(title);
-	await editor.getByLabel('Starts').fill('2026-12-30T23:00');
-	await editor.getByLabel('Ends', { exact: true }).fill('2026-12-31T01:00');
-	await reminderButton(page).click();
-	const menu = page.getByRole('menu', { name: 'Reminder options' });
-	await menu.getByRole('menuitemradio', { name: 'Custom...' }).click();
-	const popup = page.getByRole('dialog', { name: 'Custom reminder' });
-	await popup.getByLabel('Reminder amount').fill('1');
-	await popup.getByLabel('Reminder unit').selectOption('months');
-	await popup.getByRole('button', { name: 'Done' }).click();
-	await expect(reminderButton(page)).toHaveText(/1 month before/);
-	const creation = page.waitForResponse(
-		(response) =>
-			response.request().method() === 'POST' &&
-			response.url().endsWith('/api/items')
-	);
-	await editor.getByRole('button', { name: 'Save' }).click();
-	const created = await (await creation).json();
-	try {
-		await expect(editor).toHaveCount(0);
-		// One month before the December 30 start is November 30: 30 days, not
-		// the 31 days a December 31 due anchor would give.
-		expect((await readItems(page, title))[0]?.reminders).toEqual([
-			{ method: 'popup', minutes: 30 * 1440 }
-		]);
-		await page.goto('/?date=2026-12-30');
-		await page
-			.getByRole('button', { name: new RegExp(`^${title}, `) })
-			.first()
-			.click();
-		await expect(reminderButton(page)).toHaveText(/1 month before/);
-	} finally {
-		await deleteItem(page, created.id);
-	}
-});
-
-test('all-day tasks describe the all-day reminder time and disable reminders without a date', async ({
-	page
-}) => {
-	await fixedClock(page, { allDayReminderTime: '07:30' });
-	const editor = await openDraft(page);
-	await editor.getByLabel('Type').selectOption('task');
-	await editor.getByLabel('All day').click();
-	await expect(editor.getByLabel('All day')).toHaveAttribute(
-		'aria-pressed',
-		'true'
-	);
-	await reminderButton(page).click();
-	const menu = page.getByRole('menu', { name: 'Reminder options' });
-	await expect(
-		menu.getByRole('menuitemradio', { name: /At time of task/ })
-	).toContainText('7:30 AM on the day');
-	await expect(
-		menu.getByRole('menuitemradio', { name: /10 minutes before/ })
-	).toContainText('7:30 AM on the day');
-	await expect(
-		menu.getByRole('menuitemradio', { name: /1 day before/ })
-	).toContainText('7:30 AM day before');
-	await menu.getByRole('menuitemradio', { name: /10 minutes before/ }).click();
-	await expect(reminderButton(page)).toHaveText(
-		/10 minutes before · 7:30 AM on the day/
-	);
-	await reminderButton(page).click();
-	await menu.getByRole('menuitemradio', { name: 'Custom...' }).click();
-	const popup = page.getByRole('dialog', { name: 'Custom reminder' });
-	await expect(popup.getByLabel('Reminder unit').locator('option')).toHaveText([
-		'days before',
-		'months before'
-	]);
-	await expect(popup).toContainText('arrive at 7:30 AM');
-	await popup.getByRole('button', { name: 'Close custom reminder' }).click();
-	await expect(reminderButton(page)).toHaveText(/10 minutes before/);
-	const starts = editor.getByLabel('Starts');
-	const dateBefore = await starts.inputValue();
-	await starts.fill('');
-	await expect(editor.getByLabel('Ends (exclusive)')).toBeDisabled();
-	await expect(reminderButton(page)).toBeDisabled();
-	await expect(reminderButton(page)).toHaveText(/No reminder/);
-	await starts.fill(dateBefore);
-	await expect(reminderButton(page)).toBeEnabled();
-});
-
 test('enforces the Google four-week limit and applies default reminders to drafts', async ({
 	page
 }) => {
@@ -365,59 +276,6 @@ test('enforces the Google four-week limit and applies default reminders to draft
 	expect(createPayload).toMatchObject({
 		reminders: [{ method: 'popup', minutes: 5760 }]
 	});
-});
-
-test('General settings persist default reminders and the all-day reminder time @radicale', async ({
-	page
-}) => {
-	await fixedClock(page);
-	await page.goto('/');
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const dialog = page.getByRole('dialog', { name: 'Settings' });
-	await expect(dialog.getByLabel('Default event reminder')).toHaveCount(0);
-	await dialog.getByRole('button', { name: 'Reminders', exact: true }).click();
-	await expect(
-		dialog.getByRole('region', { name: 'Reminder settings' })
-	).toBeVisible();
-	await expect(dialog.getByLabel('Default event reminder')).toHaveValue('');
-	await expect(dialog.getByLabel('Default task reminder')).toHaveValue('');
-	await expect(dialog.getByLabel('All-day reminder time')).toHaveValue('08:00');
-	await expect(
-		dialog.getByLabel('All-day reminder time').locator('option[value="08:00"]')
-	).toHaveText('8:00 AM');
-	await expect(
-		dialog.getByLabel('Default event reminder').locator('option[value="0"]')
-	).toHaveText('At time of event');
-	await expect(
-		dialog.getByLabel('Default task reminder').locator('option[value="0"]')
-	).toHaveText('At time of task');
-	await dialog.getByLabel('Default event reminder').selectOption('10');
-	await dialog.getByLabel('Default task reminder').selectOption('1440');
-	await dialog.getByLabel('All-day reminder time').selectOption('07:30');
-	await dialog.getByRole('button', { name: 'General', exact: true }).click();
-	await dialog.getByLabel('Time format').selectOption('24-hour');
-	await dialog.getByRole('button', { name: 'Reminders', exact: true }).click();
-	await expect(
-		dialog.getByLabel('All-day reminder time').locator('option[value="07:30"]')
-	).toHaveText('07:30');
-	await page.reload();
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await dialog.getByRole('button', { name: 'Reminders', exact: true }).click();
-	await expect(dialog.getByLabel('Default event reminder')).toHaveValue('10');
-	await expect(dialog.getByLabel('Default task reminder')).toHaveValue('1440');
-	await expect(dialog.getByLabel('All-day reminder time')).toHaveValue('07:30');
-	expect(
-		JSON.parse(
-			await page.evaluate(() => localStorage.getItem('zkoyomi.general') ?? '{}')
-		)
-	).toMatchObject({
-		defaultEventReminderMinutes: 10,
-		defaultTaskReminderMinutes: 1440,
-		allDayReminderTime: '07:30'
-	});
-	await page.keyboard.press('Escape');
-	await page.keyboard.press('c');
-	await expect(reminderButton(page)).toHaveText(/10 minutes before/);
 });
 
 async function mockPushSupport(page: Page, permission: NotificationPermission) {
@@ -695,15 +553,4 @@ test('explains blocked notification permission @radicale', async ({ page }) => {
 	await expect(
 		dialog.getByRole('button', { name: 'Enable reminder notifications' })
 	).toHaveCount(0);
-});
-
-test('opens the date carried by a notification and cleans the address @radicale', async ({
-	page
-}) => {
-	await fixedClock(page);
-	await page.goto('/?date=2026-12-23');
-	await expect(page.locator('h1')).toContainText('Dec');
-	await expect(page.locator('.day-heading.today')).toHaveCount(0);
-	await expect(page.locator('.day-heading')).toContainText(['21']);
-	await expect.poll(() => page.evaluate(() => window.location.search)).toBe('');
 });

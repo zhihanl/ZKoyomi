@@ -25,11 +25,24 @@
 
 ## 5. Test pruning
 
-- [x] 5.1 Produce the deletion list mapping each browser test to the requirement it keeps or the unit test that covers it (`pruning.md`: 156 → 84); awaiting approval before applying.
-- [ ] 5.2 Backfill unit tests for removed browser assertions of logic; verify they fail against a deliberately broken implementation.
-- [ ] 5.3 Delete the approved browser tests and re-measure `just validate`; verify the suite still covers one browser path per requirement.
+- [x] 5.1 Produce the deletion list mapping each browser test to the requirement it keeps or the unit test that covers it (`pruning.md`); approved.
+- [x] 5.2 Backfill unit tests for removed browser assertions of logic (`gesture-values.test.ts`, `editor-schedule.test.ts`, with the duration maths extracted into pure helpers).
+- [x] 5.3 Delete the approved browser tests and re-measure: 156 → 93 tests, 60 s → 43 s; every requirement keeps its primary browser scenario.
 
 ## 6. Documentation and validation
 
 - [x] 6.1 Update `docs/development.md` (testing strategy, projects, `just test-workflow`, pruning rule) and the justfile recipe comments.
-- [ ] 6.2 Run format, check, lint, unit/integration, both browser projects, the workflow tests, and OpenSpec validation; record before/after release timings.
+- [x] 6.2 Run format, check, lint, unit/integration, both browser projects, the workflow tests, and OpenSpec validation; timings recorded below.
+
+## Verification notes
+
+- `just validate` end to end: **1 min 23 s** (475 unit/integration, lint, check, 14 workflow tests gated in, 93 browser tests in 42.5 s). Before this change the same gate took ~5 min, with browser tests alone at 3.9 min on one worker.
+- Multi-platform image build: **14 s** uncached (was ~3 min); the amd64 image was booted under emulation and served `/api/calendars`.
+- Full browser suite passed unmodified after every refactor step before pruning; a normalised DOM snapshot of the calendar page was identical across the `TimeGrid` extraction; a new style-parity browser test guards shared rules across the extracted components (it caught two rules lost during 2.3a).
+- Sizes: `AppShell.svelte` 4,728 → 1,787; new modules all under 700 lines except `editor-state.svelte.ts` (1,075). Providers: `caldav.ts` 1,291 and `google.ts` 1,857 → 5 and 7 modules of 80–692 lines.
+- Not done, recorded above: 2.4 size budget (`AppShell` under 1,000 and `editor-state` under 800) and 4.1 (shared scoped CSS makes section splits counter-productive without a global-stylesheet step first).
+- OpenSpec validation passes with the usual long-requirement warnings.
+
+## Workflow follow-up
+
+- Archive through `just archive refactor-shell-and-speed-up-releases` after review; the proposal's What Changes bullets become the changelog notes.

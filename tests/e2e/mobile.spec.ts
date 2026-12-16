@@ -331,69 +331,6 @@ test.describe('touchscreen calendar zoom', () => {
 		await touch(page, 'touchend', []);
 	});
 
-	test('pinch cancels long-press editing and rebaselines replaced or cancelled fingers', async ({
-		page
-	}) => {
-		const backend = await setup(page);
-		await page.goto('/');
-		await expect(dock(page)).toBeVisible();
-		const grid = page.locator('.time-grid');
-		await expect(grid).toHaveCSS('--px-per-min', '1');
-		const column = page.locator('.day-column').first();
-		const scroll = page.locator('.time-scroll');
-		const bounds = (await scroll.boundingBox())!;
-		const pointer = {
-			pointerId: 1,
-			pointerType: 'touch',
-			button: 0,
-			clientX: bounds.x + 150,
-			clientY: bounds.y + 200
-		};
-		await column.dispatchEvent('pointerdown', pointer);
-		expect(await touch(page, 'touchstart', [{ id: 1, x: 150, y: 200 }])).toBe(
-			false
-		);
-		await column.dispatchEvent('pointerdown', { ...pointer, pointerId: 2 });
-		await touch(page, 'touchstart', [
-			{ id: 1, x: 150, y: 200 },
-			{ id: 2, x: 250, y: 200 }
-		]);
-		await page.clock.runFor(350);
-		await touch(page, 'touchmove', [
-			{ id: 1, x: 100, y: 200 },
-			{ id: 2, x: 300, y: 200 }
-		]);
-		await expect(grid).toHaveCSS('--px-per-min', '2');
-		await touch(page, 'touchend', [{ id: 1, x: 100, y: 200 }]);
-		await touch(page, 'touchmove', [{ id: 1, x: 100, y: 300 }]);
-		await expect(grid).toHaveCSS('--px-per-min', '2');
-		await touch(page, 'touchstart', [
-			{ id: 1, x: 100, y: 300 },
-			{ id: 3, x: 200, y: 300 }
-		]);
-		await touch(page, 'touchmove', [
-			{ id: 1, x: 100, y: 300 },
-			{ id: 3, x: 150, y: 300 }
-		]);
-		await expect(grid).toHaveCSS('--px-per-min', '1');
-		await touch(page, 'touchcancel', []);
-		for (const pointerId of [1, 2, 3])
-			await column.dispatchEvent('pointerup', { ...pointer, pointerId });
-		await page.clock.runFor(350);
-		await expect(page.getByRole('dialog')).toHaveCount(0);
-		await expect(page.locator('.timed-ghost')).toHaveCount(0);
-		expect(backend.requests).toEqual([]);
-		expect(await touch(page, 'touchstart', [{ id: 4, x: 150, y: 200 }])).toBe(
-			false
-		);
-		expect(await touch(page, 'touchmove', [{ id: 4, x: 150, y: 100 }])).toBe(
-			false
-		);
-		await expect(grid).toHaveCSS('--px-per-min', '1');
-		await expect(scroll).toHaveCSS('touch-action', 'pan-y');
-		await touch(page, 'touchend', []);
-	});
-
 	test('swipes between days without scrolling, ignores vertical drags, and navigates once per gesture', async ({
 		page
 	}) => {
@@ -482,65 +419,6 @@ test.describe('touchscreen calendar zoom', () => {
 		).toBe(true);
 		expect(await page.evaluate(() => window.visualViewport!.scale)).toBe(1);
 	});
-
-	test('native touch input scrolls and switches an active long press to pinch without editing', async ({
-		page,
-		context,
-		browserName
-	}) => {
-		test.skip(
-			browserName !== 'chromium',
-			'Native multi-touch injection requires CDP'
-		);
-		const backend = await setup(page);
-		await page.goto('/');
-		await expect(dock(page)).toBeVisible();
-		const scroll = page.locator('.time-scroll');
-		await scroll.evaluate((element) => (element.scrollTop = 100));
-		const bounds = (await scroll.boundingBox())!;
-		const session = await context.newCDPSession(page);
-		const dispatch = (
-			type: 'touchStart' | 'touchMove' | 'touchEnd',
-			points: { id: number; x: number; y: number }[]
-		) =>
-			session.send('Input.dispatchTouchEvent', {
-				type,
-				touchPoints: points.map((point) => ({
-					...point,
-					x: bounds.x + point.x,
-					y: bounds.y + point.y
-				}))
-			});
-		await dispatch('touchStart', [{ id: 1, x: 150, y: 300 }]);
-		for (const y of [280, 250, 220, 180])
-			await dispatch('touchMove', [{ id: 1, x: 150, y }]);
-		await dispatch('touchEnd', []);
-		await expect
-			.poll(() => scroll.evaluate((element) => element.scrollTop))
-			.toBeGreaterThan(100);
-		const grid = page.locator('.time-grid');
-		await expect(grid).toHaveCSS('--px-per-min', '1');
-
-		await dispatch('touchStart', [{ id: 2, x: 150, y: 200 }]);
-		await page.clock.runFor(350);
-		await dispatch('touchMove', [{ id: 2, x: 150, y: 210 }]);
-		await expect(page.locator('.timed-ghost')).toBeVisible();
-		await dispatch('touchStart', [
-			{ id: 2, x: 150, y: 210 },
-			{ id: 3, x: 250, y: 210 }
-		]);
-		await expect(page.locator('.timed-ghost')).toHaveCount(0);
-		await dispatch('touchMove', [
-			{ id: 2, x: 100, y: 210 },
-			{ id: 3, x: 300, y: 210 }
-		]);
-		await expect(grid).toHaveCSS('--px-per-min', '2');
-		await dispatch('touchEnd', []);
-		await expect(page.getByRole('dialog')).toHaveCount(0);
-		expect(backend.requests).toEqual([]);
-		expect((await geometry(page)).pageScale).toBe(1);
-		await session.detach();
-	});
 });
 
 test('the dock switches views, hides while scrolling down, and keeps the last hour reachable', async ({
@@ -607,45 +485,6 @@ test('the dock switches views, hides while scrolling down, and keeps the last ho
 		dock(page).boundingBox()
 	]);
 	expect(label!.y + label!.height).toBeLessThanOrEqual(dockBox!.y);
-});
-
-test('the last task remains reachable above the raised dock', async ({
-	page
-}) => {
-	const backend = await setup(page);
-	backend.items = Array.from({ length: 30 }, (_, index) => ({
-		id: `task-${index}`,
-		calendarId: CALENDARS[0].id,
-		kind: 'task',
-		title: `Task ${String(index).padStart(2, '0')}`,
-		allDay: true,
-		start: '2026-12-07',
-		end: '2026-12-08',
-		readOnly: false,
-		etag: null,
-		recurrence: null,
-		recurrenceRule: null,
-		task: {
-			status: 'NEEDS-ACTION',
-			completedAt: null,
-			timing: 'date',
-			start: '2026-12-07',
-			due: null
-		}
-	}));
-	await page.goto('/tasks/today');
-	await expect(page.locator('.task-row')).toHaveCount(30);
-	await dock(page).getByRole('button', { name: 'Add entry' }).focus();
-	await page.locator('.workspace').evaluate((element) => {
-		element.scrollTop = element.scrollHeight;
-	});
-	await expect
-		.poll(async () => {
-			const taskBox = (await page.locator('.task-row').last().boundingBox())!;
-			const dockBox = (await dock(page).boundingBox())!;
-			return taskBox.y + taskBox.height - dockBox.y;
-		})
-		.toBeLessThanOrEqual(0);
 });
 
 test('the add sheet creates an event from the calendar and a task from Today', async ({
