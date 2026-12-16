@@ -296,3 +296,22 @@ body {
 	border-radius: 50%;
 	background: var(--mark-color, currentColor);
 }
+
+/* Sidebar task-count badges, shared by the view switch and the task-view links. */
+.sidebar .badge {
+	flex: 0 0 auto;
+	min-width: 18px;
+	border-radius: 9px;
+	padding: 1px 6px;
+	box-sizing: border-box;
+	background: var(--surface-canvas);
+	color: var(--text-muted);
+	font-size: 11px;
+	font-weight: 600;
+	text-align: center;
+}
+
+.sidebar .badge.overdue {
+	background: var(--danger);
+	color: var(--surface);
+}
