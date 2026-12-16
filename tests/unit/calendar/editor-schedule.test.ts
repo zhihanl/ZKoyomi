@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	endForStart,
-	scheduleDuration
-} from '#lib/calendar/editor-state.svelte.js';
+import { endForStart, scheduleDuration } from '#lib/calendar/editor-save.js';
 
 describe('editor schedule maths', () => {
 	it('keeps the duration when the start changes and falls back sensibly', () => {

@@ -185,12 +185,12 @@
 						<div
 							class="timed-ghost draft-ghost"
 							data-draft-preview
-							style={`--calendar-color:${calendarColor(editor.editorPreview?.calendarId ?? editor.editorCalendarId)}; --top-min:${editorTimePreview.top}; --height-min:${editorTimePreview.height};`}
+							style={`--calendar-color:${calendarColor(editor.editorPreview?.calendarId ?? editor.draft.calendarId)}; --top-min:${editorTimePreview.top}; --height-min:${editorTimePreview.height};`}
 						>
 							<span class="chip-title">
 								{editor.editorPreview?.title || 'Draft'}
 							</span>
-							{#if isRecurring( { recurrence: null, recurrenceRule: editor.editorRecurrence } )}<span
+							{#if isRecurring( { recurrence: null, recurrenceRule: editor.draft.recurrence } )}<span
 									class="repeat-indicator"
 									aria-label="Repeats"
 								>

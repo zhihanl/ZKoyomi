@@ -22,56 +22,46 @@ import {
 	resolveDefaultTaskCalendar,
 	type GeneralPreferences
 } from './preferences.js';
-import { isRecurring, sameRecurrenceRule } from './recurrence.js';
-import { allDaySpan } from './grid/index.js';
+import { isRecurring } from './recurrence.js';
+import {
+	draftAllDayGeometry as allDayDraftGeometry,
+	draftSpan,
+	draftTimedGeometry as timedDraftGeometry,
+	scheduleError,
+	scheduleKey
+} from './editor-draft.js';
+import {
+	createPayload,
+	endForStart,
+	eventDetails,
+	needsParticipantConfirmation,
+	participantsChanged,
+	planEntryPatch,
+	resolveDestination,
+	scheduleDuration,
+	scheduleStrings,
+	type EditorSnapshot
+} from './editor-save.js';
 import { minutesFromLocalMidnight, snapToStep, toDisplayZone } from './time.js';
 import type { PointerPreview } from './interaction/grid-gestures.svelte.js';
 
-/** The gap between two editor field values, or null when empty or inverted. */
-export function scheduleDuration(
-	start: string,
-	end: string,
-	allDay: boolean
-): { minutes?: number; days?: number } | null {
-	try {
-		if (allDay) {
-			const days = Temporal.PlainDate.from(start).until(
-				Temporal.PlainDate.from(end)
-			).days;
-			return days > 0 ? { days } : null;
-		}
-		const minutes = Temporal.PlainDateTime.from(start)
-			.until(Temporal.PlainDateTime.from(end))
-			.total({ unit: 'minutes' });
-		return minutes > 0 ? { minutes } : null;
-	} catch {
-		return null;
-	}
-}
-
-/**
- * The end field value that keeps `duration` after the start changes to
- * `start`, falling back to one day or the default length; null while the
- * start is only partially typed, so the previous end is kept.
- */
-export function endForStart(
-	start: string,
-	duration: { minutes?: number; days?: number } | null,
-	allDay: boolean,
-	snapMinutes: number
-): string | null {
-	try {
-		if (allDay)
-			return Temporal.PlainDate.from(start)
-				.add({ days: duration?.days ?? 1 })
-				.toString();
-		return Temporal.PlainDateTime.from(start)
-			.add({ minutes: duration?.minutes ?? Math.max(30, snapMinutes) })
-			.toString()
-			.slice(0, 16);
-	} catch {
-		return null;
-	}
+/** The editable fields of the entry being created or changed. */
+export interface EditorDraft {
+	title: string;
+	location: string;
+	description: string;
+	availability: EventAvailability;
+	visibility: EventVisibility;
+	timeZone: string;
+	recurrence: RecurrenceRule | null;
+	reminders: Reminder[];
+	participants: Participant[];
+	start: string;
+	end: string;
+	allDay: boolean;
+	calendarId: string;
+	kind: 'event' | 'task';
+	completed: boolean;
 }
 
 /** What the entry editor reads from and asks of the calendar shell. */
@@ -101,18 +91,24 @@ export interface EditorHost {
 export function createEditorState(host: EditorHost) {
 	let selectedItem = $state<CalendarItem | null>(null);
 	let editorAnchor = $state<HTMLElement | null>(null);
+	const draft = $state<EditorDraft>({
+		title: '',
+		location: '',
+		description: '',
+		availability: 'busy',
+		visibility: 'default',
+		timeZone: 'UTC',
+		recurrence: null,
+		reminders: [],
+		participants: [],
+		start: '',
+		end: '',
+		allDay: false,
+		calendarId: '',
+		kind: 'event',
+		completed: false
+	});
 	let editorOpen = $state(false);
-	let editorTitle = $state('');
-	let editorLocation = $state('');
-	let editorDescription = $state('');
-	let editorAvailability = $state<EventAvailability>('busy');
-	let editorVisibility = $state<EventVisibility>('default');
-	let editorTimeZone = $state('UTC');
-	let editorRecurrence = $state<RecurrenceRule | null>(null);
-	let editorReminders = $state<Reminder[]>([]);
-	let editorParticipants = $state<Participant[]>([]);
-	let editorStart = $state('');
-	let editorEnd = $state('');
 	let editorPreview = $state<{
 		title: string;
 		location: string | null;
@@ -131,14 +127,10 @@ export function createEditorState(host: EditorHost) {
 		affected: string[] | null;
 	} | null>(null);
 	let resolveScope: ((scope: DeleteScope | null) => void) | null = null;
-	let editorAllDay = $state(false);
 	/** Duration kept while a task's start is cleared, restored when a start is entered again. */
 	let editorPendingDuration: { minutes?: number; days?: number } | null = null;
-	let editorCalendarId = $state('');
-	let editorKind = $state<'event' | 'task'>('event');
 	/** A task with no start is undated; events always need a start. */
-	const editorUndated = $derived(editorKind === 'task' && editorStart === '');
-	let editorCompleted = $state(false);
+	const editorUndated = $derived(draft.kind === 'task' && draft.start === '');
 	let editorError = $state<string | null>(null);
 	let editorDateError = $state<string | null>(null);
 
@@ -153,61 +145,61 @@ export function createEditorState(host: EditorHost) {
 		selectedItem = item;
 		editorAnchor =
 			event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-		editorTitle = item.title;
-		editorLocation = item.location ?? '';
-		editorDescription = item.description ?? '';
-		editorAvailability = item.availability ?? 'busy';
-		editorVisibility = item.visibility ?? 'default';
+		draft.title = item.title;
+		draft.location = item.location ?? '';
+		draft.description = item.description ?? '';
+		draft.availability = item.availability ?? 'busy';
+		draft.visibility = item.visibility ?? 'default';
 		const calendar = host.calendars.find(
 			(entry) => entry.id === item.calendarId
 		);
-		editorTimeZone =
+		draft.timeZone =
 			calendar?.capabilities?.timeZone === 'read-write'
 				? (item.timeZone ??
 					(item.start instanceof Temporal.ZonedDateTime
 						? item.start.timeZoneId
 						: host.displayZone))
 				: host.displayZone;
-		editorRecurrence = item.recurrenceRule ?? null;
-		editorReminders = item.reminders ?? [];
-		editorParticipants = item.participants ?? [];
-		editorAllDay = item.allDay;
+		draft.recurrence = item.recurrenceRule ?? null;
+		draft.reminders = item.reminders ?? [];
+		draft.participants = item.participants ?? [];
+		draft.allDay = item.allDay;
 		editorPendingDuration = null;
 		if (item.start === null || item.end === null) {
-			editorStart = '';
-			editorEnd = '';
+			draft.start = '';
+			draft.end = '';
 		} else {
-			editorStart = item.allDay
+			draft.start = item.allDay
 				? (item.start as PlainDate).toString()
-				: toDisplayZone(item.start as ZonedDateTime, editorTimeZone)
+				: toDisplayZone(item.start as ZonedDateTime, draft.timeZone)
 						.toPlainDateTime()
 						.toString()
 						.slice(0, 16);
-			editorEnd = item.allDay
+			draft.end = item.allDay
 				? (item.end as PlainDate).toString()
-				: toDisplayZone(item.end as ZonedDateTime, editorTimeZone)
+				: toDisplayZone(item.end as ZonedDateTime, draft.timeZone)
 						.toPlainDateTime()
 						.toString()
 						.slice(0, 16);
 		}
-		editorCalendarId = item.calendarId;
-		editorKind = item.kind;
-		editorCompleted = item.task?.status === 'COMPLETED';
+		draft.calendarId = item.calendarId;
+		draft.kind = item.kind;
+		draft.completed = item.task?.status === 'COMPLETED';
 		editorError = null;
 		editorOpen = true;
 		updateEditorPreview();
 		editorOriginalSchedule = scheduleKey(editorPreview);
 		editorOriginalTimes = editorPreview
 			? {
-					start: editorAllDay
+					start: draft.allDay
 						? editorPreview.start
 						: Temporal.PlainDateTime.from(editorPreview.start)
-								.toZonedDateTime(editorTimeZone)
+								.toZonedDateTime(draft.timeZone)
 								.toString(),
-					end: editorAllDay
+					end: draft.allDay
 						? editorPreview.end
 						: Temporal.PlainDateTime.from(editorPreview.end)
-								.toZonedDateTime(editorTimeZone)
+								.toZonedDateTime(draft.timeZone)
 								.toString()
 				}
 			: null;
@@ -221,21 +213,48 @@ export function createEditorState(host: EditorHost) {
 
 	/** Fills the editor's time fields from a date when the schedule is empty. */
 	function setDefaultEditorTimes(date: PlainDate): void {
-		if (editorAllDay) {
-			editorStart = date.toString();
-			editorEnd = date.add({ days: 1 }).toString();
+		if (draft.allDay) {
+			draft.start = date.toString();
+			draft.end = date.add({ days: 1 }).toString();
 			return;
 		}
 		const start = date.toZonedDateTime({
-			timeZone: editorTimeZone,
+			timeZone: draft.timeZone,
 			plainTime: '09:00'
 		});
-		editorStart = start.toPlainDateTime().toString().slice(0, 16);
-		editorEnd = start
+		draft.start = start.toPlainDateTime().toString().slice(0, 16);
+		draft.end = start
 			.add({ minutes: Math.max(30, host.snapMinutes) })
 			.toPlainDateTime()
 			.toString()
 			.slice(0, 16);
+	}
+
+	/** Clears every field for a new entry; callers then set the schedule. */
+	function startDraft(
+		anchor: HTMLElement | null,
+		allDay: boolean,
+		title = '',
+		calendarId = writableCalendarId()
+	): void {
+		selectedItem = null;
+		editorAnchor = anchor;
+		draft.allDay = allDay;
+		editorPendingDuration = null;
+		draft.kind = 'event';
+		draft.completed = false;
+		draft.title = title;
+		draft.location = '';
+		draft.description = '';
+		draft.availability = 'busy';
+		draft.visibility = 'default';
+		draft.timeZone = host.displayZone;
+		draft.recurrence = null;
+		draft.reminders = [];
+		draft.participants = [];
+		draft.calendarId = calendarId;
+		applyRememberedDraftKind();
+		applyDraftReminderDefault();
 	}
 
 	function openDraft(
@@ -244,27 +263,10 @@ export function createEditorState(host: EditorHost) {
 		allDay = false,
 		anchor: HTMLElement | null = null
 	): void {
-		selectedItem = null;
-		editorAnchor = anchor;
-		editorAllDay = allDay;
-		editorPendingDuration = null;
-		editorKind = 'event';
-		editorCompleted = false;
-		editorTitle = '';
-		editorLocation = '';
-		editorDescription = '';
-		editorAvailability = 'busy';
-		editorVisibility = 'default';
-		editorTimeZone = host.displayZone;
-		editorRecurrence = null;
-		editorReminders = [];
-		editorParticipants = [];
-		editorCalendarId = writableCalendarId();
-		applyRememberedDraftKind();
-		applyDraftReminderDefault();
+		startDraft(anchor, allDay);
 		if (allDay) {
-			editorStart = date.toString();
-			editorEnd = date.add({ days: 1 }).toString();
+			draft.start = date.toString();
+			draft.end = date.add({ days: 1 }).toString();
 		} else {
 			const startMinute =
 				minute ??
@@ -273,8 +275,8 @@ export function createEditorState(host: EditorHost) {
 				.toPlainDateTime('00:00')
 				.add({ minutes: startMinute })
 				.toZonedDateTime(host.displayZone);
-			editorStart = start.toPlainDateTime().toString().slice(0, 16);
-			editorEnd = start
+			draft.start = start.toPlainDateTime().toString().slice(0, 16);
+			draft.end = start
 				.add({ minutes: Math.max(30, host.snapMinutes) })
 				.toPlainDateTime()
 				.toString()
@@ -294,12 +296,12 @@ export function createEditorState(host: EditorHost) {
 	function changeEditorKind(kind: 'event' | 'task'): void {
 		const previousDefault = defaultReminders(
 			host.preferences,
-			editorKind,
-			host.calendars.find((calendar) => calendar.id === editorCalendarId),
+			draft.kind,
+			host.calendars.find((calendar) => calendar.id === draft.calendarId),
 			!editorUndated
 		);
 		const wasUndated = editorUndated;
-		editorKind = kind;
+		draft.kind = kind;
 		// An event always needs a schedule, so an undated task's empty fields are filled.
 		if (kind === 'event' && wasUndated)
 			setDefaultEditorTimes(host.now.toPlainDate());
@@ -307,7 +309,7 @@ export function createEditorState(host: EditorHost) {
 			kind === 'event' ? calendar.supports.events : calendar.supports.tasks;
 		const current = host.calendars.find(
 			(calendar) =>
-				calendar.id === editorCalendarId &&
+				calendar.id === draft.calendarId &&
 				!calendar.readOnly &&
 				supportsKind(calendar)
 		);
@@ -320,7 +322,7 @@ export function createEditorState(host: EditorHost) {
 			editorError = `No writable calendar supports ${kind}s.`;
 			return;
 		}
-		editorCalendarId = compatible.id;
+		draft.calendarId = compatible.id;
 		editorError = null;
 		if (!selectedItem) rememberDraftKind(kind);
 		applyDraftReminderDefault(previousDefault);
@@ -331,49 +333,31 @@ export function createEditorState(host: EditorHost) {
 		if (editorUndated) {
 			editorPreview = null;
 			editorDateError =
-				editorRecurrence !== null || (selectedItem?.recurrence ?? null) !== null
+				draft.recurrence !== null || (selectedItem?.recurrence ?? null) !== null
 					? 'A repeating task needs a start date.'
 					: null;
 			return;
 		}
-		try {
-			if (editorAllDay) {
-				const start = Temporal.PlainDate.from(editorStart);
-				const end = Temporal.PlainDate.from(editorEnd);
-				if (Temporal.PlainDate.compare(start, end) >= 0) {
-					editorDateError = 'End date must be after start date.';
-					return;
-				}
-			} else {
-				const start = Temporal.PlainDateTime.from(editorStart);
-				const end = Temporal.PlainDateTime.from(editorEnd);
-				if (Temporal.PlainDateTime.compare(start, end) >= 0) {
-					editorDateError = 'End time must be after start time.';
-					return;
-				}
-			}
-			editorDateError = null;
-			editorPreview = {
-				title: editorTitle,
-				location: editorLocation || null,
-				description: editorDescription || null,
-				calendarId: editorCalendarId,
-				allDay: editorAllDay,
-				start: editorStart,
-				end: editorEnd
-			};
-		} catch {
-			editorDateError = 'Enter a valid start and end date/time.';
-		}
+		editorDateError = scheduleError(draft.start, draft.end, draft.allDay);
+		if (editorDateError) return;
+		editorPreview = {
+			title: draft.title,
+			location: draft.location || null,
+			description: draft.description || null,
+			calendarId: draft.calendarId,
+			allDay: draft.allDay,
+			start: draft.start,
+			end: draft.end
+		};
 	}
 
 	function changeEditorTitle(value: string): void {
-		editorTitle = value;
+		draft.title = value;
 		updateEditorPreview();
 	}
 
 	function changeEditorCalendar(value: string): void {
-		editorCalendarId = value;
+		draft.calendarId = value;
 		applyDraftReminderDefault();
 		updateEditorPreview();
 	}
@@ -383,27 +367,27 @@ export function createEditorState(host: EditorHost) {
 		start: string,
 		end: string
 	): { minutes?: number; days?: number } | null {
-		return scheduleDuration(start, end, editorAllDay);
+		return scheduleDuration(start, end, draft.allDay);
 	}
 
 	/** Moves the end with the start so the entry keeps its duration. */
 	function changeEditorStart(value: string): void {
 		const duration =
-			editorDuration(editorStart, editorEnd) ?? editorPendingDuration;
-		const wasEmpty = editorStart === '';
-		editorStart = value;
+			editorDuration(draft.start, draft.end) ?? editorPendingDuration;
+		const wasEmpty = draft.start === '';
+		draft.start = value;
 		if (value === '') {
-			if (editorKind === 'task') {
+			if (draft.kind === 'task') {
 				editorPendingDuration = duration;
-				editorEnd = '';
-				editorReminders = [];
+				draft.end = '';
+				draft.reminders = [];
 			}
 			updateEditorPreview();
 			return;
 		}
-		const end = endForStart(value, duration, editorAllDay, host.snapMinutes);
+		const end = endForStart(value, duration, draft.allDay, host.snapMinutes);
 		if (end !== null) {
-			editorEnd = end;
+			draft.end = end;
 			editorPendingDuration = null;
 			if (wasEmpty) applyDraftReminderDefault();
 		}
@@ -411,25 +395,8 @@ export function createEditorState(host: EditorHost) {
 	}
 
 	function changeEditorEnd(value: string): void {
-		editorEnd = value;
+		draft.end = value;
 		updateEditorPreview();
-	}
-
-	function scheduleKey(
-		preview: {
-			calendarId: string;
-			allDay: boolean;
-			start: string;
-			end: string;
-		} | null
-	): string | null {
-		if (!preview) return null;
-		return [
-			preview.calendarId,
-			preview.allDay,
-			preview.start,
-			preview.end
-		].join('|');
 	}
 
 	/** An existing item only needs a ghost once its schedule or calendar moves. */
@@ -439,45 +406,13 @@ export function createEditorState(host: EditorHost) {
 		);
 	}
 
-	/** Dates the editor draft occupies in the all-day row, if any. */
-	function draftSpan(): { start: PlainDate; end: PlainDate } | null {
-		if (!editorPreview) return null;
-		try {
-			if (editorPreview.allDay) {
-				return {
-					start: Temporal.PlainDate.from(editorPreview.start),
-					end: Temporal.PlainDate.from(editorPreview.end)
-				};
-			}
-			return allDaySpan(
-				{
-					allDay: false,
-					start: Temporal.PlainDateTime.from(editorPreview.start)
-						.toZonedDateTime(editorTimeZone)
-						.withTimeZone(host.displayZone),
-					end: Temporal.PlainDateTime.from(editorPreview.end)
-						.toZonedDateTime(editorTimeZone)
-						.withTimeZone(host.displayZone)
-				},
-				host.displayZone
-			);
-		} catch {
-			return null;
-		}
-	}
-
 	function draftAllDayGeometry() {
 		if (!editorOpen || !draftGhostVisible()) return null;
-		const span = draftSpan();
-		if (!span) return null;
-		const visibleStart = host.visibleStart;
-		const startDayIndex = Math.max(0, span.start.since(visibleStart).days);
-		const endDayIndex = Math.min(
-			host.dayCount,
-			span.end.since(visibleStart).days
+		return allDayDraftGeometry(
+			draftSpan(editorPreview, draft.timeZone, host.displayZone),
+			host.visibleStart,
+			host.dayCount
 		);
-		if (startDayIndex >= endDayIndex) return null;
-		return { startDayIndex, endDayIndex };
 	}
 
 	function draftTimedGeometry(date: PlainDate) {
@@ -486,51 +421,31 @@ export function createEditorState(host: EditorHost) {
 			!editorPreview ||
 			editorPreview.allDay ||
 			!draftGhostVisible() ||
-			draftSpan()
+			draftSpan(editorPreview, draft.timeZone, host.displayZone)
 		)
 			return null;
-		try {
-			const start = Temporal.PlainDateTime.from(editorPreview.start)
-				.toZonedDateTime(editorTimeZone)
-				.withTimeZone(host.displayZone);
-			const end = Temporal.PlainDateTime.from(editorPreview.end)
-				.toZonedDateTime(editorTimeZone)
-				.withTimeZone(host.displayZone);
-			const dayStart = host.zonedStartOfDay(date);
-			const dayEnd = host.zonedStartOfDay(date.add({ days: 1 }));
-			if (
-				Temporal.ZonedDateTime.compare(start, end) >= 0 ||
-				Temporal.ZonedDateTime.compare(start, dayEnd) >= 0 ||
-				Temporal.ZonedDateTime.compare(end, dayStart) <= 0
-			) {
-				return null;
-			}
-			const top =
-				Temporal.PlainDate.compare(start.toPlainDate(), date) < 0
-					? 0
-					: minutesFromLocalMidnight(start);
-			const bottom =
-				Temporal.PlainDate.compare(end.toPlainDate(), date) > 0
-					? 1440
-					: minutesFromLocalMidnight(end);
-			return { top, height: Math.max(host.snapMinutes, bottom - top) };
-		} catch {
-			return null;
-		}
+		return timedDraftGeometry(
+			editorPreview,
+			date,
+			draft.timeZone,
+			host.displayZone,
+			host.snapMinutes,
+			host.zonedStartOfDay
+		);
 	}
 
 	/** Applies the default reminder to a draft that has none of its own yet. */
 	function applyDraftReminderDefault(previousDefault: Reminder[] = []): void {
 		if (selectedItem) return;
 		if (
-			editorReminders.length &&
-			JSON.stringify(editorReminders) !== JSON.stringify(previousDefault)
+			draft.reminders.length &&
+			JSON.stringify(draft.reminders) !== JSON.stringify(previousDefault)
 		)
 			return;
-		editorReminders = defaultReminders(
+		draft.reminders = defaultReminders(
 			host.preferences,
-			editorKind,
-			host.calendars.find((calendar) => calendar.id === editorCalendarId),
+			draft.kind,
+			host.calendars.find((calendar) => calendar.id === draft.calendarId),
 			!editorUndated
 		);
 	}
@@ -565,87 +480,75 @@ export function createEditorState(host: EditorHost) {
 		if (remembered !== 'task') return;
 		const destination = resolveDefaultTaskCalendar(
 			host.calendars,
-			host.preferences.defaultTaskCalendarId ?? editorCalendarId
+			host.preferences.defaultTaskCalendarId ?? draft.calendarId
 		);
 		if (!destination) return;
-		editorKind = 'task';
-		editorCalendarId = destination.id;
+		draft.kind = 'task';
+		draft.calendarId = destination.id;
 	}
 
 	function changeEditorAllDay(allDay: boolean): void {
-		if (editorAllDay === allDay) return;
+		if (draft.allDay === allDay) return;
 		if (editorUndated) {
-			editorAllDay = allDay;
+			draft.allDay = allDay;
 			editorPendingDuration = null;
 			updateEditorPreview();
 			return;
 		}
 		if (allDay) {
-			const start = Temporal.PlainDateTime.from(editorStart).toPlainDate();
-			const end = Temporal.PlainDateTime.from(editorEnd).toPlainDate();
-			editorStart = start.toString();
-			editorEnd =
+			const start = Temporal.PlainDateTime.from(draft.start).toPlainDate();
+			const end = Temporal.PlainDateTime.from(draft.end).toPlainDate();
+			draft.start = start.toString();
+			draft.end =
 				Temporal.PlainDate.compare(end, start) <= 0
 					? start.add({ days: 1 }).toString()
 					: end.toString();
 		} else {
-			const startDate = Temporal.PlainDate.from(editorStart);
+			const startDate = Temporal.PlainDate.from(draft.start);
 			const start = startDate.toZonedDateTime({
 				timeZone: host.displayZone,
 				plainTime: '09:00'
 			});
-			editorStart = start.toPlainDateTime().toString().slice(0, 16);
-			editorEnd = start
+			draft.start = start.toPlainDateTime().toString().slice(0, 16);
+			draft.end = start
 				.add({ minutes: Math.max(30, host.snapMinutes) })
 				.toPlainDateTime()
 				.toString()
 				.slice(0, 16);
 		}
-		editorAllDay = allDay;
+		draft.allDay = allDay;
 		updateEditorPreview();
 	}
 
 	function changeEditorTimeZone(timeZone: string): void {
-		if (editorAllDay) {
-			editorTimeZone = timeZone;
+		if (draft.allDay) {
+			draft.timeZone = timeZone;
 			updateEditorPreview();
 			return;
 		}
 		try {
 			Temporal.Now.zonedDateTimeISO(timeZone);
 			const start = Temporal.ZonedDateTime.from(
-				`${editorStart}[${editorTimeZone}]`
+				`${draft.start}[${draft.timeZone}]`
 			);
 			const end = Temporal.ZonedDateTime.from(
-				`${editorEnd}[${editorTimeZone}]`
+				`${draft.end}[${draft.timeZone}]`
 			);
-			editorStart = start
+			draft.start = start
 				.withTimeZone(timeZone)
 				.toPlainDateTime()
 				.toString()
 				.slice(0, 16);
-			editorEnd = end
+			draft.end = end
 				.withTimeZone(timeZone)
 				.toPlainDateTime()
 				.toString()
 				.slice(0, 16);
-			editorTimeZone = timeZone;
+			draft.timeZone = timeZone;
 			updateEditorPreview();
 		} catch {
 			editorError = 'Choose a valid time zone.';
 		}
-	}
-
-	function sameEditorTime(a: string | null, b: string | null): boolean {
-		if (!a || !b) return a === b;
-		const date = /^\d{4}-\d{2}-\d{2}$/.test(a);
-		if (date !== /^\d{4}-\d{2}-\d{2}$/.test(b)) return false;
-		return date
-			? a === b
-			: Temporal.ZonedDateTime.compare(
-					Temporal.ZonedDateTime.from(a),
-					Temporal.ZonedDateTime.from(b)
-				) === 0;
 	}
 
 	function chooseRecurrenceScope(
@@ -691,12 +594,16 @@ export function createEditorState(host: EditorHost) {
 			});
 			if (selectedItem === original) {
 				selectedItem = saved;
-				editorParticipants = saved.participants ?? [];
+				draft.participants = saved.participants ?? [];
 			}
 		} catch (error) {
 			editorError =
 				error instanceof Error ? error.message : 'Could not send the response';
 		}
+	}
+
+	function editorSnapshot(): EditorSnapshot {
+		return { ...draft, undated: editorUndated };
 	}
 
 	async function saveEntry(): Promise<void> {
@@ -705,53 +612,13 @@ export function createEditorState(host: EditorHost) {
 		try {
 			updateEditorPreview();
 			if (editorDateError) throw new Error(editorDateError);
-			const destination = host.calendars.find(
-				(calendar) => calendar.id === editorCalendarId
-			);
+			const snapshot = editorSnapshot();
+			const destination = resolveDestination(host.calendars, snapshot);
+			const schedule = scheduleStrings(snapshot);
+			const details = eventDetails(snapshot, destination);
+			const changedParticipants = participantsChanged(snapshot, selectedItem);
 			if (
-				!destination ||
-				destination.readOnly ||
-				(editorKind === 'event'
-					? !destination.supports.events
-					: !destination.supports.tasks)
-			) {
-				throw new Error(
-					`Choose a writable calendar that supports ${editorKind}s.`
-				);
-			}
-			const undated = editorUndated;
-			const start = undated
-				? null
-				: editorAllDay
-					? Temporal.PlainDate.from(editorStart).toString()
-					: Temporal.PlainDateTime.from(editorStart)
-							.toZonedDateTime(editorTimeZone)
-							.toString();
-			const end = undated
-				? null
-				: editorAllDay
-					? Temporal.PlainDate.from(editorEnd).toString()
-					: Temporal.PlainDateTime.from(editorEnd)
-							.toZonedDateTime(editorTimeZone)
-							.toString();
-			const eventDetails =
-				editorKind === 'event'
-					? {
-							...(destination.capabilities?.availability === 'read-write'
-								? { availability: editorAvailability }
-								: {}),
-							...(destination.capabilities?.visibility === 'read-write'
-								? { visibility: editorVisibility }
-								: {})
-						}
-					: {};
-			const participantsChanged =
-				JSON.stringify(editorParticipants) !==
-				JSON.stringify(selectedItem?.participants ?? []);
-			if (
-				editorKind === 'event' &&
-				participantsChanged &&
-				destination.capabilities?.participantNotifications === 'controllable'
+				needsParticipantConfirmation(snapshot, destination, changedParticipants)
 			) {
 				const confirmed = window.confirm(
 					'Participant changes may send invitations or updates through this provider. Continue and notify participants?'
@@ -760,111 +627,38 @@ export function createEditorState(host: EditorHost) {
 			}
 			if (selectedItem) {
 				let original = selectedItem;
-				const completionChanged = Boolean(
-					original.task &&
-					editorCompleted !== (original.task.status === 'COMPLETED')
+				const plan = planEntryPatch(
+					snapshot,
+					original,
+					destination,
+					host.displayZone,
+					editorOriginalTimes,
+					schedule,
+					details,
+					changedParticipants
 				);
-				const completingOccurrence =
-					completionChanged && editorCompleted && isRecurring(original);
-				const patch: ItemPatch = {
-					scope: 'series',
-					etag: original.etag,
-					seriesEtag: original.seriesEtag
-				};
-				if (editorTitle !== original.title) patch.title = editorTitle;
-				if (editorLocation !== (original.location ?? ''))
-					patch.location = editorLocation || null;
-				if (editorDescription !== (original.description ?? ''))
-					patch.description = editorDescription || null;
-				if (editorCalendarId !== original.calendarId)
-					patch.calendarId = editorCalendarId;
-				const scheduleChanged =
-					editorAllDay !== original.allDay ||
-					undated !== (original.start === null) ||
-					(!undated &&
-						(!sameEditorTime(start, editorOriginalTimes?.start ?? null) ||
-							!sameEditorTime(end, editorOriginalTimes?.end ?? null)));
-				if (scheduleChanged) {
-					patch.start = start;
-					patch.end = end;
-					if (!undated) patch.allDay = editorAllDay;
-				}
-				if (
-					destination.capabilities?.timeZone === 'read-write' &&
-					editorTimeZone !==
-						(original.timeZone ??
-							(original.start instanceof Temporal.ZonedDateTime
-								? original.start.timeZoneId
-								: host.displayZone))
-				)
-					patch.timeZone = editorTimeZone;
-				const repeatChanged = !sameRecurrenceRule(
-					editorRecurrence,
-					original.recurrenceRule
-				);
-				if (
-					destination.capabilities?.recurrence === 'read-write' &&
-					repeatChanged &&
-					!completingOccurrence
-				) {
-					if (
-						editorKind === 'task' &&
-						(undated || (!original.task?.start && !scheduleChanged))
-					)
-						throw new Error(
-							'Set an explicit start schedule before repeating this task.'
-						);
-					patch.recurrenceRule = editorRecurrence;
-				}
-				if (
-					destination.capabilities?.reminders === 'read-write' &&
-					JSON.stringify(editorReminders) !==
-						JSON.stringify(original.reminders ?? [])
-				)
-					patch.reminders = editorReminders;
-				if (editorKind === 'event') {
-					if (
-						eventDetails.availability &&
-						eventDetails.availability !== original.availability
-					)
-						patch.availability = eventDetails.availability;
-					if (
-						eventDetails.visibility &&
-						eventDetails.visibility !== original.visibility
-					)
-						patch.visibility = eventDetails.visibility;
-					if (
-						destination.capabilities?.participants === 'read-write' &&
-						participantsChanged
-					) {
-						patch.participants = editorParticipants;
-						patch.notifyParticipants = true;
-					}
-				}
-				const fieldsChanged = Object.keys(patch).some(
-					(key) => !['scope', 'etag', 'seriesEtag'].includes(key)
-				);
-				if (completingOccurrence) {
+				const { patch } = plan;
+				if (plan.completingOccurrence) {
 					patch.scope = 'occurrence';
 					patch.status = 'COMPLETED';
-				} else if (isRecurring(original) && fieldsChanged) {
+				} else if (isRecurring(original) && plan.fieldsChanged) {
 					const scope = await chooseRecurrenceScope(
 						false,
-						repeatChanged || Boolean(patch.calendarId)
+						plan.repeatChanged || Boolean(patch.calendarId)
 					);
 					if (!scope || scope === 'future') return;
 					patch.scope = scope;
 				}
-				if (completionChanged && !completingOccurrence) {
+				if (plan.completionChanged && !plan.completingOccurrence) {
 					original = await host.updateItem(original, {
 						scope: isRecurring(original) ? 'occurrence' : 'series',
 						etag: original.etag,
-						status: editorCompleted ? 'COMPLETED' : 'NEEDS-ACTION'
+						status: draft.completed ? 'COMPLETED' : 'NEEDS-ACTION'
 					});
 					selectedItem = original;
 					patch.etag = original.etag;
 				}
-				if (fieldsChanged || completingOccurrence) {
+				if (plan.fieldsChanged || plan.completingOccurrence) {
 					try {
 						await host.updateItem(original, patch);
 					} catch (error) {
@@ -884,35 +678,19 @@ export function createEditorState(host: EditorHost) {
 					}
 				}
 			} else {
-				const created = await host.createItem({
-					calendarId: editorCalendarId,
-					title: editorTitle,
-					location: editorLocation || null,
-					description: editorDescription || null,
-					...eventDetails,
-					allDay: undated ? false : editorAllDay,
-					start,
-					end,
-					kind: editorKind,
-					...(destination.capabilities?.recurrence === 'read-write'
-						? { recurrenceRule: editorRecurrence }
-						: {}),
-					...(destination.capabilities?.timeZone === 'read-write'
-						? { timeZone: editorTimeZone }
-						: {}),
-					...(destination.capabilities?.reminders === 'read-write'
-						? { reminders: editorReminders }
-						: {}),
-					...(editorKind === 'event' &&
-					destination.capabilities?.participants === 'read-write' &&
-					participantsChanged
-						? { participants: editorParticipants, notifyParticipants: true }
-						: {})
-				});
+				const created = await host.createItem(
+					createPayload(
+						snapshot,
+						destination,
+						schedule,
+						details,
+						changedParticipants
+					)
+				);
 				host.upsertTask(created);
-				rememberDraftKind(editorKind);
+				rememberDraftKind(draft.kind);
 				if (isRecurring(created)) await host.refreshRecurringViews();
-				if (created.task && editorCompleted)
+				if (created.task && draft.completed)
 					await host.updateItem(created, {
 						scope: isRecurring(created) ? 'occurrence' : 'series',
 						etag: created.etag,
@@ -929,32 +707,15 @@ export function createEditorState(host: EditorHost) {
 	}
 
 	function createPointerDraft(values: PointerPreview): void {
-		selectedItem = null;
-		editorAnchor = null;
-		editorTitle = values.title;
-		editorLocation = '';
-		editorDescription = '';
-		editorAvailability = 'busy';
-		editorVisibility = 'default';
-		editorTimeZone = host.displayZone;
-		editorRecurrence = null;
-		editorReminders = [];
-		editorParticipants = [];
-		editorCalendarId = values.calendarId;
-		editorKind = 'event';
-		editorCompleted = false;
-		editorAllDay = values.allDay;
-		editorPendingDuration = null;
-		applyRememberedDraftKind();
-		applyDraftReminderDefault();
-		editorStart = values.allDay
+		startDraft(null, values.allDay, values.title, values.calendarId);
+		draft.start = values.allDay
 			? values.start
 			: Temporal.ZonedDateTime.from(values.start)
 					.withTimeZone(host.displayZone)
 					.toPlainDateTime()
 					.toString()
 					.slice(0, 16);
-		editorEnd = values.allDay
+		draft.end = values.allDay
 			? values.end
 			: Temporal.ZonedDateTime.from(values.end)
 					.withTimeZone(host.displayZone)
@@ -967,6 +728,7 @@ export function createEditorState(host: EditorHost) {
 	}
 
 	return {
+		draft,
 		get selectedItem() {
 			return selectedItem;
 		},
@@ -985,80 +747,11 @@ export function createEditorState(host: EditorHost) {
 		set editorOpen(value) {
 			editorOpen = value;
 		},
-		get editorTitle() {
-			return editorTitle;
-		},
-		get editorLocation() {
-			return editorLocation;
-		},
-		set editorLocation(value) {
-			editorLocation = value;
-		},
-		get editorDescription() {
-			return editorDescription;
-		},
-		set editorDescription(value) {
-			editorDescription = value;
-		},
-		get editorAvailability() {
-			return editorAvailability;
-		},
-		set editorAvailability(value) {
-			editorAvailability = value;
-		},
-		get editorVisibility() {
-			return editorVisibility;
-		},
-		set editorVisibility(value) {
-			editorVisibility = value;
-		},
-		get editorTimeZone() {
-			return editorTimeZone;
-		},
-		get editorRecurrence() {
-			return editorRecurrence;
-		},
-		set editorRecurrence(value) {
-			editorRecurrence = value;
-		},
-		get editorReminders() {
-			return editorReminders;
-		},
-		set editorReminders(value) {
-			editorReminders = value;
-		},
-		get editorParticipants() {
-			return editorParticipants;
-		},
-		set editorParticipants(value) {
-			editorParticipants = value;
-		},
-		get editorStart() {
-			return editorStart;
-		},
-		get editorEnd() {
-			return editorEnd;
-		},
 		get editorPreview() {
 			return editorPreview;
 		},
-		get editorAllDay() {
-			return editorAllDay;
-		},
-		get editorCalendarId() {
-			return editorCalendarId;
-		},
-		get editorKind() {
-			return editorKind;
-		},
 		get editorUndated() {
 			return editorUndated;
-		},
-		get editorCompleted() {
-			return editorCompleted;
-		},
-		set editorCompleted(value) {
-			editorCompleted = value;
 		},
 		get editorError() {
 			return editorError;

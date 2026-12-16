@@ -170,7 +170,7 @@
 			historyVersion += 1;
 			if (
 				(editor.selectedItem && affected.has(editor.selectedItem.calendarId)) ||
-				(editor.editorOpen && affected.has(editor.editorCalendarId))
+				(editor.editorOpen && affected.has(editor.draft.calendarId))
 			) {
 				editor.editorOpen = false;
 				editor.selectedItem = null;
@@ -1609,21 +1609,21 @@
 		selectedItem={editor.selectedItem}
 		anchor={editor.editorAnchor}
 		calendars={editorCalendars}
-		editorTitle={editor.editorTitle}
-		editorLocation={editor.editorLocation}
-		editorDescription={editor.editorDescription}
-		editorAvailability={editor.editorAvailability}
-		editorVisibility={editor.editorVisibility}
-		editorTimeZone={editor.editorTimeZone}
-		editorRecurrence={editor.editorRecurrence}
-		editorReminders={editor.editorReminders}
-		editorParticipants={editor.editorParticipants}
-		editorKind={editor.editorKind}
-		editorCalendarId={editor.editorCalendarId}
-		editorAllDay={editor.editorAllDay}
-		editorStart={editor.editorStart}
-		editorEnd={editor.editorEnd}
-		editorCompleted={editor.editorCompleted}
+		editorTitle={editor.draft.title}
+		editorLocation={editor.draft.location}
+		editorDescription={editor.draft.description}
+		editorAvailability={editor.draft.availability}
+		editorVisibility={editor.draft.visibility}
+		editorTimeZone={editor.draft.timeZone}
+		editorRecurrence={editor.draft.recurrence}
+		editorReminders={editor.draft.reminders}
+		editorParticipants={editor.draft.participants}
+		editorKind={editor.draft.kind}
+		editorCalendarId={editor.draft.calendarId}
+		editorAllDay={editor.draft.allDay}
+		editorStart={editor.draft.start}
+		editorEnd={editor.draft.end}
+		editorCompleted={editor.draft.completed}
 		editorError={editor.editorError ?? editor.editorDateError}
 		allDayReminderTime={preferences.allDayReminderTime ?? '08:00'}
 		timeFormat={preferences.timeFormat}
@@ -1632,20 +1632,20 @@
 		onSave={editor.saveEntry}
 		onDelete={deleteSelectedItem}
 		onTitleChange={editor.changeEditorTitle}
-		onLocationChange={(value) => (editor.editorLocation = value)}
-		onDescriptionChange={(value) => (editor.editorDescription = value)}
-		onAvailabilityChange={(value) => (editor.editorAvailability = value)}
-		onVisibilityChange={(value) => (editor.editorVisibility = value)}
+		onLocationChange={(value) => (editor.draft.location = value)}
+		onDescriptionChange={(value) => (editor.draft.description = value)}
+		onAvailabilityChange={(value) => (editor.draft.availability = value)}
+		onVisibilityChange={(value) => (editor.draft.visibility = value)}
 		onTimeZoneChange={editor.changeEditorTimeZone}
-		onRecurrenceChange={(value) => (editor.editorRecurrence = value)}
-		onRemindersChange={(value) => (editor.editorReminders = value)}
-		onParticipantsChange={(value) => (editor.editorParticipants = value)}
+		onRecurrenceChange={(value) => (editor.draft.recurrence = value)}
+		onRemindersChange={(value) => (editor.draft.reminders = value)}
+		onParticipantsChange={(value) => (editor.draft.participants = value)}
 		onKindChange={editor.changeEditorKind}
 		onCalendarChange={editor.changeEditorCalendar}
 		onAllDayChange={editor.changeEditorAllDay}
 		onStartChange={editor.changeEditorStart}
 		onEndChange={editor.changeEditorEnd}
-		onCompletedChange={(value) => (editor.editorCompleted = value)}
+		onCompletedChange={(value) => (editor.draft.completed = value)}
 		onRespond={editor.respondToInvitation}
 	/>
 	{#if settingsOpen}

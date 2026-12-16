@@ -151,12 +151,12 @@
 		<div
 			class="all-day-ghost draft-ghost"
 			data-draft-preview
-			style={`--calendar-color:${calendarColor(editor.editorPreview?.calendarId ?? editor.editorCalendarId)}; grid-column:${editorPreviewBar.startDayIndex + 2} / ${editorPreviewBar.endDayIndex + 2}; grid-row:1`}
+			style={`--calendar-color:${calendarColor(editor.editorPreview?.calendarId ?? editor.draft.calendarId)}; grid-column:${editorPreviewBar.startDayIndex + 2} / ${editorPreviewBar.endDayIndex + 2}; grid-row:1`}
 		>
 			<span class="chip-title">
 				{editor.editorPreview?.title || 'Draft'}
 			</span>
-			{#if isRecurring( { recurrence: null, recurrenceRule: editor.editorRecurrence } )}<span
+			{#if isRecurring( { recurrence: null, recurrenceRule: editor.draft.recurrence } )}<span
 					class="repeat-indicator"
 					aria-label="Repeats"
 				>
