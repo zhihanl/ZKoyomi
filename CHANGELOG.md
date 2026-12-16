@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-16-refactor-shell-and-speed-up-releases -->
+
+### refactor-shell-and-speed-up-releases
+
+- Split `AppShell.svelte` into focused components (time grid, all-day row, day headings) and rune-based state modules (entry editor, grid gestures, preferences, reminder settings, item loading), with no file over 800 lines and no change to behaviour, markup, or styling.
+- Split the Google and CalDAV provider adapters into read, write, sync, and shared modules behind one `CalendarProvider` interface so the calendar service stops branching on the provider name.
+- Break `QuickEntryField`, `EntryPanel`, `CalendarSidebar`, and `SourcesSettings` into sub-components along their existing visual sections.
+- Run browser tests as two Playwright projects — mocked specs in parallel and Radicale-backed specs serially — and order validation so cheap checks fail first.
+- Build the production image once on the native platform and copy it into both architecture images; reinstall dependencies only when the lockfile changed.
+- Run the release-workflow tests only when `scripts/`, the `justfile`, or the Compose files changed since the last release tag, and move them out of the default unit run.
+- Keep at most one browser test per capability requirement, backfill unit tests where a browser test was the only coverage of real logic, and delete the rest; propose the deletion list for approval before applying it.
+
+[Archived proposal](openspec/changes/archive/2026-12-16-refactor-shell-and-speed-up-releases/proposal.md)
+
 ## [0.10.1] - 2026-12-16
 
 <!-- openspec-archive: 2026-12-15-fix-caldav-tasks-and-mobile-navigation -->
