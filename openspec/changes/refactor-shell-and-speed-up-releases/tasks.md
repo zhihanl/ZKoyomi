@@ -11,7 +11,7 @@
 - [x] 2.1 Extract `grid-gestures.svelte.ts` (pointer, long press, zoom, pinch, swipe, edge auto-scroll) and `editor-state.svelte.ts`; verify the unmodified browser suite passes.
 - [x] 2.2 Extract `preference-state.svelte.ts`, `reminder-settings.svelte.ts`, and `item-loading.svelte.ts`; verify the unmodified browser suite passes.
 - [x] 2.3a Extract `TimeGrid.svelte` with its styles; verified: normalised DOM snapshot of the calendar page identical before and after (only a clock-jitter fraction and a component-boundary comment differ) and the browser suite passes unmodified.
-- [ ] 2.3b Extract `AllDayRow.svelte` and `DayHeadings.svelte` with their shared chip/overflow styles; verify the same way.
+- [x] 2.3b Extract `AllDayRow.svelte` and `DayHeadings.svelte` with their styles; verified: browser suite unmodified plus a new style-parity test (completed/editing rules reach both rows) that fails when a shared rule is dropped — which caught two rules lost in 2.3a.
 - [ ] 2.4 Confirm no file under `src/` exceeds 800 lines and `AppShell.svelte` is under 1,000; verify with a lint-style check in `just lint`. Progress: AppShell 4,728 → 2,239; `grid-gestures.svelte.ts` split to 664 + `gesture-values.ts` 393; `editor-state.svelte.ts` (1,075) still needs its save/patch-building and draft-geometry parts split out; remaining shell candidates are keyboard shortcuts, quick-add/add-sheet, item label formatting, and item write actions.
 
 ## 3. Provider split
@@ -21,15 +21,15 @@
 
 ## 4. Remaining component splits
 
-- [ ] 4.1 Split `QuickEntryField`, `EntryPanel`, `CalendarSidebar`, and `SourcesSettings` into sub-components along their existing sections; verify the browser suite passes unmodified.
+- [ ] 4.1 Split `QuickEntryField`, `EntryPanel`, `CalendarSidebar`, and `SourcesSettings` into sub-components along their existing sections; verify the browser suite passes unmodified. Deferred: each file's sections share its scoped field/chip/row styles, so a section split would duplicate 150–250 lines of CSS per component; do this after moving those shared rules to global utility classes, as a separate change.
 
 ## 5. Test pruning
 
-- [ ] 5.1 Produce the deletion list mapping each browser test to the requirement it keeps or the unit test that covers it; obtain approval before applying.
+- [x] 5.1 Produce the deletion list mapping each browser test to the requirement it keeps or the unit test that covers it (`pruning.md`: 156 → 84); awaiting approval before applying.
 - [ ] 5.2 Backfill unit tests for removed browser assertions of logic; verify they fail against a deliberately broken implementation.
 - [ ] 5.3 Delete the approved browser tests and re-measure `just validate`; verify the suite still covers one browser path per requirement.
 
 ## 6. Documentation and validation
 
-- [ ] 6.1 Update `docs/development.md` (testing strategy, projects, `just test-workflow`, pruning rule) and the justfile recipe comments.
+- [x] 6.1 Update `docs/development.md` (testing strategy, projects, `just test-workflow`, pruning rule) and the justfile recipe comments.
 - [ ] 6.2 Run format, check, lint, unit/integration, both browser projects, the workflow tests, and OpenSpec validation; record before/after release timings.

@@ -50,16 +50,41 @@ just test
 just lint
 ```
 
-`just test` includes the CalDAV integration tests and starts Radicale as needed.
-Pass test paths to run a focused selection, for example
-`just test tests/unit/server/google-auth.test.ts`. The development Radicale
-server disables authentication; negative authentication tests use mocks.
-Format changed files with `just format <paths>`.
+`just test` runs the unit tests and the CalDAV integration tests against the
+seeded Radicale server in a few seconds. Pass test paths to run a focused
+selection, for example `just test tests/unit/server/google-auth.test.ts`. The
+development Radicale server disables authentication; negative authentication
+tests use mocks. Format changed files with `just format <paths>`. Every
+app-based recipe reinstalls dependencies only when `package-lock.json` changed
+(`scripts/install-deps.sh`).
 
-Run browser tests with `just test-e2e`, or pass test paths for a focused run,
-for example `just test-e2e tests/e2e/mini-calendar.spec.ts`. Run every check and
-test suite with `just validate`. Run app-based recipes sequentially: they share
-the development dependency volume.
+Browser tests run with `just test-e2e`, or with test paths for a focused run,
+for example `just test-e2e tests/e2e/mini-calendar.spec.ts`. Playwright serves
+the production build and runs two projects: `mocked`, every test that stubs
+`/api/*` with `page.route`, in parallel on half the cores; then `radicale`,
+tests whose titles carry `@radicale` because they read or write the shared
+seeded server, one at a time. Tag any new test that touches the real API with
+`@radicale`. Because the production server is used, requests made with
+`page.request` need a JSON body or content type (see `deleteItem` in
+`tests/e2e/fixtures.ts`), and colour assertions should compare computed styles
+rather than minified source values.
+
+The release-workflow tests (`tests/workflow/`) spawn git and tool shims and
+are slow; run them with `just test-workflow`. `just validate` runs them only
+when `scripts/`, the `justfile`, or the Compose files changed since the last
+release tag.
+
+`just validate` runs everything cheapest first: unit and integration tests,
+lint, Svelte/TypeScript checks, the workflow tests when gated in, then the
+browser projects. Run app-based recipes sequentially: they share the
+development dependency volume.
+
+Browser tests are kept to roughly one per capability requirement covering its
+primary scenario; logic beyond that belongs in unit tests. The production image
+is cross-built: the application bundle and runtime dependencies are produced
+once on the build machine and copied into both architecture images, which
+`tests/unit/native-dependencies.test.ts` keeps safe by rejecting runtime
+dependencies with platform-specific code.
 
 ## Repository layout
 
