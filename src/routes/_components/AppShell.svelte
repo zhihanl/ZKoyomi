@@ -9,6 +9,7 @@
 	import { presentCalendars } from '#lib/calendar/presentation.js';
 	import { createCalendarState } from '#lib/calendar/calendar-state.svelte.js';
 	import CalendarToolbar from './CalendarToolbar.svelte';
+	import TimeGrid from './TimeGrid.svelte';
 	import EntryPanel from './EntryPanel.svelte';
 	import RecurrenceDialog from './RecurrenceDialog.svelte';
 	import SearchDialog from './SearchDialog.svelte';
@@ -216,8 +217,8 @@
 				.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
 				?.setAttribute('content', canvas);
 	});
-	let scrollElement: HTMLDivElement;
-	let gridRoot: HTMLDivElement;
+	let scrollElement = $state<HTMLDivElement>();
+	let gridRoot = $state<HTMLDivElement>();
 	let calendarPanel: HTMLElement;
 	let toolbarHeight = $state(64);
 	let initialScrollApplied = false;
@@ -287,10 +288,10 @@
 
 	const gestures = createGridGestures({
 		get scrollElement() {
-			return scrollElement;
+			return scrollElement!;
 		},
 		get gridRoot() {
-			return gridRoot;
+			return gridRoot!;
 		},
 		get calendarPanel() {
 			return calendarPanel;
@@ -1308,7 +1309,7 @@
 		now = Temporal.Now.zonedDateTimeISO(displayZone);
 		focusDate = now.toPlainDate();
 		mounted = true;
-		gridScroller = scrollElement;
+		gridScroller = scrollElement ?? null;
 		reminders.initialize();
 		const requestedDate = new URL(window.location.href).searchParams.get(
 			'date'
@@ -1433,14 +1434,15 @@
 	$effect.pre(() => {
 		const hidden = !showGrid;
 		untrack(() => {
-			if (!scrollElement) return;
+			const scroll = scrollElement;
+			if (!scroll) return;
 			if (hidden) {
-				savedGridScroll = scrollElement.scrollTop;
+				savedGridScroll = scroll.scrollTop;
 			} else if (savedGridScroll !== null) {
 				const restored = savedGridScroll;
 				savedGridScroll = null;
 				void tick().then(() => {
-					scrollElement.scrollTop = restored;
+					scroll.scrollTop = restored;
 				});
 			} else {
 				void tick().then(scrollToInitialPosition);
@@ -1769,154 +1771,27 @@
 				{/if}
 			</div>
 
-			<div
-				class="time-scroll"
-				bind:this={scrollElement}
-				onwheel={gestures.handleZoomWheel}
-			>
-				<div
-					class="time-grid"
-					bind:this={gridRoot}
-					style:--day-count={dayDates.length}
-					style:--px-per-min={gestures.pxPerMin}
-				>
-					<div class="time-axis">
-						{#each axisZoneIds as timeZone (timeZone)}
-							<div class="hour-column">
-								{#each Array.from({ length: 23 }, (_, index) => index + 1) as hour (hour)}
-									{#if gestures.pxPerMin >= 0.75 || hour % 2 === 0}
-										{@const projectedTime = focusDate
-											.toZonedDateTime({
-												timeZone: displayZone,
-												plainTime: `${hour.toString().padStart(2, '0')}:00`
-											})
-											.withTimeZone(timeZone)}
-										<div
-											class="hour-label"
-											data-time-zone={timeZone}
-											data-hour={hour}
-											style:--hour={hour}
-										>
-											{formatClockTime(
-												projectedTime,
-												timeZone,
-												preferences.timeFormat,
-												'axis'
-											)}
-										</div>
-									{/if}
-								{/each}
-							</div>
-						{/each}
-					</div>
-					{#each dayDates as date, dayIndex (date.toString())}
-						{@const timePreview = timedPreviewForDay(date)}
-						{@const editorTimePreview = editor.draftTimedGeometry(date)}
-						<div
-							class:today={date.toString() === today}
-							class="day-column"
-							data-day-index={dayIndex}
-						>
-							<button
-								class="create-space"
-								data-day-index={dayIndex}
-								aria-label={`Create entry on ${date.toString()}`}
-								onclick={(event) => gestures.createAtPointer(date, event)}
-							></button>
-							<div class="timed-content-area">
-								{#each timedBlocksForDay(dayIndex) as block (`${block.item.id}:${block.startMinute}`)}
-									{@const label = timedItemLabel(block.item)}
-									<button
-										class="timed-item"
-										data-item-id={block.item.id}
-										class:resizable={!block.item.readOnly}
-										class:completed={block.item.task?.status === 'COMPLETED'}
-										class:editing={editor.editorOpen &&
-											editor.selectedItem?.id === block.item.id}
-										class:dragging={gestures.pointerPreview?.itemId ===
-											block.item.id}
-										style={`--calendar-color:${calendarColor(block.item.calendarId)}; --top-min:${block.top}; --height-min:${block.height}; --left-frac:${block.leftFraction}; --width-frac:${block.widthFraction};`}
-										title={label.label}
-										aria-label={label.label}
-										onclick={(event) => editor.openItem(block.item, event)}
-									>
-										{@render taskCheck(block.item)}
-										<span class="timed-item-content">
-											<span class="timed-title">
-												{label.title}<span class="start-suffix">
-													, {label.start}
-												</span>
-											</span>
-											<span class="time-range">{label.range}</span>
-										</span>
-										{#if isRecurring(block.item)}<span
-												class="repeat-indicator"
-												aria-hidden="true"
-												title="Repeats"
-											>
-												<RepeatIcon />
-											</span>{/if}
-									</button>
-								{/each}
-								{#if timePreview && gestures.pointerPreview}
-									{@const ghostItem = pointerPreviewItem()}
-									{@const ghostTimes = pointerPreviewTimes()}
-									<div
-										class="timed-item timed-ghost"
-										class:completed={ghostItem?.task?.status === 'COMPLETED'}
-										style={`--calendar-color:${calendarColor(gestures.pointerPreview.calendarId)}; --top-min:${timePreview.top}; --height-min:${timePreview.height}; --left-frac:0; --width-frac:1;`}
-									>
-										{@render ghostCheck(ghostItem)}
-										<span class="timed-item-content">
-											<span class="timed-title">
-												{gestures.pointerPreview.title ||
-													'New entry'}{#if ghostTimes}<span
-														class="start-suffix"
-													>
-														, {ghostTimes.start}
-													</span>{/if}
-											</span>
-											{#if ghostTimes}<span class="time-range">
-													{ghostTimes.range}
-												</span>{/if}
-										</span>
-										{#if ghostItem && isRecurring(ghostItem)}<span
-												class="repeat-indicator"
-												aria-hidden="true"
-											>
-												<RepeatIcon />
-											</span>{/if}
-									</div>
-								{/if}
-								{#if editorTimePreview}
-									<div
-										class="timed-ghost draft-ghost"
-										data-draft-preview
-										style={`--calendar-color:${calendarColor(editor.editorPreview?.calendarId ?? editor.editorCalendarId)}; --top-min:${editorTimePreview.top}; --height-min:${editorTimePreview.height};`}
-									>
-										<span class="chip-title">
-											{editor.editorPreview?.title || 'Draft'}
-										</span>
-										{#if isRecurring( { recurrence: null, recurrenceRule: editor.editorRecurrence } )}<span
-												class="repeat-indicator"
-												aria-label="Repeats"
-											>
-												<RepeatIcon />
-											</span>{/if}
-									</div>
-								{/if}
-							</div>
-							{#if dayDates.some((day) => day.toString() === today)}
-								<div
-									class="current-time"
-									class:today={date.toString() === today}
-									style={`--current-minute:${currentMinute}`}
-								></div>
-							{/if}
-						</div>
-					{/each}
-				</div>
-			</div>
+			<TimeGrid
+				bind:scrollElement
+				bind:gridRoot
+				{dayDates}
+				{axisZoneIds}
+				{displayZone}
+				{focusDate}
+				timeFormat={preferences.timeFormat}
+				{today}
+				{currentMinute}
+				{editor}
+				{gestures}
+				{timedBlocksForDay}
+				{timedItemLabel}
+				{timedPreviewForDay}
+				{pointerPreviewItem}
+				{pointerPreviewTimes}
+				{calendarColor}
+				{taskCheck}
+				{ghostCheck}
+			/>
 		</section>
 	</div>
 
@@ -2049,7 +1924,6 @@
 	}
 
 	.item-chip:has(> .repeat-indicator),
-	.timed-item:has(> .repeat-indicator),
 	.draft-ghost:has(> .repeat-indicator) {
 		padding-right: 21px;
 	}
@@ -2115,8 +1989,7 @@
 	}
 
 	.day-heading-grid,
-	.all-day-grid,
-	.time-grid {
+	.all-day-grid {
 		display: grid;
 		grid-template-columns: var(--axis-width) repeat(
 				var(--day-count),
@@ -2232,14 +2105,9 @@
 	}
 
 	/* Cursor affordances matching the 7px resize hit zones in pointerTargetAt. */
-	.all-day-bar.resizable::after,
-	.timed-item.resizable::before,
-	.timed-item.resizable::after {
+	.all-day-bar.resizable::after {
 		position: absolute;
 		content: '';
-	}
-
-	.all-day-bar.resizable::after {
 		top: 0;
 		right: 0;
 		bottom: 0;
@@ -2247,31 +2115,8 @@
 		cursor: ew-resize;
 	}
 
-	.timed-item.resizable::before,
-	.timed-item.resizable::after {
-		right: 0;
-		left: 0;
-		height: 7px;
-		cursor: ns-resize;
-	}
-
-	.timed-item.resizable::before {
-		top: 0;
-	}
-
-	.timed-item .task-check {
-		position: relative;
-		z-index: 1;
-	}
-
-	.timed-item.resizable::after {
-		bottom: 0;
-	}
-
 	.all-day-ghost,
-	.timed-ghost,
-	.item-chip.all-day-ghost,
-	.timed-item.timed-ghost {
+	.item-chip.all-day-ghost {
 		z-index: 4;
 		pointer-events: none;
 	}
@@ -2294,14 +2139,6 @@
 		align-self: center;
 		height: 22px;
 		margin: 0 0 2px 2px;
-	}
-
-	.timed-ghost.draft-ghost {
-		position: absolute;
-		top: calc(var(--top-min) * 1px * var(--px-per-min));
-		left: 2px;
-		width: calc(100% - 2px);
-		height: calc(var(--height-min) * 1px * var(--px-per-min));
 	}
 
 	.dragging {
@@ -2345,195 +2182,6 @@
 		cursor: pointer;
 	}
 
-	.time-scroll {
-		min-height: 0;
-		flex: 1;
-		overflow: auto;
-		/* Vertical panning stays native; sideways moves remain cancelable so a swipe can navigate. */
-		touch-action: pan-y;
-		overscroll-behavior: none;
-		overscroll-behavior-y: none;
-		/* No visible scrollbar: a classic one would narrow the grid and misalign its columns from the fixed day headings. */
-		scrollbar-width: none;
-	}
-
-	.time-scroll::-webkit-scrollbar {
-		display: none;
-	}
-
-	.time-grid {
-		--hour-height: calc(60px * var(--px-per-min));
-		position: relative;
-		min-height: calc(1440px * var(--px-per-min));
-	}
-
-	.time-axis,
-	.day-column {
-		position: relative;
-		min-height: calc(1440px * var(--px-per-min));
-	}
-
-	.time-axis {
-		display: grid;
-		grid-template-columns: var(--axis-zone-tracks);
-		border-right: 1px solid var(--border);
-		background: var(--surface);
-	}
-
-	.hour-column {
-		position: relative;
-	}
-
-	.hour-label {
-		position: absolute;
-		top: calc(var(--hour) * var(--hour-height) - 7px);
-		inset-inline: 0;
-		padding-inline: var(--axis-label-padding);
-		color: var(--text-muted);
-		font-size: 10px;
-		line-height: 14px;
-		text-align: center;
-		white-space: nowrap;
-	}
-
-	.day-column {
-		border-right: 1px solid var(--border);
-		background-image: repeating-linear-gradient(
-			to bottom,
-			transparent 0,
-			transparent calc(var(--hour-height) - 1px),
-			var(--border) calc(var(--hour-height) - 1px),
-			var(--border) var(--hour-height)
-		);
-	}
-
-	.create-space {
-		position: absolute;
-		z-index: 0;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		border: 0;
-		padding: 0;
-		background: transparent;
-		cursor: crosshair;
-	}
-
-	.timed-content-area {
-		position: absolute;
-		inset: 0 6px 0 0;
-		pointer-events: none;
-	}
-
-	.day-column.today {
-		background-color: color-mix(in srgb, var(--accent) 3%, var(--surface));
-	}
-
-	.timed-item {
-		position: absolute;
-		z-index: 1;
-		top: calc(var(--top-min) * 1px * var(--px-per-min));
-		left: calc(var(--left-frac) * 100% + 2px);
-		display: flex;
-		width: calc(var(--width-frac) * 100% - 2px);
-		/* Top padding shrinks toward 1px so short blocks keep their title visible. */
-		--pad-top: clamp(
-			1px,
-			calc((var(--height-min) * 1px * var(--px-per-min) - 20px) / 3),
-			4px
-		);
-		height: max(16px, calc(var(--height-min) * 1px * var(--px-per-min) - 2px));
-		min-height: 16px;
-		align-items: flex-start;
-		gap: 6px;
-		overflow: hidden;
-		border: 0;
-		border-left: 3px solid var(--calendar-color);
-		border-radius: 3px;
-		padding: var(--pad-top) 4px 1px;
-		background: color-mix(in srgb, var(--calendar-color) 20%, var(--surface));
-		text-align: left;
-		cursor: pointer;
-		pointer-events: auto;
-	}
-
-	.timed-item {
-		container-type: size;
-	}
-
-	.timed-item-content {
-		display: flex;
-		min-width: 0;
-		flex-direction: column;
-	}
-
-	.timed-title {
-		display: block;
-		overflow: hidden;
-		font-size: 11px;
-		font-weight: 400;
-		line-height: 15px;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.time-range {
-		display: none;
-		overflow: hidden;
-		font-size: 11px;
-		font-weight: 400;
-		line-height: 13px;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	@container (min-height: 31px) and (min-width: 96px) {
-		.timed-item .time-range {
-			display: block;
-		}
-
-		.timed-item .start-suffix {
-			display: none;
-		}
-	}
-
-	.timed-item.editing,
-	.all-day-bar.editing {
-		background: color-mix(in srgb, var(--calendar-color) 38%, var(--surface));
-	}
-
-	.timed-item .task-check {
-		margin-top: 1.5px;
-	}
-
-	.completed {
-		opacity: 0.55;
-		text-decoration: line-through;
-	}
-
-	.current-time {
-		position: absolute;
-		z-index: 2;
-		top: calc(var(--current-minute) * 1px * var(--px-per-min));
-		right: 0;
-		left: 0;
-		height: 2px;
-		background: var(--danger);
-		pointer-events: none;
-	}
-
-	.current-time.today::before {
-		position: absolute;
-		top: -4px;
-		left: -5px;
-		width: 10px;
-		height: 10px;
-		border-radius: 50%;
-		background: var(--danger);
-		content: '';
-	}
-
-	.timed-item:focus-visible,
 	.item-chip:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
@@ -2561,10 +2209,6 @@
 			grid-template-columns: minmax(0, 1fr);
 		}
 
-		.time-scroll {
-			padding-bottom: var(--dock-clearance);
-		}
-
 		.sidebar-shell {
 			position: fixed;
 			z-index: 6;
@@ -2579,8 +2223,7 @@
 		}
 
 		.day-heading-grid,
-		.all-day-grid,
-		.time-grid {
+		.all-day-grid {
 			grid-template-columns: var(--axis-width) repeat(
 					var(--day-count),
 					minmax(0, 1fr)
