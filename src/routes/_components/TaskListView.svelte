@@ -701,7 +701,6 @@
 
 	.inline-error {
 		margin: 8px;
-		color: var(--danger);
 		font-size: 13px;
 	}
 
@@ -732,15 +731,6 @@
 	.empty-state p {
 		margin: 0;
 		color: var(--text-muted);
-	}
-
-	.visually-hidden {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-		white-space: nowrap;
 	}
 
 	@media (max-width: 760px) {

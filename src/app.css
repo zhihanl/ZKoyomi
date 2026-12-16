@@ -196,3 +196,71 @@ body {
 	cursor: not-allowed;
 	opacity: 0.55;
 }
+
+/* Accessible-only text shared by every component that labels controls for screen readers. */
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	clip-path: inset(50%);
+}
+
+/* Inline validation and request errors; components add their own spacing. */
+.inline-error {
+	color: var(--danger);
+	font-size: 12px;
+}
+
+/* Entry editor field layout shared by the panel and its section components.
+   The panel sets --field-icon-width, --field-gap, and --field-padding. */
+.entry-panel :where(button, input, select) {
+	color: inherit;
+	font: inherit;
+}
+
+.field-group {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	border-bottom: 1px solid var(--border);
+	padding: 2px 0 6px;
+}
+
+.field-row {
+	display: flex;
+	min-height: 30px;
+	align-items: center;
+	gap: var(--field-gap);
+	color: var(--text-muted);
+	font-size: 12px;
+}
+
+.field-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--field-icon-width);
+	flex: 0 0 var(--field-icon-width);
+	color: var(--text-muted);
+	font-size: 15px;
+	text-align: center;
+}
+
+.field-row input:not([type='checkbox']),
+.field-row select {
+	min-width: 0;
+	border: 0;
+	border-radius: 4px;
+	padding: var(--field-padding);
+	background: transparent;
+	color: var(--text);
+}
+
+.field-row input:not([type='checkbox']):focus,
+.field-row select:focus {
+	background: var(--surface);
+	outline: 2px solid var(--accent);
+}
