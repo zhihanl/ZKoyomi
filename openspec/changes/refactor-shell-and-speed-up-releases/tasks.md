@@ -10,8 +10,9 @@
 
 - [x] 2.1 Extract `grid-gestures.svelte.ts` (pointer, long press, zoom, pinch, swipe, edge auto-scroll) and `editor-state.svelte.ts`; verify the unmodified browser suite passes.
 - [x] 2.2 Extract `preference-state.svelte.ts`, `reminder-settings.svelte.ts`, and `item-loading.svelte.ts`; verify the unmodified browser suite passes.
-- [ ] 2.3 Extract `TimeGrid.svelte`, `AllDayRow.svelte`, and `DayHeadings.svelte` with their styles; verify a DOM snapshot of the calendar page is identical before and after and the browser suite passes.
-- [ ] 2.4 Confirm no file under `src/` exceeds 800 lines and `AppShell.svelte` is under 1,000; verify with a lint-style check in `just lint`.
+- [x] 2.3a Extract `TimeGrid.svelte` with its styles; verified: normalised DOM snapshot of the calendar page identical before and after (only a clock-jitter fraction and a component-boundary comment differ) and the browser suite passes unmodified.
+- [ ] 2.3b Extract `AllDayRow.svelte` and `DayHeadings.svelte` with their shared chip/overflow styles; verify the same way.
+- [ ] 2.4 Confirm no file under `src/` exceeds 800 lines and `AppShell.svelte` is under 1,000; verify with a lint-style check in `just lint`. Progress: AppShell 4,728 → 2,239; `grid-gestures.svelte.ts` split to 664 + `gesture-values.ts` 393; `editor-state.svelte.ts` (1,075) still needs its save/patch-building and draft-geometry parts split out; remaining shell candidates are keyboard shortcuts, quick-add/add-sheet, item label formatting, and item write actions.
 
 ## 3. Provider split
 
