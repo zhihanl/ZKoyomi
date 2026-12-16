@@ -7,6 +7,14 @@
 	import { Temporal } from 'temporal-polyfill';
 	import CalendarSidebar from './CalendarSidebar.svelte';
 	import { presentCalendars } from '#lib/calendar/presentation.js';
+	import {
+		formatDayLabel,
+		formatDayNumber,
+		formatRangeTitle,
+		multiDayBarLabel,
+		timedItemLabel,
+		zonedStartOfDay
+	} from '#lib/calendar/grid/labels.js';
 	import { createCalendarState } from '#lib/calendar/calendar-state.svelte.js';
 	import CalendarToolbar from './CalendarToolbar.svelte';
 	import TimeGrid from './TimeGrid.svelte';
@@ -245,7 +253,7 @@
 		get dayCount() {
 			return dayDates.length;
 		},
-		zonedStartOfDay,
+		zonedStartOfDay: (date) => zonedStartOfDay(date, displayZone),
 		closeNarrowSidebar: () => {
 			if (narrowScreen) sidebarOpen = false;
 		},
@@ -426,7 +434,7 @@
 	setTaskContext(taskContext);
 
 	const visibleRange = $derived.by(() => {
-		const focus = zonedStartOfDay(focusDate);
+		const focus = zonedStartOfDay(focusDate, displayZone);
 		return calendarViewRange(focus, viewMode, firstDayOfWeek);
 	});
 
@@ -438,7 +446,12 @@
 	});
 
 	const rangeTitle = $derived(
-		formatRangeTitle(visibleRange.start, visibleRange.end, viewMode)
+		formatRangeTitle(
+			visibleRange.start,
+			visibleRange.end,
+			viewMode,
+			displayZone
+		)
 	);
 	const today = $derived(now.toPlainDate().toString());
 	const currentMinute = $derived(minutesFromLocalMidnight(now));
@@ -483,62 +496,6 @@
 	);
 	const previewBar = $derived(allDayPreviewGeometry());
 	const editorPreviewBar = $derived(editor.draftAllDayGeometry());
-
-	function zonedStartOfDay(date: PlainDate): ZonedDateTime {
-		return Temporal.ZonedDateTime.from({
-			timeZone: displayZone,
-			year: date.year,
-			month: date.month,
-			day: date.day,
-			hour: 0
-		});
-	}
-
-	function formatRangeTitle(
-		start: ZonedDateTime,
-		end: ZonedDateTime,
-		mode: CalendarViewMode
-	): string {
-		const lastDate = end.subtract({ days: 1 }).toPlainDate();
-		if (mode === 'day') {
-			return new Intl.DateTimeFormat(undefined, {
-				timeZone: displayZone,
-				weekday: 'long',
-				month: 'long',
-				day: 'numeric',
-				year: 'numeric'
-			}).format(start.epochMilliseconds);
-		}
-		const formatter = new Intl.DateTimeFormat(undefined, {
-			timeZone: displayZone,
-			month: 'long',
-			day: 'numeric',
-			year: 'numeric'
-		});
-		return `${formatter.format(start.epochMilliseconds)} – ${formatter.format(zonedStartOfDay(lastDate).epochMilliseconds)}`;
-	}
-
-	function formatDayLabel(date: PlainDate): string {
-		const value = date.toZonedDateTime({
-			timeZone: displayZone,
-			plainTime: '12:00'
-		});
-		return new Intl.DateTimeFormat(undefined, {
-			weekday: 'short',
-			timeZone: displayZone
-		}).format(value.epochMilliseconds);
-	}
-
-	function formatDayNumber(date: PlainDate): string {
-		const value = date.toZonedDateTime({
-			timeZone: displayZone,
-			plainTime: '12:00'
-		});
-		return new Intl.DateTimeFormat(undefined, {
-			day: 'numeric',
-			timeZone: displayZone
-		}).format(value.epochMilliseconds);
-	}
 
 	function loadVisibleItems(replace = false): Promise<void> {
 		return itemStore.load(
@@ -687,57 +644,6 @@
 	/** True for all-day items and timed items long enough to live in the all-day row. */
 	function inAllDayRow(item: Pick<CalendarItem, 'allDay' | 'start' | 'end'>) {
 		return allDaySpan(item, displayZone) !== null;
-	}
-
-	function multiDayBarLabel(item: CalendarItem): {
-		start: string | null;
-		end: string | null;
-		range: string | null;
-	} {
-		if (
-			item.allDay ||
-			!(item.start instanceof Temporal.ZonedDateTime) ||
-			!(item.end instanceof Temporal.ZonedDateTime)
-		) {
-			return { start: null, end: null, range: null };
-		}
-		return {
-			start: formatClockTime(item.start, displayZone, preferences.timeFormat),
-			end: formatClockTime(item.end, displayZone, preferences.timeFormat),
-			range: formatTimedRange(
-				item.start,
-				item.end,
-				displayZone,
-				preferences.timeFormat
-			)
-		};
-	}
-
-	function timedItemLabel(item: CalendarItem): {
-		title: string;
-		start: string;
-		range: string;
-		label: string;
-	} {
-		if (
-			!(item.start instanceof Temporal.ZonedDateTime) ||
-			!(item.end instanceof Temporal.ZonedDateTime)
-		) {
-			throw new TypeError(`Timed item "${item.id}" has date-only values`);
-		}
-		const title = item.title || '(No title)';
-		const range = formatTimedRange(
-			item.start,
-			item.end,
-			displayZone,
-			preferences.timeFormat
-		);
-		return {
-			title,
-			start: formatClockTime(item.start, displayZone, preferences.timeFormat),
-			range,
-			label: `${title}, ${range}${isRecurring(item) ? ', Repeats' : ''}`
-		};
 	}
 
 	function hiddenAllDayItemsForDay(dayIndex: number): CalendarItem[] {
@@ -1018,9 +924,12 @@
 	function isTimedItemOnDate(item: CalendarItem, date: PlainDate): boolean {
 		const start = toDisplayZone(item.start as ZonedDateTime, displayZone);
 		const end = toDisplayZone(item.end as ZonedDateTime, displayZone);
-		const dateStart = zonedStartOfDay(date).toInstant().epochNanoseconds;
-		const dateEnd = zonedStartOfDay(date.add({ days: 1 })).toInstant()
+		const dateStart = zonedStartOfDay(date, displayZone).toInstant()
 			.epochNanoseconds;
+		const dateEnd = zonedStartOfDay(
+			date.add({ days: 1 }),
+			displayZone
+		).toInstant().epochNanoseconds;
 		return (
 			start.toInstant().epochNanoseconds < dateEnd &&
 			end.toInstant().epochNanoseconds > dateStart
@@ -1588,7 +1497,12 @@
 			{#if itemState.loading && itemState.items.length === 0}
 				<div class="loading" role="status">Loading calendars…</div>
 			{/if}
-			<DayHeadings {dayDates} {today} {formatDayLabel} {formatDayNumber}>
+			<DayHeadings
+				{dayDates}
+				{today}
+				formatDayLabel={(date) => formatDayLabel(date, displayZone)}
+				formatDayNumber={(date) => formatDayNumber(date, displayZone)}
+			>
 				{#snippet axisHeader()}
 					<TimeAxisHeader
 						timeZones={secondaryAxisZones}
@@ -1611,7 +1525,8 @@
 				{editor}
 				{gestures}
 				{calendarColor}
-				{multiDayBarLabel}
+				multiDayBarLabel={(item) =>
+					multiDayBarLabel(item, displayZone, preferences.timeFormat)}
 				{hiddenAllDayItemsForDay}
 				{pointerPreviewItem}
 				{pointerPreviewTimes}
@@ -1633,7 +1548,8 @@
 				{editor}
 				{gestures}
 				{timedBlocksForDay}
-				{timedItemLabel}
+				timedItemLabel={(item) =>
+					timedItemLabel(item, displayZone, preferences.timeFormat)}
 				{timedPreviewForDay}
 				{pointerPreviewItem}
 				{pointerPreviewTimes}
