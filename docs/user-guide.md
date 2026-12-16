@@ -347,7 +347,10 @@ alarms the editor does not manage are preserved, while unsupported controls
 are omitted or identified as provider limitations.
 
 Use the sun icon at the right of the **Starts** row to switch an entry between
-timed and all-day; it highlights when all-day is on. Changing **Starts** moves
+timed and all-day; it highlights when all-day is on. For an all-day entry,
+**Ends** is the last day it covers, so the same date in Starts and Ends is a
+one-day entry. Switching a timed entry to all-day keeps the dates it touched;
+an end exactly at midnight does not count that day. Changing **Starts** moves
 **Ends** by the same amount so the entry keeps its length; change **Ends** to
 set a new length. A recurring entry shows its pattern in the Repeat row itself.
 

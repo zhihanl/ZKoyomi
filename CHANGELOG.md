@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+<!-- openspec-archive: 2026-12-16-fix-all-day-end-dates -->
+
+### fix-all-day-end-dates
+
+- The editor's **Ends** field for all-day entries shows and accepts the last day the entry covers, so 14th → 14th is a one-day entry and 14th → 15th covers two days, matching how timed entries and multi-day timed bars read; the "(exclusive)" label is dropped.
+- New all-day drafts (double-click on the all-day row, the All day toggle, pointer drags, the default after clearing a task's start) open with Ends equal to Starts for a single day, and the duration kept across Starts edits counts covered days inclusively.
+- Switching a timed entry to all-day sets Ends to the last date the timed entry touched, where an end exactly at midnight does not count as touching that day — the same rule the all-day row already uses for multi-day timed bars.
+- An all-day Ends earlier than Starts is reported in the editor as "End date must be on or after start date." instead of being treated as an empty duration.
+
+[Archived proposal](openspec/changes/archive/2026-12-16-fix-all-day-end-dates/proposal.md)
+
 ## [0.11.0] - 2026-12-16
 
 <!-- openspec-archive: 2026-12-16-refactor-shell-and-speed-up-releases -->

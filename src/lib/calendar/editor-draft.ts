@@ -114,9 +114,9 @@ export function scheduleError(
 				Temporal.PlainDate.compare(
 					Temporal.PlainDate.from(start),
 					Temporal.PlainDate.from(end)
-				) >= 0
+				) > 0
 			)
-				return 'End date must be after start date.';
+				return 'End date must be on or after start date.';
 		} else if (
 			Temporal.PlainDateTime.compare(
 				Temporal.PlainDateTime.from(start),

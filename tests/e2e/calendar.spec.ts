@@ -1039,6 +1039,102 @@ test('exposes Google event availability and visibility controls and saves them',
 	).toBe(originalStart.epochNanoseconds);
 });
 
+test('all-day Ends is the last covered day in the editor', async ({ page }) => {
+	const payloads: Record<string, unknown>[] = [];
+	let createdItem: Record<string, unknown> = {};
+	await page.route('**/api/calendars', (route) =>
+		route.fulfill({
+			json: {
+				sources: [{ id: 'google-source', provider: 'google', name: 'Google' }],
+				calendars: [
+					{
+						id: 'google-calendar',
+						sourceId: 'google-source',
+						name: 'Google events',
+						color: '#345678',
+						readOnly: false,
+						supports: { events: true, tasks: false },
+						capabilities: {},
+						visible: true
+					}
+				]
+			}
+		})
+	);
+	await page.route('**/api/items**', async (route) => {
+		const method = route.request().method();
+		if (method === 'POST' || method === 'PATCH') {
+			const payload = route.request().postDataJSON();
+			payloads.push(payload);
+			createdItem = {
+				...createdItem,
+				...payload,
+				id: 'all-day-entry',
+				readOnly: false,
+				etag: `"v${payloads.length}"`,
+				recurrence: null,
+				task: null
+			};
+			await route.fulfill({
+				status: method === 'POST' ? 201 : 200,
+				json: createdItem
+			});
+			return;
+		}
+		await route.fulfill({ json: [] });
+	});
+
+	await page.goto('/');
+	await expect(
+		page.getByRole('button', { name: 'Google events visibility' })
+	).toBeVisible();
+	const cell = page.locator('.all-day-cell[data-day-index="1"]');
+	await expect(cell).toBeVisible();
+	const date = Temporal.PlainDate.from(
+		(await cell.getAttribute('aria-label'))!.replace(
+			'Create all-day entry on ',
+			''
+		)
+	);
+	const cellWidth = (await cell.boundingBox())!.width;
+	await cell.dblclick({ position: { x: 1, y: 1 } });
+	await expect(page.getByLabel('Starts')).toHaveValue(date.toString());
+	await expect(page.getByLabel('Ends')).toHaveValue(date.toString());
+
+	await page.getByLabel('Ends').fill(date.subtract({ days: 1 }).toString());
+	await expect(page.getByRole('alert')).toHaveText(
+		'End date must be on or after start date.'
+	);
+	await page.getByLabel('Ends').fill(date.toString());
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await page.getByLabel('Title').fill('One day');
+	await page.getByRole('button', { name: 'Save' }).click();
+	expect(payloads[0]).toMatchObject({
+		allDay: true,
+		start: date.toString(),
+		end: date.add({ days: 1 }).toString()
+	});
+	const bar = page.locator('.all-day-bar', { hasText: 'One day' });
+	await expect(bar).toBeVisible();
+	expect((await bar.boundingBox())!.width).toBeLessThan(cellWidth * 1.5);
+
+	await bar.click();
+	await expect(page.getByLabel('Ends')).toHaveValue(date.toString());
+	await page.getByLabel('Ends').fill(date.add({ days: 1 }).toString());
+	await page.getByRole('button', { name: 'Save' }).click();
+	expect(payloads[1]).toMatchObject({
+		start: date.toString(),
+		end: date.add({ days: 2 }).toString()
+	});
+	await expect
+		.poll(async () => (await bar.boundingBox())!.width)
+		.toBeGreaterThan(cellWidth * 1.5);
+	await bar.click();
+	await expect(page.getByLabel('Ends')).toHaveValue(
+		date.add({ days: 1 }).toString()
+	);
+});
+
 test('wraps a long location and links it to Google Maps @radicale', async ({
 	page
 }) => {
@@ -1540,12 +1636,9 @@ test('click and keyboard shortcuts open default-length drafts @radicale', async 
 		'true'
 	);
 	const allDayStart = await page.getByLabel('Starts').inputValue();
-	const allDayEnd = await page.getByLabel('Ends (exclusive)').inputValue();
+	const allDayEnd = await page.getByLabel('Ends').inputValue();
 	expect(allDayStart).toBe(allDayDate);
-	expect(
-		new Date(`${allDayEnd}T00:00:00Z`).getTime() -
-			new Date(`${allDayStart}T00:00:00Z`).getTime()
-	).toBe(24 * 60 * 60_000);
+	expect(allDayEnd).toBe(allDayDate);
 	await page.keyboard.press('Escape');
 
 	const scroll = await page.locator('.time-scroll').boundingBox();

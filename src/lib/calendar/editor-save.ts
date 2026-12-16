@@ -8,6 +8,7 @@ import type {
 	EventVisibility,
 	ItemPatch,
 	Participant,
+	PlainDate,
 	RecurrenceRule,
 	Reminder
 } from './types.js';
@@ -43,7 +44,22 @@ export type EventDetails = {
 	visibility?: EventVisibility;
 };
 
-/** The gap between two editor field values, or null when empty or inverted. */
+/**
+ * The editor's all-day Ends field holds the last covered day; items and the
+ * wire format use the exclusive day after it.
+ */
+export function allDayEndFromField(end: string): string {
+	return Temporal.PlainDate.from(end).add({ days: 1 }).toString();
+}
+
+export function allDayFieldFromEnd(end: PlainDate | string): string {
+	return Temporal.PlainDate.from(end).subtract({ days: 1 }).toString();
+}
+
+/**
+ * The length of an editor schedule, or null when empty or inverted. All-day
+ * lengths count covered days, so a start and end on the same date is one day.
+ */
 export function scheduleDuration(
 	start: string,
 	end: string,
@@ -51,9 +67,9 @@ export function scheduleDuration(
 ): { minutes?: number; days?: number } | null {
 	try {
 		if (allDay) {
-			const days = Temporal.PlainDate.from(start).until(
-				Temporal.PlainDate.from(end)
-			).days;
+			const days =
+				Temporal.PlainDate.from(start).until(Temporal.PlainDate.from(end))
+					.days + 1;
 			return days > 0 ? { days } : null;
 		}
 		const minutes = Temporal.PlainDateTime.from(start)
@@ -79,7 +95,7 @@ export function endForStart(
 	try {
 		if (allDay)
 			return Temporal.PlainDate.from(start)
-				.add({ days: duration?.days ?? 1 })
+				.add({ days: (duration?.days ?? 1) - 1 })
 				.toString();
 		return Temporal.PlainDateTime.from(start)
 			.add({ minutes: duration?.minutes ?? Math.max(30, snapMinutes) })
@@ -128,12 +144,15 @@ export function resolveDestination(
 /** The wire-format start and end for the snapshot's schedule. */
 export function scheduleStrings(snapshot: EditorSnapshot): EntrySchedule {
 	if (snapshot.undated) return { start: null, end: null };
+	if (snapshot.allDay)
+		return {
+			start: Temporal.PlainDate.from(snapshot.start).toString(),
+			end: allDayEndFromField(snapshot.end)
+		};
 	const convert = (value: string) =>
-		snapshot.allDay
-			? Temporal.PlainDate.from(value).toString()
-			: Temporal.PlainDateTime.from(value)
-					.toZonedDateTime(snapshot.timeZone)
-					.toString();
+		Temporal.PlainDateTime.from(value)
+			.toZonedDateTime(snapshot.timeZone)
+			.toString();
 	return { start: convert(snapshot.start), end: convert(snapshot.end) };
 }
 

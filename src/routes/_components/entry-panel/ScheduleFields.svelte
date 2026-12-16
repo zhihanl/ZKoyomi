@@ -104,11 +104,9 @@
 	</div>
 	<label class="field-row">
 		<span class="field-icon" aria-hidden="true">↦</span>
-		<span class="visually-hidden">
-			Ends {editorAllDay ? '(exclusive)' : ''}
-		</span>
+		<span class="visually-hidden">Ends</span>
 		<input
-			aria-label={`Ends${editorAllDay ? ' (exclusive)' : ''}`}
+			aria-label="Ends"
 			type={editorAllDay ? 'date' : 'datetime-local'}
 			value={editorEnd}
 			oninput={(event) => onEndChange(event.currentTarget.value)}

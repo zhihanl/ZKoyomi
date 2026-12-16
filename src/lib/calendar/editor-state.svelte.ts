@@ -31,6 +31,8 @@ import {
 	scheduleKey
 } from './editor-draft.js';
 import {
+	allDayEndFromField,
+	allDayFieldFromEnd,
 	createPayload,
 	endForStart,
 	eventDetails,
@@ -176,7 +178,7 @@ export function createEditorState(host: EditorHost) {
 						.toString()
 						.slice(0, 16);
 			draft.end = item.allDay
-				? (item.end as PlainDate).toString()
+				? allDayFieldFromEnd(item.end as PlainDate)
 				: toDisplayZone(item.end as ZonedDateTime, draft.timeZone)
 						.toPlainDateTime()
 						.toString()
@@ -215,7 +217,7 @@ export function createEditorState(host: EditorHost) {
 	function setDefaultEditorTimes(date: PlainDate): void {
 		if (draft.allDay) {
 			draft.start = date.toString();
-			draft.end = date.add({ days: 1 }).toString();
+			draft.end = date.toString();
 			return;
 		}
 		const start = date.toZonedDateTime({
@@ -266,7 +268,7 @@ export function createEditorState(host: EditorHost) {
 		startDraft(anchor, allDay);
 		if (allDay) {
 			draft.start = date.toString();
-			draft.end = date.add({ days: 1 }).toString();
+			draft.end = date.toString();
 		} else {
 			const startMinute =
 				minute ??
@@ -340,6 +342,7 @@ export function createEditorState(host: EditorHost) {
 		}
 		editorDateError = scheduleError(draft.start, draft.end, draft.allDay);
 		if (editorDateError) return;
+		// The preview uses the item's exclusive all-day end, like the grid.
 		editorPreview = {
 			title: draft.title,
 			location: draft.location || null,
@@ -347,7 +350,7 @@ export function createEditorState(host: EditorHost) {
 			calendarId: draft.calendarId,
 			allDay: draft.allDay,
 			start: draft.start,
-			end: draft.end
+			end: draft.allDay ? allDayEndFromField(draft.end) : draft.end
 		};
 	}
 
@@ -496,13 +499,15 @@ export function createEditorState(host: EditorHost) {
 			return;
 		}
 		if (allDay) {
-			const start = Temporal.PlainDateTime.from(draft.start).toPlainDate();
-			const end = Temporal.PlainDateTime.from(draft.end).toPlainDate();
-			draft.start = start.toString();
+			const start = Temporal.PlainDateTime.from(draft.start);
+			const end = Temporal.PlainDateTime.from(draft.end);
+			// An end exactly at midnight does not cover that date.
+			const lastDate = end.subtract({ nanoseconds: 1 }).toPlainDate();
+			draft.start = start.toPlainDate().toString();
 			draft.end =
-				Temporal.PlainDate.compare(end, start) <= 0
-					? start.add({ days: 1 }).toString()
-					: end.toString();
+				Temporal.PlainDate.compare(lastDate, start.toPlainDate()) < 0
+					? draft.start
+					: lastDate.toString();
 		} else {
 			const startDate = Temporal.PlainDate.from(draft.start);
 			const start = startDate.toZonedDateTime({
@@ -716,7 +721,7 @@ export function createEditorState(host: EditorHost) {
 					.toString()
 					.slice(0, 16);
 		draft.end = values.allDay
-			? values.end
+			? allDayFieldFromEnd(values.end)
 			: Temporal.ZonedDateTime.from(values.end)
 					.withTimeZone(host.displayZone)
 					.toPlainDateTime()
