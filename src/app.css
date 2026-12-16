@@ -264,3 +264,35 @@ body {
 	background: var(--surface);
 	outline: 2px solid var(--accent);
 }
+
+/* Quick-add field colours: typed clauses, legend rows, and chips share one map.
+   An inline --mark-color (a calendar's own colour) still wins. */
+.quick-entry [data-field='date'] {
+	--mark-color: var(--qe-date);
+}
+.quick-entry [data-field='time'] {
+	--mark-color: var(--qe-time);
+}
+.quick-entry [data-field='duration'] {
+	--mark-color: var(--qe-duration);
+}
+.quick-entry [data-field='calendar'] {
+	--mark-color: var(--qe-calendar);
+}
+.quick-entry [data-field='kind'] {
+	--mark-color: var(--qe-kind);
+}
+.quick-entry [data-field='repeat'] {
+	--mark-color: var(--qe-repeat);
+}
+.quick-entry [data-field='reminder'] {
+	--mark-color: var(--qe-reminder);
+}
+
+.quick-entry .dot {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	background: var(--mark-color, currentColor);
+}
