@@ -315,3 +315,77 @@ body {
 	background: var(--danger);
 	color: var(--surface);
 }
+
+/* Sources settings controls, shared by connection cards and their dialogs. */
+.source-controls :where(p, small) {
+	font-size: 12px;
+	color: var(--text-muted);
+}
+
+.source-controls :where(p)[role='alert'] {
+	color: var(--danger);
+}
+
+.source-controls :where(button, input, select) {
+	color: inherit;
+	font: inherit;
+	background: transparent;
+	border: 0;
+	border-radius: 4px;
+	min-height: 30px;
+	padding: 6px;
+	font-size: 12px;
+}
+
+.source-controls :where(button) {
+	cursor: pointer;
+	margin: 3px 3px 3px 0;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-small);
+	background: var(--surface);
+	padding: 6px 12px;
+}
+
+.source-controls :where(input, select):focus {
+	background: var(--surface);
+	outline: 2px solid var(--accent);
+}
+
+.source-controls :where(button):disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.source-controls :where(input, select) {
+	width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+	color: var(--text);
+}
+
+dialog.source-controls {
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	width: min(360px, calc(100vw - 32px));
+	box-sizing: border-box;
+	height: fit-content;
+	max-height: calc(100dvh - 32px);
+	overflow: auto;
+	overscroll-behavior: none;
+	padding: 20px;
+	border: 1px solid var(--border);
+	border-radius: 14px;
+	background: var(--surface);
+	color: var(--text);
+	font-size: 14px;
+}
+
+dialog.source-controls::backdrop {
+	background: rgb(0 0 0 / 35%);
+}
+
+dialog.source-controls h2 {
+	margin: 0;
+	font-size: 1rem;
+}
