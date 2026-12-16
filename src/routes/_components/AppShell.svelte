@@ -8,6 +8,14 @@
 	import CalendarSidebar from './CalendarSidebar.svelte';
 	import { presentCalendars } from '#lib/calendar/presentation.js';
 	import {
+		allDayPreviewGeometry as previewAllDayGeometry,
+		nextFreeSlot as freeSlotOn,
+		pointerPreviewTimes as previewTimes,
+		timedPreviewForDay as timedPreviewFor
+	} from '#lib/calendar/grid/previews.js';
+	import { quickAddPlaceholder } from '#lib/calendar/quick-add.js';
+	import { createItemActions } from '#lib/calendar/item-actions.svelte.js';
+	import {
 		formatDayLabel,
 		formatDayNumber,
 		formatRangeTitle,
@@ -26,7 +34,7 @@
 	import MobileDock from './MobileDock.svelte';
 	import AddSheet from './AddSheet.svelte';
 	import TimeAxisHeader from './TimeAxisHeader.svelte';
-	import { detachesOccurrence, isRecurring } from '#lib/calendar/recurrence.js';
+	import { isRecurring } from '#lib/calendar/recurrence.js';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import { createReminderSettings } from '#lib/calendar/reminder-settings.svelte.js';
 	import { createPreferenceState } from '#lib/calendar/preference-state.svelte.js';
@@ -36,15 +44,11 @@
 		resolveDefaultTaskCalendar,
 		resolveTheme
 	} from '#lib/calendar/preferences.js';
-	import { actionForEvent, resolveBindings } from '#lib/calendar/shortcuts.js';
+	import { resolveBindings } from '#lib/calendar/shortcuts.js';
+	import { handleShellKeydown } from '#lib/calendar/shell-shortcuts.js';
 	import {
-		ApiResponseError,
-		RecurrenceChangeError,
-		applyItemPatch,
 		createItemStore,
 		getPrefetchRange,
-		requestItemDelete,
-		requestItemPatch,
 		type ItemCreate
 	} from '#lib/calendar/client-store.js';
 	import { createClock } from '#lib/calendar/tasks/clock.js';
@@ -65,19 +69,13 @@
 		minutesFromLocalMidnight,
 		calendarViewRange,
 		daysInCalendarView,
-		formatClockTime,
-		formatTimedRange,
 		navigationStepDays,
-		snapToStep,
 		toDisplayZone
 	} from '#lib/calendar/time.js';
 	import type {
 		CalendarItem,
-		CalendarDateTime,
 		CalendarViewMode,
-		ItemPatch,
-		PlainDate,
-		ZonedDateTime
+		PlainDate
 	} from '#lib/calendar/types.js';
 
 	let { children }: { children?: Snippet } = $props();
@@ -167,7 +165,7 @@
 			taskStore.pruneCalendars(affected);
 		},
 		afterPrune(affected) {
-			historyVersion += 1;
+			itemActions.bumpHistory();
 			if (
 				(editor.selectedItem && affected.has(editor.selectedItem.calendarId)) ||
 				(editor.editorOpen && affected.has(editor.draft.calendarId))
@@ -258,8 +256,8 @@
 			if (narrowScreen) sidebarOpen = false;
 		},
 		consumeSuppressedClick: () => gestures.consumeSuppressedClick(),
-		updateItem,
-		refreshRecurringViews: () => refreshRecurringViews(),
+		updateItem: (original, patch) => itemActions.updateItem(original, patch),
+		refreshRecurringViews: () => itemActions.refreshRecurringViews(),
 		createItem: (draft) => itemStore.create(draft),
 		upsertTask: (item) => taskStore.upsertLocal(item)
 	});
@@ -294,6 +292,24 @@
 		}
 	});
 
+	const itemActions = createItemActions({
+		itemStore,
+		taskStore,
+		get calendarState() {
+			return calendarState;
+		},
+		get editor() {
+			return editor;
+		},
+		reloadVisibleItems: () => loadVisibleItems(true),
+		notify: (message) => (itemState.notice = message)
+	});
+	const historyVersion = $derived(itemActions.historyVersion);
+	const recurrenceRefreshError = $derived(itemActions.recurrenceRefreshError);
+	const refreshRecurringViews = itemActions.refreshRecurringViews;
+	const updateItem = itemActions.updateItem;
+	const deleteSelectedItem = itemActions.deleteSelectedItem;
+	const toggleTaskCompletion = itemActions.toggleTaskCompletion;
 	const gestures = createGridGestures({
 		get scrollElement() {
 			return scrollElement!;
@@ -612,22 +628,6 @@
 		});
 	}
 
-	let historyVersion = $state(0);
-	let recurrenceRefreshError = $state<string | null>(null);
-	async function refreshRecurringViews(
-		failureMessage = 'Saved on the provider, but refreshing occurrences failed'
-	): Promise<void> {
-		const results = await Promise.allSettled([
-			loadVisibleItems(true),
-			taskStore.load()
-		]);
-		const failed = results.filter((result) => result.status === 'rejected');
-		if (results[1].status === 'fulfilled') historyVersion += 1;
-		recurrenceRefreshError = failed.length
-			? `${failureMessage}: ${failed.map((result) => (result.status === 'rejected' && result.reason instanceof Error ? result.reason.message : 'Refresh failed')).join('; ')}`
-			: null;
-	}
-
 	function timedBlocksForDay(dayIndex: number) {
 		return timedLayout
 			.filter((item) => item.dayIndex === dayIndex)
@@ -657,84 +657,24 @@
 			.map((item) => itemById(item.itemId));
 	}
 
-	function timedPreviewForDay(date: PlainDate) {
-		if (
-			!gestures.pointerPreview ||
-			gestures.pointerPreview.allDay ||
-			pointerPreviewSpan()
-		)
-			return null;
-		const start = Temporal.ZonedDateTime.from(
-			gestures.pointerPreview.start
-		).withTimeZone(displayZone);
-		if (start.toPlainDate().toString() !== date.toString()) return null;
-		const end = Temporal.ZonedDateTime.from(
-			gestures.pointerPreview.end
-		).withTimeZone(displayZone);
-		const top = minutesFromLocalMidnight(start);
-		const endMinute =
-			Temporal.PlainDate.compare(end.toPlainDate(), date) > 0
-				? 1440
-				: minutesFromLocalMidnight(end);
-		return { top, height: Math.max(snapMinutes, endMinute - top) };
-	}
-
+	const timedPreviewForDay = (date: PlainDate) =>
+		timedPreviewFor(gestures.pointerPreview, date, displayZone, snapMinutes);
 	/** The existing item behind a pointer preview, if the drag moves one. */
 	function pointerPreviewItem(): CalendarItem | null {
-		if (!gestures.pointerPreview?.itemId) return null;
-		return (
-			itemState.items.find(
-				(item) => item.id === gestures.pointerPreview?.itemId
-			) ?? null
-		);
+		const itemId = gestures.pointerPreview?.itemId;
+		return itemId
+			? (itemState.items.find((item) => item.id === itemId) ?? null)
+			: null;
 	}
-
-	/** Clock-time text for a timed pointer preview, formatted like a real block. */
-	function pointerPreviewTimes(): {
-		start: string;
-		end: string;
-		range: string;
-	} | null {
-		if (!gestures.pointerPreview || gestures.pointerPreview.allDay) return null;
-		const start = Temporal.ZonedDateTime.from(gestures.pointerPreview.start);
-		const end = Temporal.ZonedDateTime.from(gestures.pointerPreview.end);
-		return {
-			start: formatClockTime(start, displayZone, preferences.timeFormat),
-			end: formatClockTime(end, displayZone, preferences.timeFormat),
-			range: formatTimedRange(start, end, displayZone, preferences.timeFormat)
-		};
-	}
-
-	/** Dates a pointer preview occupies in the all-day row, if any. */
-	function pointerPreviewSpan(): { start: PlainDate; end: PlainDate } | null {
-		if (!gestures.pointerPreview) return null;
-		if (gestures.pointerPreview.allDay) {
-			return {
-				start: Temporal.PlainDate.from(gestures.pointerPreview.start),
-				end: Temporal.PlainDate.from(gestures.pointerPreview.end)
-			};
-		}
-		return allDaySpan(
-			{
-				allDay: false,
-				start: Temporal.ZonedDateTime.from(gestures.pointerPreview.start),
-				end: Temporal.ZonedDateTime.from(gestures.pointerPreview.end)
-			},
-			displayZone
-		);
-	}
-
+	const pointerPreviewTimes = () =>
+		previewTimes(gestures.pointerPreview, displayZone, preferences.timeFormat);
 	function allDayPreviewGeometry() {
-		const span = pointerPreviewSpan();
-		if (!span) return null;
-		const visibleStart = visibleRange.start.toPlainDate();
-		const startDayIndex = Math.max(0, span.start.since(visibleStart).days);
-		const endDayIndex = Math.min(
-			dayDates.length,
-			span.end.since(visibleStart).days
+		return previewAllDayGeometry(
+			gestures.pointerPreview,
+			displayZone,
+			visibleRange.start.toPlainDate(),
+			dayDates.length
 		);
-		if (startDayIndex >= endDayIndex) return null;
-		return { startDayIndex, endDayIndex };
 	}
 
 	function calendarColor(calendarId: string): string {
@@ -764,117 +704,45 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent): void {
-		if (event.defaultPrevented) return;
-		if (editor.scopeDialog) return;
-		if (settingsOpen) return;
-		if (searchOpen) return;
-		if (addSheetOpen) return;
-		if (event.key === 'Escape' && gestures.active) {
-			event.preventDefault();
-			gestures.cancelActiveGesture();
-			return;
-		}
-		if (event.key === 'Escape' && editor.editorOpen) {
-			editor.closeEditor();
-			return;
-		}
-		if (event.key === 'Escape' && narrowScreen && sidebarOpen) {
-			event.preventDefault();
-			sidebarOpen = false;
-			void tick().then(() =>
-				document
-					.querySelector<HTMLButtonElement>(
-						'[aria-controls="calendar-sidebar"]'
-					)
-					?.focus()
-			);
-			return;
-		}
-		const target = event.target;
-		if (
-			target instanceof HTMLElement &&
-			(target.isContentEditable ||
-				target.closest('input, textarea, select, [contenteditable="true"]'))
-		) {
-			return;
-		}
-		if (
-			event.key === 'Delete' &&
-			editor.editorOpen &&
-			editor.selectedItem &&
-			!editor.selectedItem.readOnly
-		) {
-			event.preventDefault();
-			void deleteSelectedItem();
-			return;
-		}
-		const action = actionForEvent(
-			event,
-			shortcutBindings,
-			showGrid ? 'calendar' : 'tasks'
-		);
-		if (!action) return;
-		if (!showGrid) {
-			if (action === 'create-entry' || action === 'quick-add') {
-				event.preventDefault();
-				focusQuickAdd();
-			} else if (action === 'toggle-sidebar') {
-				event.preventDefault();
-				sidebarOpen = !sidebarOpen;
-			}
-			return;
-		}
-		switch (action) {
-			case 'toggle-time-zones':
-				if (event.repeat || editor.editorOpen || gestures.active) return;
-				event.preventDefault();
-				toggleTimeAxis();
-				return;
-			case 'search':
-				event.preventDefault();
-				openSearch();
-				return;
-			case 'today':
-				event.preventDefault();
-				goToday();
-				return;
-			case 'previous':
-				event.preventDefault();
-				navigate(-1);
-				return;
-			case 'next':
-				event.preventDefault();
-				navigate(1);
-				return;
-			case 'view-day':
-			case 'view-three-day':
-			case 'view-week':
-				event.preventDefault();
-				if (!narrowScreen)
-					wideViewMode =
-						action === 'view-day'
-							? 'day'
-							: action === 'view-three-day'
-								? 'three-day'
-								: 'week';
-				return;
-			case 'create-entry': {
-				event.preventDefault();
-				const date =
-					dayDates.find((candidate) => candidate.toString() === today) ??
-					dayDates[0];
-				editor.openDraft(date, nextFreeSlot(date));
-				return;
-			}
-			case 'quick-add':
-				event.preventDefault();
-				openAddSheet();
-				return;
-			case 'toggle-sidebar':
-				event.preventDefault();
-				sidebarOpen = !sidebarOpen;
-				return;
-		}
+		handleShellKeydown(event, {
+			bindings: shortcutBindings,
+			showGrid,
+			narrowScreen,
+			sidebarOpen,
+			modalOpen:
+				editor.scopeDialog !== null ||
+				settingsOpen ||
+				searchOpen ||
+				addSheetOpen,
+			gestureActive: gestures.active,
+			editorOpen: editor.editorOpen,
+			selectedDeletable:
+				editor.selectedItem !== null && !editor.selectedItem.readOnly,
+			dayDates,
+			today,
+			setSidebarOpen(open) {
+				sidebarOpen = open;
+				if (!open && narrowScreen)
+					void tick().then(() =>
+						document
+							.querySelector<HTMLButtonElement>(
+								'[aria-controls="calendar-sidebar"]'
+							)
+							?.focus()
+					);
+			},
+			cancelGesture: () => gestures.cancelActiveGesture(),
+			closeEditor: () => editor.closeEditor(),
+			deleteSelected: () => void deleteSelectedItem(),
+			focusQuickAdd,
+			toggleTimeAxis,
+			openSearch,
+			goToday,
+			navigate,
+			setViewMode: (mode) => (wideViewMode = mode),
+			openDraft: (date) => editor.openDraft(date, nextFreeSlot(date)),
+			openAddSheet
+		});
 	}
 
 	/** Focuses a task view's quick-add field, or opens the sheet when none is offered. */
@@ -884,173 +752,13 @@
 		else openAddSheet();
 	}
 
-	function nextFreeSlot(date: PlainDate): number {
-		const candidates = visibleItems
-			.filter(
-				(item) =>
-					!item.allDay && !inAllDayRow(item) && isTimedItemOnDate(item, date)
-			)
-			.map((item) => {
-				const start = toDisplayZone(item.start as ZonedDateTime, displayZone);
-				const end = toDisplayZone(item.end as ZonedDateTime, displayZone);
-				return {
-					start:
-						Temporal.PlainDate.compare(start.toPlainDate(), date) < 0
-							? 0
-							: minutesFromLocalMidnight(start),
-					end:
-						Temporal.PlainDate.compare(end.toPlainDate(), date) > 0
-							? 1440
-							: minutesFromLocalMidnight(end)
-				};
-			})
-			.sort((left, right) => left.start - right.start);
-		let minute = snapToStep(
-			date.toString() === today ? Math.max(currentMinute, 8 * 60) : 8 * 60,
+	const nextFreeSlot = (date: PlainDate) =>
+		freeSlotOn(visibleItems, date, {
+			displayZone,
+			today,
+			currentMinute,
 			snapMinutes
-		);
-		for (const item of candidates) {
-			if (minute + Math.max(30, snapMinutes) <= item.start) break;
-			if (
-				minute < item.end &&
-				minute + Math.max(30, snapMinutes) > item.start
-			) {
-				minute = snapToStep(item.end, snapMinutes);
-			}
-		}
-		return Math.min(1440 - Math.max(30, snapMinutes), minute);
-	}
-
-	function isTimedItemOnDate(item: CalendarItem, date: PlainDate): boolean {
-		const start = toDisplayZone(item.start as ZonedDateTime, displayZone);
-		const end = toDisplayZone(item.end as ZonedDateTime, displayZone);
-		const dateStart = zonedStartOfDay(date, displayZone).toInstant()
-			.epochNanoseconds;
-		const dateEnd = zonedStartOfDay(
-			date.add({ days: 1 }),
-			displayZone
-		).toInstant().epochNanoseconds;
-		return (
-			start.toInstant().epochNanoseconds < dateEnd &&
-			end.toInstant().epochNanoseconds > dateStart
-		);
-	}
-
-	/**
-	 * Saves a patch through whichever stores hold the item, so the grid and the
-	 * task views stay in step. Tasks outside the loaded grid range or without
-	 * dates only live in the task store.
-	 */
-	async function updateItem(
-		original: CalendarItem,
-		patch: ItemPatch
-	): Promise<CalendarItem> {
-		const startedAt = calendarState.stateVersion;
-		const isCurrent = (calendarId: string) =>
-			calendarState.isCurrent(calendarId, startedAt);
-		const tracked = original.task !== null;
-		if (tracked) taskStore.upsertLocal(applyItemPatch(original, patch));
-		try {
-			let saved: CalendarItem;
-			if (itemStore.has(original.id)) {
-				saved = await itemStore.update(original.id, patch);
-			} else {
-				saved = await requestItemPatch(
-					fetch,
-					original.id,
-					patch,
-					original.etag
-				);
-				if (!isCurrent(original.calendarId) || !isCurrent(saved.calendarId))
-					throw new Error(
-						'Connection changed while saving. Reload the calendar.'
-					);
-				itemStore.upsertLocal(saved);
-			}
-			if (!isCurrent(original.calendarId) || !isCurrent(saved.calendarId))
-				throw new Error(
-					'Connection changed while saving. Reload the calendar.'
-				);
-			if (saved.id !== original.id) {
-				itemStore.removeLocal(original.id);
-				taskStore.removeLocal(original.id);
-			}
-			if (tracked || saved.task) taskStore.upsertLocal(saved);
-			if (isRecurring(original) || isRecurring(saved))
-				await refreshRecurringViews();
-			return saved;
-		} catch (error) {
-			if (tracked && isCurrent(original.calendarId))
-				taskStore.upsertLocal(original);
-			if (
-				isRecurring(original) &&
-				detachesOccurrence(patch) &&
-				!(error instanceof RecurrenceChangeError)
-			)
-				await refreshRecurringViews(
-					'Refreshing after the failed occurrence edit failed'
-				);
-			if (!itemStore.has(original.id)) {
-				itemState.notice =
-					error instanceof Error ? error.message : 'Could not save entry';
-			}
-			if (error instanceof ApiResponseError && error.conflict) {
-				void taskStore.load().catch(() => undefined);
-			}
-			throw error;
-		}
-	}
-
-	async function deleteSelectedItem(): Promise<void> {
-		const item = editor.selectedItem;
-		if (!item) return;
-		if (editor.scopeDialog) return;
-		const scope = isRecurring(item)
-			? await editor.chooseRecurrenceScope(true)
-			: null;
-		if (isRecurring(item) && !scope) return;
-		const options = {
-			...(scope ? { scope } : {}),
-			etag: item.etag,
-			seriesEtag: item.seriesEtag
-		};
-		const task = taskStore.find(item.id);
-		const startedAt = calendarState.stateVersion;
-		if (task) taskStore.removeLocal(item.id);
-		try {
-			if (itemStore.has(item.id)) await itemStore.remove(item.id, options);
-			else await requestItemDelete(fetch, item.id, options);
-			editor.editorOpen = false;
-			editor.selectedItem = null;
-			if (isRecurring(item)) await refreshRecurringViews();
-		} catch (error) {
-			if (task && calendarState.isCurrent(item.calendarId, startedAt))
-				taskStore.upsertLocal(task);
-			itemState.notice =
-				error instanceof Error ? error.message : 'Could not delete item';
-			if (error instanceof ApiResponseError && error.conflict) {
-				void taskStore.load().catch(() => undefined);
-			}
-		}
-	}
-
-	async function toggleTaskCompletion(
-		item: CalendarItem,
-		event?: Event
-	): Promise<void> {
-		event?.stopPropagation();
-		if (!item.task || item.readOnly) return;
-		try {
-			await updateItem(item, {
-				scope: item.recurrence ? 'occurrence' : 'series',
-				etag: item.etag,
-				status: item.task.status === 'COMPLETED' ? 'NEEDS-ACTION' : 'COMPLETED'
-			});
-		} catch (error) {
-			itemState.notice =
-				error instanceof Error ? error.message : 'Could not update task';
-		}
-	}
+		});
 
 	/** Where the mobile add sheet sends entries: the task view's destination, or an event on the focused date. */
 	const addSheetDefaults = $derived.by(() => {
@@ -1120,37 +828,7 @@
 
 	/** Creates a quick entry; tasks appear immediately as a pending placeholder. */
 	async function quickAdd(request: ItemCreate): Promise<CalendarItem> {
-		const placeholder: CalendarItem | null =
-			request.kind === 'task'
-				? {
-						id: `pending:${crypto.randomUUID()}`,
-						calendarId: request.calendarId,
-						kind: 'task',
-						title: request.title,
-						allDay: request.allDay,
-						start: quickEntryValue(request.start, request.allDay),
-						end: quickEntryValue(request.end, request.allDay),
-						readOnly: true,
-						etag: null,
-						recurrence: null,
-						task: {
-							status: 'NEEDS-ACTION',
-							completedAt: null,
-							timing: request.start
-								? request.allDay
-									? 'date'
-									: 'start-due'
-								: 'undated',
-							start: request.allDay
-								? null
-								: quickEntryValue(request.start, false),
-							due: quickEntryValue(
-								request.allDay ? request.start : request.end,
-								request.allDay
-							)
-						}
-					}
-				: null;
+		const placeholder = quickAddPlaceholder(request);
 		if (placeholder) taskStore.upsertLocal(placeholder);
 		try {
 			const created = await itemStore.create(request);
@@ -1160,16 +838,6 @@
 		} finally {
 			if (placeholder) taskStore.removeLocal(placeholder.id);
 		}
-	}
-
-	function quickEntryValue(
-		value: string | null | undefined,
-		allDay: boolean
-	): CalendarDateTime | null {
-		if (!value) return null;
-		return allDay
-			? Temporal.PlainDate.from(value)
-			: Temporal.ZonedDateTime.from(value);
 	}
 
 	onMount(() => {
