@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-16
+
 <!-- openspec-archive: 2026-12-15-fix-caldav-tasks-and-mobile-navigation -->
 
 ### fix-caldav-tasks-and-mobile-navigation
